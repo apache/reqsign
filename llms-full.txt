@@ -4374,6 +4374,8 @@ let presigned = signer.presign(
 
 ```
 
+Use `presign_until` to sign with a caller-supplied absolute expiration in Unix seconds. It uses the same decimal `u64` value in the signature input and`temp_url_expires` without reading the clock. Swift acceptance of extreme expirations depends on the deployment and HTTP method.
+
 The signature covers the method, the absolute expiration time, and the object path after decoding its percent escapes once, matching Swift's decoded request path. The outgoing URI keeps the caller's encoded path and query bytes and order. Existing non-auth query parameters are preserved, and a pre-existing TempURL authentication parameter is rejected even when its name is percent-encoded.
 
 The provider always emits `sha1:`, `sha256:`, or `sha512:` HMAC tags with standard Base64 digests; SHA-256 is the default. Current Swift accepts this form, and the selected digest must be in the deployment's`tempurl.allowed_digests`. Current middleware defaults to all three, with SHA-1 deprecated, and deployments may restrict the list. A capability that exposes`tempurl` without `allowed_digests` belongs to the legacy raw-hex-only boundary, such as Swift 2.16, and is not supported even with SHA-1 selected. SHA-512 requires a `CryptoProvider` that implements `hmac_sha512`. Prefix-based and IP-restricted TempURLs are not provided.
@@ -5205,7 +5207,7 @@ Reqsign's behavior at the edges is specified, not incidental. This page is the r
 
 Signature protocols canonicalize the URI (SigV4 builds its canonical request from the encoded path and sorted query). If the signer re-encoded your input, an already-encoded `%2F` would double-encode while a raw space got "helpfully" fixed — and the signed bytes would depend on who encoded last. Exactly-once encoding, owned by the caller, removes the ambiguity: what you signed is what you send.
 
-Swift TempURL is a provider-specific exception. Its separate `presign` entry point keeps the caller's encoded path and query bytes in the outgoing URI, but uses the path after one percent-decoding step for the HMAC input, matching the decoded request path Swift verifies.
+Swift's `TempUrlSigner::presign` and `TempUrlSigner::presign_until` keep the caller's encoded path and query bytes in the outgoing URI. Both use the path after one percent-decoding step for the HMAC input, matching the decoded request path Swift verifies.
 
 ```
 
