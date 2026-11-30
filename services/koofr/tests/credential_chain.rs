@@ -18,23 +18,32 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use std::collections::VecDeque;
+use std::error::Error as StdError;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
 use http::header::AUTHORIZATION;
+use http::{Method, StatusCode};
 use reqsign_core::{Context, Error, ErrorKind, HttpSend, Result, Signer};
-use reqsign_koofr::{Credential, LoginCredentialProvider, RequestSigner, StaticCredentialProvider};
+use reqsign_koofr::{
+    Credential, LoginCredentialProvider, LoginResponseError, RequestSigner,
+    StaticCredentialProvider,
+};
 
 #[derive(Debug, Clone, Default)]
 struct MockHttp {
-    responses: Arc<Mutex<VecDeque<http::Response<Bytes>>>>,
+    responses: Arc<Mutex<VecDeque<Result<http::Response<Bytes>>>>>,
     requests: Arc<Mutex<Vec<http::Request<Bytes>>>>,
 }
 
 impl MockHttp {
     fn with_responses(responses: impl IntoIterator<Item = http::Response<Bytes>>) -> Self {
+        Self::with_results(responses.into_iter().map(Ok))
+    }
+
+    fn with_results(results: impl IntoIterator<Item = Result<http::Response<Bytes>>>) -> Self {
         let mock = Self::default();
-        mock.responses.lock().expect("lock").extend(responses);
+        mock.responses.lock().expect("lock").extend(results);
         mock
     }
 
@@ -45,12 +54,14 @@ impl MockHttp {
 
 impl HttpSend for MockHttp {
     async fn http_send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>> {
+        assert_eq!(Method::POST, request.method());
+        assert_eq!("/token", request.uri().path());
         self.requests.lock().expect("lock").push(request);
         self.responses
             .lock()
             .expect("lock")
             .pop_front()
-            .ok_or_else(|| Error::unexpected("mock HTTP queue is empty"))
+            .expect("mock HTTP queue is empty")
     }
 }
 
@@ -64,6 +75,7 @@ fn token_response(token: &str) -> http::Response<Bytes> {
 fn error_response(status: u16, body: &str) -> http::Response<Bytes> {
     http::Response::builder()
         .status(status)
+        .header("x-response-id", "fabricated-response-header")
         .body(Bytes::copy_from_slice(body.as_bytes()))
         .expect("response must build")
 }
@@ -71,7 +83,8 @@ fn error_response(status: u16, body: &str) -> http::Response<Bytes> {
 fn login_signer(mock: MockHttp) -> Signer<Credential> {
     Signer::new(
         Context::new().with_http_send(mock),
-        LoginCredentialProvider::new("me@example.com", "fabricated-app-password"),
+        LoginCredentialProvider::new("fabricated-email@example.com", "fabricated-app-password")
+            .with_endpoint("https://fabricated-endpoint.example"),
         RequestSigner,
     )
 }
@@ -86,6 +99,80 @@ fn parts() -> http::request::Parts {
         .expect("request must build");
     request.extensions_mut().insert("fabricated-extension");
     request.into_parts().0
+}
+
+fn assert_redacted(error: &Error) {
+    let mut current = Some(error as &dyn StdError);
+    while let Some(cause) = current {
+        let diagnostics = format!("{cause} {cause:?} {cause:#?}");
+        assert!(
+            !diagnostics.contains("fabricated-"),
+            "error exposed exchange data: {diagnostics}"
+        );
+        current = cause.source();
+    }
+}
+
+#[tokio::test]
+async fn non_200_login_response_exposes_status() {
+    for (status, kind, retryable) in [
+        (StatusCode::FORBIDDEN, ErrorKind::PermissionDenied, false),
+        (StatusCode::NOT_FOUND, ErrorKind::Unexpected, false),
+        (StatusCode::TOO_MANY_REQUESTS, ErrorKind::RateLimited, true),
+        (StatusCode::SERVICE_UNAVAILABLE, ErrorKind::Unexpected, true),
+        (StatusCode::CREATED, ErrorKind::Unexpected, false),
+    ] {
+        let response = error_response(status.as_u16(), r#"{"message":"fabricated-response-body"}"#);
+        let signer = login_signer(MockHttp::with_responses([response]));
+        let error = signer
+            .sign(&mut parts(), None)
+            .await
+            .expect_err("non-200 token response must fail");
+
+        assert_eq!(kind, error.kind(), "{status}");
+        assert_eq!(retryable, error.is_retryable(), "{status}");
+        let source = error
+            .source()
+            .and_then(|source| source.downcast_ref::<LoginResponseError>())
+            .expect("non-200 response must have a LoginResponseError source");
+        assert_eq!(status, source.status());
+        assert!(source.source().is_none());
+        assert_redacted(&error);
+    }
+}
+
+#[tokio::test]
+async fn malformed_200_login_response_has_no_source() {
+    let response = error_response(StatusCode::OK.as_u16(), r#""fabricated-response-body""#);
+    let mock = MockHttp::with_responses([response]);
+    let error = login_signer(mock.clone())
+        .sign(&mut parts(), None)
+        .await
+        .expect_err("malformed token response must fail");
+
+    assert_eq!(1, mock.request_count());
+    assert_eq!(ErrorKind::Unexpected, error.kind());
+    assert!(!error.is_retryable());
+    assert!(error.source().is_none());
+    assert_redacted(&error);
+}
+
+#[tokio::test]
+async fn login_transport_error_preserves_classification_without_a_source() {
+    let transport_error = Error::rate_limited("fabricated-transport-message")
+        .set_retryable(false)
+        .with_context("fabricated-transport-context")
+        .with_source(std::io::Error::other("fabricated-transport-source"));
+    let mock = MockHttp::with_results([Err(transport_error)]);
+    let error = login_signer(mock)
+        .sign(&mut parts(), None)
+        .await
+        .expect_err("transport error must fail the exchange");
+
+    assert_eq!(ErrorKind::RateLimited, error.kind());
+    assert!(!error.is_retryable());
+    assert!(error.source().is_none());
+    assert_redacted(&error);
 }
 
 #[tokio::test]

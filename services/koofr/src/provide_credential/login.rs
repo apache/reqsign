@@ -17,12 +17,37 @@
 
 use std::fmt::{self, Debug};
 
-use http::header;
+use http::{StatusCode, header};
 use log::debug;
 use reqsign_core::{Context, Error, ProvideCredential, Result};
 use serde::{Deserialize, Serialize};
 
 use crate::Credential;
+
+/// The HTTP status returned by an unsuccessful Koofr token exchange.
+///
+/// [`LoginCredentialProvider`] attaches this as the [`std::error::Error::source`]
+/// of the returned [`reqsign_core::Error`] for a `/token` response with a status
+/// other than `200 OK`. This source contains only the HTTP status code.
+#[derive(Debug)]
+pub struct LoginResponseError {
+    status: StatusCode,
+}
+
+impl LoginResponseError {
+    /// Return the HTTP status of the token response.
+    pub fn status(&self) -> StatusCode {
+        self.status
+    }
+}
+
+impl fmt::Display for LoginResponseError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "HTTP status {}", self.status.as_u16())
+    }
+}
+
+impl std::error::Error for LoginResponseError {}
 
 /// Obtains a Koofr access token by exchanging an account email and an
 /// application-specific password.
@@ -128,12 +153,11 @@ impl ProvideCredential for LoginCredentialProvider {
         })?;
 
         let status = response.status();
-        let body = response.into_body();
-
-        if status != http::StatusCode::OK {
+        if status != StatusCode::OK {
             return Err(token_exchange_error(status));
         }
 
+        let body = response.into_body();
         let token_response: TokenResponse = serde_json::from_slice(&body)
             .map_err(|_| Error::unexpected("failed to parse Koofr token response"))?;
 
@@ -163,28 +187,17 @@ struct TokenResponse {
     token: String,
 }
 
-fn token_exchange_error(status: http::StatusCode) -> Error {
-    match status.as_u16() {
-        401 | 403 => Error::permission_denied(format!(
-            "Koofr token exchange failed with status {}",
-            status.as_u16()
-        )),
-        429 => Error::rate_limited(format!(
-            "Koofr token exchange failed with status {}",
-            status.as_u16()
-        )),
-        _ => {
-            let error = Error::unexpected(format!(
-                "Koofr token exchange failed with status {}",
-                status.as_u16()
-            ));
-            if status.is_server_error() {
-                error.set_retryable(true)
-            } else {
-                error
-            }
-        }
-    }
+fn token_exchange_error(status: StatusCode) -> Error {
+    let message = format!(
+        "Koofr token exchange failed with status {}",
+        status.as_u16()
+    );
+    let error = match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Error::permission_denied(message),
+        StatusCode::TOO_MANY_REQUESTS => Error::rate_limited(message),
+        _ => Error::unexpected(message).set_retryable(status.is_server_error()),
+    };
+    error.with_source(LoginResponseError { status })
 }
 
 /// Validate and normalize an explicit Koofr endpoint.
