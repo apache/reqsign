@@ -98,12 +98,32 @@ the context, then the credential's quota project metadata. Credential files can
 also supply `universe_domain` metadata. VM universe discovery is opt-in through
 `VmMetadataCredentialProvider::with_universe_domain_discovery`.
 
+## ADC discovery and federation
+
+`WellKnownCredentialProvider` looks for `application_default_credentials.json`
+in the directory named by a nonempty `CLOUDSDK_CONFIG`. Otherwise it uses the
+`gcloud` subdirectory of the first directory set by `APPDATA`,
+`XDG_CONFIG_HOME`, or `HOME` (under `.config`). Direct calls return `Ok(None)`
+when the path is unavailable or the file reader reports `NotFound`. Other
+read, parsing, and exchange errors are returned to the caller. The default
+chain logs provider errors and continues to the next source.
+
+For a workforce pool `external_account` file, `workforce_pool_user_project`
+sets `userProject` in the STS `options` field. The workforce principal needs
+`serviceusage.services.use` on the project. When the file supplies an OAuth
+`client_id`, Reqsign uses HTTP Basic with that ID and the optional
+`client_secret`, and STS determines the project from the client ID. Use trusted
+external-account files, which select the STS endpoint and subject token source.
+[Google's workforce token exchange guide](https://cloud.google.com/iam/docs/workforce-obtaining-short-lived-credentials)
+
 ## ADC service-account impersonation
 
 An `impersonated_service_account` credential file accepts `authorized_user`,
 `service_account`, or `external_account` in `source_credentials`. Legacy
 `authorized_user` sources may omit `type`. List intermediate service accounts
-in order in `delegates`. A nested `impersonated_service_account` source is rejected.
+in order in `delegates`. An `external_account` file with its own
+`service_account_impersonation_url` can also set top-level `delegates` for that
+IAM request. A nested `impersonated_service_account` source is rejected.
 
 Service-account and external-account source tokens use the IAM scope.
 Authorized-user sources use their existing refresh grant. The configured OAuth
