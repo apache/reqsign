@@ -93,6 +93,11 @@ let presigned = signer.presign(
 )?;
 ```
 
+Use `presign_until` to sign with a caller-supplied absolute expiration in Unix
+seconds. It uses the same decimal `u64` value in the signature input and
+`temp_url_expires` without reading the clock. Swift acceptance of extreme
+expirations depends on the deployment and HTTP method.
+
 The signature covers the method, the absolute expiration time, and the object
 path after decoding its percent escapes once, matching Swift's decoded request
 path. The outgoing URI keeps the caller's encoded path and query bytes and

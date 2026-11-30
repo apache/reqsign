@@ -499,7 +499,9 @@ Examples:
   key, never the Keystone identity token, and must cover the method, expiry, and
   the object path after one percent-decoding step, matching Swift's decoded
   request path, while preserving the caller's encoded path and query bytes in
-  the outgoing URI. The resulting URL is secret-bearing authorization material.
+  the outgoing URI. Absolute expiration signing must use the same caller-supplied
+  decimal Unix seconds in the HMAC input and query, without reading the clock.
+  The resulting URL is secret-bearing authorization material.
 - Signing must use the request endpoint, authority, scheme, path, query, and
   headers selected by the trusted caller and signer implementation.
 - A service-specific signer must not send credentials to an unrelated endpoint
