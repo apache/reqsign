@@ -15,20 +15,33 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use reqsign_core::{Result, SigningCredential as KeyTrait, time::Timestamp, utils::Redact};
+use reqsign_core::{Error, Result, SigningCredential as KeyTrait, time::Timestamp, utils::Redact};
 use std::fmt::{self, Debug};
+use std::sync::Arc;
 use std::time::Duration;
+
+use crate::provide_credential::vm_metadata::MetadataSource;
 
 const TOKEN_REFRESH_BUFFER: Duration = Duration::from_secs(120);
 
-/// ServiceAccount holds the client email and private key for service account authentication.
+const DEFAULT_UNIVERSE_DOMAIN: &str = "googleapis.com";
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+pub(crate) struct CredentialMetadata {
+    pub(crate) quota_project_id: Option<String>,
+    pub(crate) universe_domain: Option<String>,
+}
+
+/// Service-account key and associated credential-file metadata.
 #[derive(Clone, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub struct ServiceAccount {
-    /// Private key of credential
-    pub private_key: String,
-    /// The client email of credential
-    pub client_email: String,
+    private_key: String,
+    client_email: String,
+    private_key_id: Option<String>,
+    token_uri: Option<String>,
+    #[serde(flatten)]
+    metadata: CredentialMetadata,
 }
 
 impl Debug for ServiceAccount {
@@ -36,11 +49,55 @@ impl Debug for ServiceAccount {
         f.debug_struct("ServiceAccount")
             .field("client_email", &self.client_email)
             .field("private_key", &Redact::from(&self.private_key))
-            .finish()
+            .field("private_key_id", &self.private_key_id)
+            .finish_non_exhaustive()
     }
 }
 
 impl ServiceAccount {
+    /// Create a service-account key from its client email and PEM private key.
+    pub fn new(client_email: impl Into<String>, private_key: impl Into<String>) -> Self {
+        Self {
+            private_key: private_key.into(),
+            client_email: client_email.into(),
+            private_key_id: None,
+            token_uri: None,
+            metadata: CredentialMetadata::default(),
+        }
+    }
+
+    /// Set the key ID to use in JWT headers.
+    pub fn with_private_key_id(mut self, kid: impl Into<String>) -> Self {
+        self.private_key_id = Some(kid.into());
+        self
+    }
+
+    /// Return the service account's client email.
+    pub fn client_email(&self) -> &str {
+        &self.client_email
+    }
+
+    /// Return the PEM private key.
+    pub fn private_key(&self) -> &str {
+        &self.private_key
+    }
+
+    /// Return the key ID, if supplied.
+    pub fn private_key_id(&self) -> Option<&str> {
+        self.private_key_id.as_deref()
+    }
+
+    /// Return the credential file's token URI metadata, if present.
+    ///
+    /// Exchanges use the default endpoint or an explicitly configured trusted URI.
+    pub fn token_uri(&self) -> Option<&str> {
+        self.token_uri.as_deref()
+    }
+
+    pub(crate) fn metadata(&self) -> &CredentialMetadata {
+        &self.metadata
+    }
+
     pub(crate) fn is_valid(&self) -> bool {
         !self.private_key.is_empty() && !self.client_email.is_empty()
     }
@@ -58,6 +115,8 @@ pub struct ImpersonatedServiceAccount {
     /// Optional delegates for the impersonation.
     #[serde(default)]
     pub delegates: Vec<String>,
+    #[serde(flatten)]
+    pub(crate) metadata: CredentialMetadata,
 }
 
 impl Debug for ImpersonatedServiceAccount {
@@ -117,14 +176,48 @@ where
 
 /// OAuth2 user credentials (for authorized users and impersonation sources).
 #[derive(Clone, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
 pub struct OAuth2Credentials {
-    /// The client ID.
-    pub client_id: String,
-    /// The client secret.
-    pub client_secret: String,
-    /// The refresh token.
-    pub refresh_token: String,
+    client_id: String,
+    client_secret: String,
+    refresh_token: String,
+    #[serde(flatten)]
+    metadata: CredentialMetadata,
+}
+
+impl OAuth2Credentials {
+    /// Create credentials for the OAuth2 refresh-token exchange.
+    pub fn new(
+        client_id: impl Into<String>,
+        client_secret: impl Into<String>,
+        refresh_token: impl Into<String>,
+    ) -> Self {
+        Self {
+            client_id: client_id.into(),
+            client_secret: client_secret.into(),
+            refresh_token: refresh_token.into(),
+            metadata: CredentialMetadata::default(),
+        }
+    }
+
+    /// Return the OAuth2 client ID.
+    pub fn client_id(&self) -> &str {
+        &self.client_id
+    }
+
+    /// Return the OAuth2 client secret.
+    pub fn client_secret(&self) -> &str {
+        &self.client_secret
+    }
+
+    /// Return the OAuth2 refresh token.
+    pub fn refresh_token(&self) -> &str {
+        &self.refresh_token
+    }
+
+    pub(crate) fn metadata(&self) -> &CredentialMetadata {
+        &self.metadata
+    }
 }
 
 impl Debug for OAuth2Credentials {
@@ -138,7 +231,7 @@ impl Debug for OAuth2Credentials {
 }
 
 /// External account for workload identity federation.
-#[derive(Clone, serde::Deserialize, Debug)]
+#[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub struct ExternalAccount {
     /// The audience for the external account.
@@ -153,6 +246,14 @@ pub struct ExternalAccount {
     pub service_account_impersonation_url: Option<String>,
     /// Optional service account impersonation options.
     pub service_account_impersonation: Option<external_account::ImpersonationOptions>,
+    #[serde(flatten)]
+    pub(crate) metadata: CredentialMetadata,
+}
+
+impl Debug for ExternalAccount {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("ExternalAccount").finish_non_exhaustive()
+    }
 }
 
 /// External account specific types.
@@ -256,14 +357,14 @@ pub mod external_account {
         /// Parse a slice of bytes as the expected format.
         pub fn parse(&self, slice: &[u8]) -> Result<String> {
             match &self {
-                Self::Text => Ok(String::from_utf8(slice.to_vec()).map_err(|e| {
-                    reqsign_core::Error::unexpected("invalid UTF-8").with_source(e)
-                })?),
+                Self::Text => std::str::from_utf8(slice)
+                    .map(str::to_owned)
+                    .map_err(|_| reqsign_core::Error::unexpected("invalid UTF-8 in subject token")),
                 Self::Json {
                     subject_token_field_name,
                 } => {
-                    let value: serde_json::Value = serde_json::from_slice(slice).map_err(|e| {
-                        reqsign_core::Error::unexpected("failed to parse JSON").with_source(e)
+                    let value: serde_json::Value = serde_json::from_slice(slice).map_err(|_| {
+                        reqsign_core::Error::unexpected("failed to parse subject token JSON")
                     })?;
                     match value.get(subject_token_field_name) {
                         Some(serde_json::Value::String(access_token)) => Ok(access_token.clone()),
@@ -285,13 +386,32 @@ pub mod external_account {
     }
 }
 
-/// Token represents an OAuth2 access token with expiration.
+/// An OAuth2 access token with an optional absolute expiration.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct Token {
-    /// The access token.
-    pub access_token: String,
-    /// The expiration time of the token.
-    pub expires_at: Option<Timestamp>,
+    access_token: String,
+    expires_at: Option<Timestamp>,
+}
+
+impl Token {
+    /// Create an OAuth2 access token with its known expiration, if available.
+    pub fn new(access_token: impl Into<String>, expires_at: Option<Timestamp>) -> Self {
+        Self {
+            access_token: access_token.into(),
+            expires_at,
+        }
+    }
+
+    /// Return the OAuth2 access token.
+    pub fn access_token(&self) -> &str {
+        &self.access_token
+    }
+
+    /// Return the token's absolute expiration, if known.
+    pub fn expires_at(&self) -> Option<Timestamp> {
+        self.expires_at
+    }
 }
 
 impl Debug for Token {
@@ -318,74 +438,254 @@ impl KeyTrait for Token {
     }
 }
 
-/// Credential represents Google credentials that may contain a service account, token, and
-/// provider-discovered signer identity.
+#[derive(Clone, Default)]
+enum CredentialKind {
+    #[default]
+    Empty,
+    ServiceAccount {
+        key: ServiceAccount,
+        token: Option<Token>,
+    },
+    OAuth(Token),
+    IdToken {
+        bearer: ExpiringBearer,
+        audience: String,
+    },
+    SelfSignedJwt(ExpiringBearer),
+    ApiKey(String),
+}
+
+#[derive(Clone)]
+struct ExpiringBearer {
+    value: String,
+    expires_at: Timestamp,
+}
+
+impl ExpiringBearer {
+    fn is_valid_at(&self, timestamp: Timestamp) -> bool {
+        !self.value.is_empty() && self.expires_at > timestamp
+    }
+}
+
+/// A Google credential for request signing or use as a grant source.
 ///
-/// **IMPORTANT**: This is a specially designed structure that can hold both ServiceAccount
-/// and Token simultaneously. This design is intentional and critical for Google's authentication:
-///
-/// - Service account only: Used for signed URL generation and JWT-based authentication
-/// - Token only: Used for Bearer authentication (e.g., from metadata server, OAuth2)
-/// - Token with signer email: Also supports query signing through IAMCredentials `signBlob`
-/// - Both: The RequestSigner is responsible for exchanging service account for tokens when needed,
-///   and can use cached tokens when available to avoid unnecessary exchanges
-///
-/// The RequestSigner implementation handles the logic of when to use which credential type
-/// and when to perform token exchanges. Discovery providers should return credentials as they
-/// receive them without trying to perform exchanges themselves. Explicit conversion providers may
-/// return a new variant, such as a token-only credential produced from a service account.
-#[derive(Clone, Debug, Default)]
+/// A local service-account key can carry an OAuth access token for header
+/// authentication while the key signs GCS URLs. An OAuth-only credential can
+/// authorize an IAM grant, CAB exchange or remote GCS signature. ID tokens,
+/// self-signed JWTs and API keys are distinct credentials for header authentication.
+#[derive(Clone, Default)]
+#[non_exhaustive]
 pub struct Credential {
-    /// Service account information, if available.
-    pub service_account: Option<ServiceAccount>,
-    /// OAuth2 access token, if available.
-    pub token: Option<Token>,
-    /// Service account email authorized to sign with the token, if known by the provider.
-    ///
-    /// This identity is used only for query signing and does not affect Bearer authentication.
-    pub signer_email: Option<String>,
+    kind: CredentialKind,
+    signer_email: Option<String>,
+    metadata: CredentialMetadata,
+    metadata_source: Option<Arc<MetadataSource>>,
+}
+
+impl Debug for Credential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut output = f.debug_struct("Credential");
+        match &self.kind {
+            CredentialKind::Empty => output.field("kind", &"empty"),
+            CredentialKind::ServiceAccount { key, token } => {
+                output.field("service_account", key).field("token", token)
+            }
+            CredentialKind::OAuth(token) => output.field("token", token),
+            CredentialKind::IdToken { bearer, audience } => output
+                .field("kind", &"ID token")
+                .field("audience", audience)
+                .field("expires_at", &bearer.expires_at),
+            CredentialKind::SelfSignedJwt(bearer) => output
+                .field("kind", &"self-signed JWT")
+                .field("expires_at", &bearer.expires_at),
+            CredentialKind::ApiKey(_) => output.field("kind", &"API key"),
+        };
+        output
+            .field("signer_email", &self.signer_email)
+            .field("metadata", &self.metadata)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Credential {
-    /// Create a credential with only a service account.
+    /// Create a credential with a local service-account key.
     pub fn with_service_account(service_account: ServiceAccount) -> Self {
+        Self::from_local_key(service_account, None)
+    }
+
+    /// Create a local-key credential with an OAuth access token for header authentication.
+    pub fn with_service_account_and_token(service_account: ServiceAccount, token: Token) -> Self {
+        Self::from_local_key(service_account, Some(token))
+    }
+
+    fn from_local_key(key: ServiceAccount, token: Option<Token>) -> Self {
         Self {
-            service_account: Some(service_account),
-            token: None,
-            signer_email: None,
+            metadata: key.metadata.clone(),
+            kind: CredentialKind::ServiceAccount { key, token },
+            ..Self::default()
         }
     }
 
-    /// Create a credential with a token.
+    /// Create an OAuth-only credential.
     pub fn with_token(token: Token) -> Self {
         Self {
-            service_account: None,
-            token: Some(token),
-            signer_email: None,
+            kind: CredentialKind::OAuth(token),
+            ..Self::default()
         }
     }
 
-    /// Set the service account email authorized to sign with this credential's token.
-    ///
-    /// This identity is used only for query signing and does not affect Bearer authentication.
+    /// Create an ID-token credential with its exact audience and absolute expiration.
+    pub fn with_id_token(
+        value: impl Into<String>,
+        audience: impl Into<String>,
+        expires_at: Timestamp,
+    ) -> Self {
+        Self {
+            kind: CredentialKind::IdToken {
+                bearer: ExpiringBearer {
+                    value: value.into(),
+                    expires_at,
+                },
+                audience: audience.into(),
+            },
+            ..Self::default()
+        }
+    }
+
+    /// Create an API-key credential for header authentication.
+    pub fn with_api_key(key: impl Into<String>) -> Self {
+        Self {
+            kind: CredentialKind::ApiKey(key.into()),
+            ..Self::default()
+        }
+    }
+
+    /// Set the service account email authorized to sign with this credential's OAuth token.
     pub fn with_signer_email(mut self, signer_email: impl Into<String>) -> Self {
         self.signer_email = Some(signer_email.into());
         self
     }
 
-    /// Check if the credential has a service account.
+    /// Set the quota project metadata used for header authentication.
+    pub fn with_quota_project_id(mut self, project: impl Into<String>) -> Self {
+        self.metadata.quota_project_id = Some(project.into());
+        self
+    }
+
+    /// Set the universe domain metadata. This value does not select network endpoints.
+    pub fn with_universe_domain(mut self, domain: impl Into<String>) -> Self {
+        self.metadata.universe_domain = Some(domain.into());
+        self
+    }
+
+    /// Return the local service-account key, if present.
+    pub fn service_account(&self) -> Option<&ServiceAccount> {
+        match &self.kind {
+            CredentialKind::ServiceAccount { key, .. } => Some(key),
+            _ => None,
+        }
+    }
+
+    /// Return the OAuth access token, if present.
+    pub fn token(&self) -> Option<&Token> {
+        match &self.kind {
+            CredentialKind::ServiceAccount { token, .. } => token.as_ref(),
+            CredentialKind::OAuth(token) => Some(token),
+            _ => None,
+        }
+    }
+
+    /// Return the OAuth token's known signing identity, if available.
+    pub fn signer_email(&self) -> Option<&str> {
+        self.signer_email.as_deref()
+    }
+
+    /// Return the ID token's audience, if this is an ID-token credential.
+    pub fn id_token_audience(&self) -> Option<&str> {
+        self.id_token().map(|(_, audience)| audience)
+    }
+
+    /// Return the quota project metadata, if available.
+    pub fn quota_project_id(&self) -> Option<&str> {
+        self.metadata.quota_project_id.as_deref()
+    }
+
+    /// Return the universe domain metadata, defaulting to `googleapis.com`.
+    pub fn universe_domain(&self) -> &str {
+        self.metadata
+            .universe_domain
+            .as_deref()
+            .unwrap_or(DEFAULT_UNIVERSE_DOMAIN)
+    }
+
+    /// Check whether the credential contains a local service-account key.
     pub fn has_service_account(&self) -> bool {
-        self.service_account.is_some()
+        self.service_account().is_some()
     }
 
-    /// Check if the credential has a token.
+    /// Check whether the credential contains an OAuth access token.
     pub fn has_token(&self) -> bool {
-        self.token.is_some()
+        self.token().is_some()
     }
 
-    /// Check if the credential has a valid token.
+    /// Check whether the OAuth access token is outside its refresh window.
     pub fn has_valid_token(&self) -> bool {
-        self.token.as_ref().is_some_and(|t| t.is_valid())
+        self.token().is_some_and(KeyTrait::is_valid)
+    }
+
+    pub(crate) fn with_metadata(mut self, metadata: CredentialMetadata) -> Self {
+        self.metadata = metadata;
+        self
+    }
+
+    pub(crate) fn metadata(&self) -> &CredentialMetadata {
+        &self.metadata
+    }
+
+    pub(crate) fn with_metadata_source(mut self, source: Arc<MetadataSource>) -> Self {
+        self.metadata_source = Some(source);
+        self
+    }
+
+    pub(crate) fn metadata_source(&self) -> Option<&MetadataSource> {
+        self.metadata_source.as_deref()
+    }
+
+    pub(crate) fn require_oauth_token(&self, operation: &str) -> Result<&Token> {
+        match &self.kind {
+            CredentialKind::OAuth(token) => Ok(token),
+            _ => Err(Error::credential_invalid(format!(
+                "{operation} requires an OAuth-only source credential"
+            ))),
+        }
+    }
+
+    pub(crate) fn id_token(&self) -> Option<(&str, &str)> {
+        match &self.kind {
+            CredentialKind::IdToken { bearer, audience } => Some((&bearer.value, audience)),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn with_self_signed_jwt(value: String, expires_at: Timestamp) -> Self {
+        Self {
+            kind: CredentialKind::SelfSignedJwt(ExpiringBearer { value, expires_at }),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn self_signed_jwt(&self) -> Option<&str> {
+        match &self.kind {
+            CredentialKind::SelfSignedJwt(bearer) => Some(&bearer.value),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn api_key(&self) -> Option<&str> {
+        match &self.kind {
+            CredentialKind::ApiKey(key) => Some(key),
+            _ => None,
+        }
     }
 }
 
@@ -393,14 +693,12 @@ pub(crate) fn parse_service_account_impersonation_url(url: &str) -> Result<Strin
     let marker = "/serviceAccounts/";
     let start = url.find(marker).ok_or_else(|| {
         reqsign_core::Error::config_invalid(format!(
-            "service_account_impersonation_url missing {marker}: {url}"
+            "service_account_impersonation_url missing {marker}"
         ))
     })?;
     let rest = &url[start + marker.len()..];
     let end = rest.find(':').ok_or_else(|| {
-        reqsign_core::Error::config_invalid(format!(
-            "service_account_impersonation_url missing action separator: {url}"
-        ))
+        Error::config_invalid("service_account_impersonation_url missing action separator")
     })?;
 
     let email = percent_encoding::percent_decode_str(&rest[..end])
@@ -422,20 +720,35 @@ pub(crate) fn parse_service_account_impersonation_url(url: &str) -> Result<Strin
 
 impl KeyTrait for Credential {
     fn is_valid(&self) -> bool {
-        self.service_account
-            .as_ref()
-            .is_some_and(ServiceAccount::is_valid)
-            || self.has_valid_token()
+        match &self.kind {
+            CredentialKind::ServiceAccount { key, .. } if key.is_valid() => true,
+            CredentialKind::ServiceAccount { .. } | CredentialKind::OAuth(_) => {
+                self.has_valid_token()
+            }
+            CredentialKind::IdToken { .. } | CredentialKind::SelfSignedJwt(_) => {
+                self.is_valid_at(Timestamp::now() + TOKEN_REFRESH_BUFFER)
+            }
+            CredentialKind::ApiKey(key) => !key.is_empty(),
+            CredentialKind::Empty => false,
+        }
     }
 
     fn is_valid_at(&self, timestamp: Timestamp) -> bool {
-        self.service_account
-            .as_ref()
-            .is_some_and(ServiceAccount::is_valid)
-            || self
-                .token
-                .as_ref()
-                .is_some_and(|token| token.is_valid_at(timestamp))
+        match &self.kind {
+            CredentialKind::ServiceAccount { key, token } => {
+                key.is_valid()
+                    || token
+                        .as_ref()
+                        .is_some_and(|token| token.is_valid_at(timestamp))
+            }
+            CredentialKind::OAuth(token) => token.is_valid_at(timestamp),
+            CredentialKind::IdToken { bearer, audience } => {
+                !audience.is_empty() && bearer.is_valid_at(timestamp)
+            }
+            CredentialKind::SelfSignedJwt(bearer) => bearer.is_valid_at(timestamp),
+            CredentialKind::ApiKey(key) => !key.is_empty(),
+            CredentialKind::Empty => false,
+        }
     }
 }
 
@@ -456,9 +769,7 @@ pub enum CredentialFile {
 impl CredentialFile {
     /// Parse credential file from bytes.
     pub fn from_slice(v: &[u8]) -> Result<Self> {
-        serde_json::from_slice(v).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to parse credential file").with_source(e)
-        })
+        serde_json::from_slice(v).map_err(|_| Error::unexpected("failed to parse credential file"))
     }
 }
 
@@ -541,10 +852,7 @@ mod tests {
 
     #[test]
     fn test_token_is_valid() {
-        let mut token = Token {
-            access_token: "test".to_string(),
-            expires_at: None,
-        };
+        let mut token = Token::new("test", None);
         assert!(token.is_valid());
 
         // Token with future expiration
@@ -577,7 +885,7 @@ mod tests {
         let cred = CredentialFile::from_slice(sa_json.as_bytes()).unwrap();
         match cred {
             CredentialFile::ServiceAccount(sa) => {
-                assert_eq!(sa.client_email, "test@example.com");
+                assert_eq!(sa.client_email(), "test@example.com");
             }
             _ => panic!("Expected ServiceAccount"),
         }
@@ -681,9 +989,9 @@ mod tests {
         let cred = CredentialFile::from_slice(au_json.as_bytes()).unwrap();
         match cred {
             CredentialFile::AuthorizedUser(oauth2) => {
-                assert_eq!(oauth2.client_id, "test_id");
-                assert_eq!(oauth2.client_secret, "test_secret");
-                assert_eq!(oauth2.refresh_token, "test_token");
+                assert_eq!(oauth2.client_id(), "test_id");
+                assert_eq!(oauth2.client_secret(), "test_secret");
+                assert_eq!(oauth2.refresh_token(), "test_token");
             }
             _ => panic!("Expected AuthorizedUser"),
         }
@@ -691,68 +999,42 @@ mod tests {
 
     #[test]
     fn test_credential_is_valid() {
-        // Service account only
-        let cred = Credential::with_service_account(ServiceAccount {
-            client_email: "test@example.com".to_string(),
-            private_key: "key".to_string(),
-        });
-        assert!(cred.is_valid());
-        assert!(cred.has_service_account());
-        assert!(!cred.has_token());
+        let sa = ServiceAccount::new("test@example.com", "key");
+        let now = Timestamp::now();
+        let token = Token::new("test", Some(now + Duration::from_secs(3600)));
+        let local = Credential::with_service_account(sa.clone());
+        assert!(local.is_valid());
+        assert!(local.has_service_account());
+        assert!(!local.has_token());
 
-        // Incomplete service account
-        let cred = Credential::with_service_account(ServiceAccount {
-            client_email: String::new(),
-            private_key: "key".to_string(),
-        });
-        assert!(!cred.is_valid());
-        assert!(!cred.is_valid_at(Timestamp::now()));
+        let incomplete = Credential::with_service_account(ServiceAccount::new("", "key"));
+        assert!(!incomplete.is_valid());
+        assert!(!incomplete.is_valid_at(now));
 
-        // Valid token only
-        let cred = Credential::with_token(Token {
-            access_token: "test".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(3600)),
-        });
-        assert!(cred.is_valid());
-        assert!(!cred.has_service_account());
-        assert!(cred.has_token());
-        assert!(cred.has_valid_token());
-        assert!(cred.signer_email.is_none());
+        let oauth = Credential::with_token(token.clone());
+        assert!(oauth.is_valid());
+        assert!(!oauth.has_service_account());
+        assert!(oauth.has_token());
+        assert!(oauth.has_valid_token());
+        assert!(oauth.signer_email().is_none());
+        assert_eq!(
+            oauth.with_signer_email("signer@example.com").signer_email(),
+            Some("signer@example.com")
+        );
 
-        let cred = cred.with_signer_email("signer@example.com");
-        assert_eq!(cred.signer_email.as_deref(), Some("signer@example.com"));
+        let empty_oauth = Credential::with_token(Token::default());
+        assert!(!empty_oauth.is_valid());
+        assert!(!empty_oauth.has_valid_token());
+        assert!(!Credential::default().is_valid());
 
-        // Invalid token only
-        let cred = Credential::with_token(Token {
-            access_token: String::new(),
-            expires_at: None,
-        });
-        assert!(!cred.is_valid());
-        assert!(!cred.has_valid_token());
+        let mixed = Credential::with_service_account_and_token(sa.clone(), token);
+        assert!(mixed.is_valid());
+        assert!(mixed.has_service_account());
+        assert!(mixed.has_valid_token());
 
-        // Both service account and valid token
-        let mut cred = Credential::with_service_account(ServiceAccount {
-            client_email: "test@example.com".to_string(),
-            private_key: "key".to_string(),
-        });
-        cred.token = Some(Token {
-            access_token: "test".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(3600)),
-        });
-        assert!(cred.is_valid());
-        assert!(cred.has_service_account());
-        assert!(cred.has_valid_token());
-
-        // Service account with expired token
-        let mut cred = Credential::with_service_account(ServiceAccount {
-            client_email: "test@example.com".to_string(),
-            private_key: "key".to_string(),
-        });
-        cred.token = Some(Token {
-            access_token: "test".to_string(),
-            expires_at: Some(Timestamp::now() - Duration::from_secs(3600)),
-        });
-        assert!(cred.is_valid()); // Still valid because of service account
-        assert!(!cred.has_valid_token());
+        let expired = Token::new("test", Some(now - Duration::from_secs(3600)));
+        let mixed = Credential::with_service_account_and_token(sa, expired);
+        assert!(mixed.is_valid());
+        assert!(!mixed.has_valid_token());
     }
 }

@@ -60,8 +60,8 @@ async fn test_default_credential_provider_with_json_file() -> Result<()> {
         .expect("credential must be provided");
 
     assert!(credential.has_service_account());
-    let sa = credential.service_account.as_ref().unwrap();
-    assert_eq!(sa.client_email, "test-234@test.iam.gserviceaccount.com");
+    let sa = credential.service_account().unwrap();
+    assert_eq!(sa.client_email(), "test-234@test.iam.gserviceaccount.com");
 
     Ok(())
 }

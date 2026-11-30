@@ -28,7 +28,7 @@ use reqsign_core::{
     CommandExecute, CommandOutput, Context, Error, ErrorKind, FileRead, HttpSend,
     ProvideCredential, Result, StaticEnv,
 };
-use reqsign_google::{Credential, FileCredentialProvider};
+use reqsign_google::FileCredentialProvider;
 use serde_json::{Value, json};
 
 const ADC_PATH: &str = "/adc.json";
@@ -139,6 +139,8 @@ fn impersonation_file(source: Value) -> Value {
         "service_account_impersonation_url": TARGET_IAM_URL,
         "source_credentials": source,
         "delegates": DELEGATES,
+        "quota_project_id": "target-quota-project",
+        "universe_domain": "target.example.test",
     })
 }
 
@@ -149,6 +151,8 @@ fn user_source() -> Value {
         "client_secret": "test-secret",
         "refresh_token": "test-refresh-token",
         "token_uri": "https://unused.example.test/token",
+        "quota_project_id": "source-quota-project",
+        "universe_domain": "source.example.test",
     })
 }
 
@@ -163,19 +167,17 @@ fn external_source(credential_source: Value) -> Value {
 }
 
 async fn load_target(ctx: &Context, provider: FileCredentialProvider) -> Result<()> {
-    let Credential {
-        service_account,
-        token,
-        signer_email,
-    } = provider
+    let credential = provider
         .provide_credential(ctx)
         .await?
         .expect("target credential");
-    assert!(service_account.is_none());
-    assert_eq!(signer_email.as_deref(), Some("target@example.test"));
-    let token = token.expect("target token");
-    assert_eq!(token.access_token, "target-token");
-    assert_eq!(token.expires_at, Some(TARGET_EXPIRATION.parse()?));
+    assert!(credential.service_account().is_none());
+    assert_eq!(credential.signer_email(), Some("target@example.test"));
+    assert_eq!(credential.quota_project_id(), Some("target-quota-project"));
+    assert_eq!(credential.universe_domain(), "target.example.test");
+    let token = credential.token().expect("target token");
+    assert_eq!(token.access_token(), "target-token");
+    assert_eq!(token.expires_at(), Some(TARGET_EXPIRATION.parse()?));
     Ok(())
 }
 

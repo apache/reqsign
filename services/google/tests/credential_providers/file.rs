@@ -39,8 +39,8 @@ async fn test_file_credential_provider() -> Result<()> {
         .expect("credential must be provided");
 
     assert!(credential.has_service_account());
-    let sa = credential.service_account.as_ref().unwrap();
-    assert_eq!("test-234@test.iam.gserviceaccount.com", sa.client_email);
+    let sa = credential.service_account().unwrap();
+    assert_eq!("test-234@test.iam.gserviceaccount.com", sa.client_email());
 
     Ok(())
 }

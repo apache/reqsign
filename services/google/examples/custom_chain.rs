@@ -31,19 +31,16 @@ struct StaticCredentialProvider {
 impl StaticCredentialProvider {
     fn new_with_service_account(client_email: String, private_key: String) -> Self {
         Self {
-            credential: Credential::with_service_account(ServiceAccount {
+            credential: Credential::with_service_account(ServiceAccount::new(
                 client_email,
                 private_key,
-            }),
+            )),
         }
     }
 
     fn new_with_token(access_token: String) -> Self {
         Self {
-            credential: Credential::with_token(Token {
-                access_token,
-                expires_at: None,
-            }),
+            credential: Credential::with_token(Token::new(access_token, None)),
         }
     }
 }
@@ -67,18 +64,14 @@ impl ProvideCredential for EnvCredentialProvider {
             ctx.env_var("GOOGLE_CLIENT_EMAIL"),
             ctx.env_var("GOOGLE_PRIVATE_KEY"),
         ) {
-            return Ok(Some(Credential::with_service_account(ServiceAccount {
-                client_email: email,
-                private_key: key,
-            })));
+            return Ok(Some(Credential::with_service_account(ServiceAccount::new(
+                email, key,
+            ))));
         }
 
         // Check for access token in environment
         if let Some(token) = ctx.env_var("GOOGLE_ACCESS_TOKEN") {
-            return Ok(Some(Credential::with_token(Token {
-                access_token: token,
-                expires_at: None,
-            })));
+            return Ok(Some(Credential::with_token(Token::new(token, None))));
         }
 
         Ok(None)
@@ -127,8 +120,8 @@ async fn main() -> Result<()> {
     match chain.provide_credential(&ctx).await? {
         Some(cred) => {
             println!("Found credential!");
-            if let Some(sa) = &cred.service_account {
-                println!("Using service account: {}", sa.client_email);
+            if let Some(sa) = cred.service_account() {
+                println!("Using service account: {}", sa.client_email());
             }
             if cred.has_token() {
                 println!("Using access token");

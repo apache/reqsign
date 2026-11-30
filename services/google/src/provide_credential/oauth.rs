@@ -17,11 +17,53 @@
 
 use std::time::Duration;
 
+use bytes::Bytes;
+use form_urlencoded::Serializer;
+use http::{HeaderValue, Request, StatusCode, header};
 use reqsign_core::time::Timestamp;
-use reqsign_core::{Error, ErrorKind, Result};
+use reqsign_core::{Context, Error, ErrorKind, Result};
 use serde::Deserialize;
 
-pub(super) const OAUTH_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
+use crate::constants::{DEFAULT_SCOPE, GOOGLE_SCOPE};
+
+pub(crate) const OAUTH_TOKEN_ENDPOINT: &str = "https://oauth2.googleapis.com/token";
+const JWT_BEARER_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+
+pub(crate) fn resolve_scope(ctx: &Context, scope: Option<&str>) -> String {
+    scope
+        .map(str::to_owned)
+        .or_else(|| ctx.env_var(GOOGLE_SCOPE))
+        .unwrap_or_else(|| DEFAULT_SCOPE.to_string())
+}
+
+pub(crate) fn bearer_header(value: &str) -> Result<HeaderValue> {
+    let mut header = HeaderValue::from_str(&format!("Bearer {value}"))
+        .map_err(|_| Error::credential_invalid("invalid Google bearer authentication header"))?;
+    header.set_sensitive(true);
+    Ok(header)
+}
+
+pub(crate) async fn exchange_jwt_bearer(
+    ctx: &Context,
+    token_uri: &str,
+    assertion: &str,
+) -> Result<Bytes> {
+    let body = Serializer::new(String::new())
+        .append_pair("grant_type", JWT_BEARER_GRANT_TYPE)
+        .append_pair("assertion", assertion)
+        .finish();
+    let request = Request::post(token_uri)
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Bytes::from(body))
+        .map_err(|_| Error::unexpected("failed to build OAuth JWT bearer request"))?;
+    let response = ctx.http_send(request).await.map_err(|err| {
+        Error::new(err.kind(), "OAuth JWT bearer request failed").set_retryable(err.is_retryable())
+    })?;
+    if response.status() != StatusCode::OK {
+        return Err(oauth_error(response.status(), response.body()));
+    }
+    Ok(response.into_body())
+}
 
 pub(super) fn validate_token_uri(value: &str) -> Result<()> {
     let invalid = || {
@@ -54,7 +96,7 @@ struct OAuthErrorResponse {
     error: Option<String>,
 }
 
-pub(super) fn checked_expiration(started_at: Timestamp, expires_in: Duration) -> Result<Timestamp> {
+pub(crate) fn checked_expiration(started_at: Timestamp, expires_in: Duration) -> Result<Timestamp> {
     let expires_in_seconds = i64::try_from(expires_in.as_secs())
         .map_err(|_| Error::unexpected("OAuth token expiration is invalid"))?;
     let expiration_second = started_at

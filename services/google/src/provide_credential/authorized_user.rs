@@ -29,11 +29,11 @@ use super::oauth::{OAUTH_TOKEN_ENDPOINT, checked_expiration, oauth_error, valida
 
 /// OAuth2 refresh token request.
 #[derive(Serialize)]
-struct RefreshTokenRequest {
+struct RefreshTokenRequest<'a> {
     grant_type: &'static str,
-    refresh_token: String,
-    client_id: String,
-    client_secret: String,
+    refresh_token: &'a str,
+    client_id: &'a str,
+    client_secret: &'a str,
 }
 
 /// OAuth2 token response.
@@ -58,11 +58,9 @@ fn parse_refresh_token_response(body: &[u8]) -> Result<RefreshTokenResponse> {
 /// use reqsign_google::{AuthorizedUserCredentialProvider, OAuth2Credentials};
 ///
 /// # fn example() -> reqsign_core::Result<()> {
-/// let provider = AuthorizedUserCredentialProvider::new(OAuth2Credentials {
-///     client_id: "client-id".into(),
-///     client_secret: "client-secret".into(),
-///     refresh_token: "refresh-token".into(),
-/// })
+/// let provider = AuthorizedUserCredentialProvider::new(OAuth2Credentials::new(
+///     "client-id", "client-secret", "refresh-token",
+/// ))
 /// .with_token_uri("https://trusted.example/oauth/token")?;
 /// # let _ = provider;
 /// # Ok(())
@@ -117,9 +115,9 @@ impl ProvideCredential for AuthorizedUserCredentialProvider {
 
         let req_body = RefreshTokenRequest {
             grant_type: "refresh_token",
-            refresh_token: self.oauth2_credentials.refresh_token.clone(),
-            client_id: self.oauth2_credentials.client_id.clone(),
-            client_secret: self.oauth2_credentials.client_secret.clone(),
+            refresh_token: self.oauth2_credentials.refresh_token(),
+            client_id: self.oauth2_credentials.client_id(),
+            client_secret: self.oauth2_credentials.client_secret(),
         };
 
         let body = serde_json::to_vec(&req_body).map_err(|e| {
@@ -150,10 +148,10 @@ impl ProvideCredential for AuthorizedUserCredentialProvider {
             .map(|expires_in| checked_expiration(Timestamp::now(), Duration::from_secs(expires_in)))
             .transpose()?;
 
-        Ok(Some(Credential::with_token(Token {
-            access_token: token_resp.access_token,
-            expires_at,
-        })))
+        Ok(Some(
+            Credential::with_token(Token::new(token_resp.access_token, expires_at))
+                .with_metadata(self.oauth2_credentials.metadata().clone()),
+        ))
     }
 }
 

@@ -315,8 +315,8 @@ mod tests {
 
         let cred = cred.unwrap();
         assert!(cred.has_service_account());
-        let sa = cred.service_account.as_ref().unwrap();
-        assert_eq!("test-234@test.iam.gserviceaccount.com", &sa.client_email);
+        let sa = cred.service_account().unwrap();
+        assert_eq!("test-234@test.iam.gserviceaccount.com", sa.client_email());
     }
 
     #[tokio::test]
@@ -386,7 +386,10 @@ mod tests {
                 .provide_credential(&ctx)
                 .await?
                 .expect("external account credential must exist");
-            assert_eq!(credential.token.unwrap().access_token, "federated-token");
+            assert_eq!(
+                credential.token().unwrap().access_token(),
+                "federated-token"
+            );
             if source.get("file").is_some() {
                 assert_eq!(
                     *file_read.paths.lock().unwrap(),

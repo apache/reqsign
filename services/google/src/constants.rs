@@ -41,6 +41,9 @@ pub static GOOG_URI_ENCODE_SET: AsciiSet = NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'~');
 
+/// Percent-encode a service account path segment, preserving ASCII email addresses.
+pub(crate) const ACCOUNT_PATH_ENCODE_SET: &AsciiSet = &GOOG_URI_ENCODE_SET.remove(b'@');
+
 /// AsciiSet for [Google UriEncode](https://docs.aws.amazon.com/AmazonS3/latest/API/sig-v4-header-based-auth.html)
 ///
 /// But used in query.

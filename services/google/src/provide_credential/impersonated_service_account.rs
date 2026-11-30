@@ -79,12 +79,11 @@ impl ImpersonatedServiceAccountCredentialProvider {
             }
         }?;
         credential
-            .and_then(|credential| credential.token)
             .ok_or_else(|| {
-                Error::credential_invalid(
-                    "impersonation source did not provide an OAuth access token",
-                )
-            })
+                Error::credential_invalid("impersonation source did not provide credentials")
+            })?
+            .require_oauth_token("ADC service-account impersonation")
+            .cloned()
     }
 }
 
@@ -101,14 +100,15 @@ impl ProvideCredential for ImpersonatedServiceAccountCredentialProvider {
         let access_token = generate_access_token(
             ctx,
             endpoint,
-            &source_token.access_token,
+            source_token.access_token(),
             std::slice::from_ref(&self.target_scope),
             Some(&self.impersonated_service_account.delegates),
             Some(MAX_LIFETIME),
         )
         .await?;
 
-        let credential = Credential::with_token(access_token);
+        let credential = Credential::with_token(access_token)
+            .with_metadata(self.impersonated_service_account.metadata.clone());
         Ok(Some(
             match parse_service_account_impersonation_url(endpoint) {
                 Ok(signer_email) => credential.with_signer_email(signer_email),

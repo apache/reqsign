@@ -2,15 +2,16 @@
 
 Google Cloud Platform signing implementation for reqsign.
 
-This crate signs Google Cloud requests with OAuth 2.0 access tokens or service
-account credentials. Its default Application Default Credentials chain checks
+The default Application Default Credentials chain checks
 `GOOGLE_APPLICATION_CREDENTIALS`, the well-known gcloud credentials file, and
-the Compute Engine metadata service.
+the Compute Engine metadata service. `RequestSigner` supports OAuth access
+tokens, GCS V4 signed URLs, and opt-in credentials for ID token, direct JWT,
+and API key authentication.
 
-> Signing needs a `CryptoProvider` resolved through the `Context`: bind one with
-> `Context::with_crypto`, install a process-wide default, or use a facade
-> `default_context()` (which binds RustCrypto when the global slot is empty). A
-> bare `Context::new()` starts unbound. See
+> Service-account JWTs and GCS V4 signatures need a `CryptoProvider` from the
+> `Context`. Bind one with `Context::with_crypto`, install a process-wide default,
+> or use a facade
+> `default_context()`, which binds RustCrypto when the global slot is empty. See
 > [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
 
 ## Quick Start
@@ -65,11 +66,25 @@ For a complete runnable example that mocks the STS exchange and calls
 [`ClientSideCredentialAccessBoundaryGranter`](https://docs.rs/reqsign-google/latest/reqsign_google/struct.ClientSideCredentialAccessBoundaryGranter.html)
 rustdoc.
 
-For query signing, credential providers preserve a target service account email
-when they can determine it from impersonation or VM metadata configuration. The
-request signer uses that identity with IAMCredentials `signBlob`. An email set
-with `RequestSigner::with_signer_email` takes precedence over the
-provider-discovered identity.
+For remote GCS V4 URL signing via IAM Credentials `signBlob`, an email set
+with `RequestSigner::with_signer_email` takes precedence over the credential's
+known identity. When neither is available, a VM metadata credential fetches its
+email on the first remote signing request and caches a successful lookup for
+that metadata source. OAuth bearer authentication needs only the token endpoint.
+
+## Select a header credential
+
+Use `IdTokenCredentialProvider` to acquire an ID token for a fixed audience and
+set the same audience with `RequestSigner::with_id_token_audience`. Use
+`SelfSignedJwtCredentialProvider` for APIs that accept a direct RS256 JWT with
+an audience or scope. `ApiKeyCredentialProvider` takes an explicit key or the
+name of an environment variable read through `Context`.
+
+Header authentication preserves an existing `x-goog-user-project`. The signer
+otherwise checks its explicit quota project, `GOOGLE_CLOUD_QUOTA_PROJECT` in
+the context, then the credential's quota project metadata. Credential files can
+also supply `universe_domain` metadata. VM universe discovery is opt-in through
+`VmMetadataCredentialProvider::with_universe_domain_discovery`.
 
 ## ADC service-account impersonation
 
@@ -95,11 +110,11 @@ service-account provider uses the selected URI for both the HTTP request and
 JWT `aud`, preserving scope, signer identity, expiration, and refresh behavior.
 The authorized-user provider sends its existing refresh-token request to that URI.
 
-Credential structs and the existing file, static, and default providers continue
-to ignore JSON `token_uri`. An adapter that accepts trusted credential JSON can
-retain that field alongside `ServiceAccount` or `OAuth2Credentials` with Serde
-flattening, then pass its selection to `with_token_uri`. Prefer explicit adapter
-configuration, then the trusted file's `token_uri`, then the canonical default:
+The file, static, and default providers use Google's canonical OAuth endpoint.
+`ServiceAccount::token_uri` exposes the optional JSON field as metadata. An
+adapter that accepts trusted authorized-user JSON can retain the field with
+Serde flattening. Select the endpoint explicitly with `with_token_uri`, giving
+adapter configuration precedence over trusted JSON.
 
 ```rust
 use reqsign_google::{AuthorizedUserCredentialProvider, OAuth2Credentials};
@@ -124,9 +139,9 @@ fn provider(
 }
 ```
 
-The same pattern applies to `ServiceAccount` and
-`ServiceAccountTokenCredentialProvider::new`. A service-account provider can
-also wrap an existing credential source using `from_provider(...).with_token_uri(...)`.
+Use `ServiceAccountTokenCredentialProvider::new` for a supplied service-account
+key, or wrap an existing credential source with `from_provider`. Call
+`with_subject` to set the OAuth assertion's Workspace delegation subject.
 Both OAuth providers compose directly with the existing `Granter` APIs; adapters
 do not need to construct JWTs or implement OAuth exchanges.
 

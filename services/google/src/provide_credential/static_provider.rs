@@ -15,19 +15,27 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use log::debug;
+use std::fmt;
 
-use reqsign_core::{Context, ProvideCredential, Result, hash::base64_decode};
+use log::debug;
+use reqsign_core::{Context, Error, ProvideCredential, Result, hash::base64_decode};
 
 use crate::credential::Credential;
 
 use super::parse::parse_credential_bytes;
 
 /// StaticCredentialProvider loads credentials from a JSON string provided at construction time.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct StaticCredentialProvider {
     content: String,
     scope: Option<String>,
+}
+
+impl fmt::Debug for StaticCredentialProvider {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StaticCredentialProvider")
+            .finish_non_exhaustive()
+    }
 }
 
 impl StaticCredentialProvider {
@@ -42,12 +50,10 @@ impl StaticCredentialProvider {
     /// Create a new StaticCredentialProvider from base64-encoded JSON content.
     pub fn from_base64(content: impl Into<String>) -> Result<Self> {
         let content = content.into();
-        let decoded = base64_decode(&content).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to decode base64").with_source(e)
-        })?;
-        let json_content = String::from_utf8(decoded).map_err(|e| {
-            reqsign_core::Error::unexpected("invalid UTF-8 in decoded content").with_source(e)
-        })?;
+        let decoded = base64_decode(&content)
+            .map_err(|_| Error::unexpected("failed to decode base64 credential"))?;
+        let json_content = String::from_utf8(decoded)
+            .map_err(|_| Error::unexpected("invalid UTF-8 in decoded credential"))?;
         Ok(Self {
             content: json_content,
             scope: None,
