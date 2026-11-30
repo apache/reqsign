@@ -22,10 +22,13 @@ use std::sync::{Arc, Mutex};
 use bytes::Bytes;
 use http::{Request, Response, StatusCode};
 use reqsign_core::hash::base64_decode;
-use reqsign_core::{Error, ErrorKind, Granter, HttpSend, ProvideCredential, Result};
+use reqsign_core::{
+    Error, ErrorKind, Granter, HttpSend, ProvideCredential, Result, SignRequest, Signer,
+    time::Timestamp,
+};
 use reqsign_google::{
-    AuthorizedUserCredentialProvider, CredentialAccessBoundaryGrant,
-    CredentialAccessBoundaryPermissions, OAuth2Credentials,
+    AuthorizedUserCredentialProvider, Credential, CredentialAccessBoundaryGrant,
+    CredentialAccessBoundaryPermissions, OAuth2Credentials, RequestSigner,
     ServerSideCredentialAccessBoundaryGranter, ServiceAccount,
     ServiceAccountTokenCredentialProvider, StaticCredentialProvider,
 };
@@ -228,6 +231,62 @@ async fn adapter_selects_explicit_configuration_then_file_uri_then_default() -> 
     Ok(())
 }
 
+#[tokio::test]
+async fn signer_selects_explicit_oauth_uri_and_partitions_its_token_cache() -> Result<()> {
+    let key = service_account();
+    let provider = StaticCredentialProvider::new(
+        json!({
+            "type": "service_account",
+            "private_key": key.private_key(),
+            "client_email": key.client_email(),
+            "token_uri": "https://file.example/token",
+            "quota_project_id": "file-quota",
+        })
+        .to_string(),
+    );
+    let http = MockHttp::default();
+    let ctx = crate::common::test_context().with_http_send(http.clone());
+    let base = RequestSigner::new("storage")
+        .with_scope("signer-scope")
+        .with_time("2000-01-01T00:00:00Z".parse()?)
+        .with_clock_skew(300);
+    let signers = [
+        base.clone(),
+        base.clone().with_token_uri(CUSTOM_URI)?,
+        base.clone().with_token_uri("https://root.example")?,
+        base.with_token_uri("https://root.example/")?,
+    ]
+    .map(|signer| Signer::new(ctx.clone(), provider.clone(), signer));
+    let before = Timestamp::now().as_second();
+    for _ in 0..2 {
+        for signer in &signers {
+            let uri = "https://storage.example/object?arg=%2f";
+            let mut parts = Request::get(uri).body(())?.into_parts().0;
+            signer.sign(&mut parts, None).await?;
+            assert_eq!(parts.uri, uri);
+            assert_eq!(parts.headers["authorization"], "Bearer access-secret");
+            assert_eq!(parts.headers["x-goog-user-project"], "file-quota");
+        }
+    }
+    let after = Timestamp::now().as_second();
+    let requests = http.requests.lock().unwrap();
+    assert_eq!(requests.len(), 3);
+    for (request, endpoint) in
+        requests
+            .iter()
+            .zip([DEFAULT_URI, CUSTOM_URI, "https://root.example/"])
+    {
+        assert_eq!(request.uri().to_string(), endpoint);
+        let claims = jwt_claims(request);
+        assert_eq!(claims["aud"], endpoint);
+        assert_eq!(claims["iss"], key.client_email());
+        assert_eq!(claims["scope"], "signer-scope");
+        let issued_at = claims["iat"].as_i64().unwrap();
+        assert!((before..=after).contains(&issued_at));
+    }
+    Ok(())
+}
+
 #[test]
 fn malformed_endpoints_are_rejected_without_echoing_input() {
     for uri in [
@@ -254,6 +313,12 @@ fn malformed_endpoints_are_rejected_without_echoing_input() {
             AuthorizedUserCredentialProvider::new(oauth_credentials())
                 .with_token_uri(uri)
                 .expect_err(uri),
+            RequestSigner::new("storage")
+                .with_token_uri(uri)
+                .expect_err(uri),
+            RequestSigner::new("storage")
+                .with_iam_credentials_endpoint(uri)
+                .expect_err(uri),
         ];
         for error in errors {
             assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
@@ -269,7 +334,16 @@ async fn failures_are_redacted_and_do_not_fall_back() -> Result<()> {
         ServiceAccountTokenCredentialProvider::new(service_account()).with_token_uri(CUSTOM_URI)?;
     let user =
         AuthorizedUserCredentialProvider::new(oauth_credentials()).with_token_uri(CUSTOM_URI)?;
-    assert!(!format!("{service:?} {user:?}").contains("uri-secret"));
+    let signer = RequestSigner::new("storage")
+        .with_quota_project_id("replacement-project")
+        .with_token_uri(CUSTOM_URI)?;
+    let credential = Credential::with_service_account(service_account());
+    let request = Request::get("https://storage.example/object?arg=%2f")
+        .header("authorization", "Bearer stale")
+        .body(())?
+        .into_parts()
+        .0;
+    assert!(!format!("{service:?} {user:?} {signer:?}").contains("uri-secret"));
     assert!(!format!("{user:?}").contains("refresh-secret"));
     for http in [
         MockHttp { fail_transport: true, ..Default::default() },
@@ -284,7 +358,14 @@ async fn failures_are_redacted_and_do_not_fall_back() -> Result<()> {
         )), ..Default::default() },
     ] {
         let ctx = crate::common::test_context().with_http_send(http.clone());
-        let errors = [service.provide_credential(&ctx).await.unwrap_err(), user.provide_credential(&ctx).await.unwrap_err()];
+        let mut parts = request.clone();
+        let errors = [
+            service.provide_credential(&ctx).await.unwrap_err(),
+            user.provide_credential(&ctx).await.unwrap_err(),
+            signer.sign_request(&ctx, &mut parts, Some(&credential), None).await.unwrap_err(),
+        ];
+        assert_eq!(parts.uri, request.uri);
+        assert_eq!(parts.headers, request.headers);
         for error in errors {
             let rendered = format!("{error} {error:?}");
             for secret in ["uri-secret", "refresh-secret", "client-secret", "assertion-secret", "access-secret"] {
@@ -294,7 +375,7 @@ async fn failures_are_redacted_and_do_not_fall_back() -> Result<()> {
             if http.fail_transport { assert!(error.is_retryable()); }
         }
         let requests = http.requests.lock().unwrap();
-        assert_eq!(requests.len(), 2);
+        assert_eq!(requests.len(), 3);
         assert!(requests.iter().all(|request| request.uri() == CUSTOM_URI));
     }
     Ok(())

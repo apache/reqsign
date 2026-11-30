@@ -65,11 +65,15 @@ pub(crate) async fn exchange_jwt_bearer(
     Ok(response.into_body())
 }
 
-pub(super) fn validate_token_uri(value: &str) -> Result<()> {
+pub(crate) fn validate_token_uri(value: &str) -> Result<http::Uri> {
+    parse_http_endpoint(value, "OAuth token URI")
+}
+
+pub(crate) fn parse_http_endpoint(value: &str, name: &str) -> Result<http::Uri> {
     let invalid = || {
-        Error::config_invalid(
-            "OAuth token URI must be an absolute HTTP(S) URI with a host and no userinfo or fragment",
-        )
+        Error::config_invalid(format!(
+            "{name} must be an absolute HTTP(S) URI with a host and no userinfo or fragment"
+        ))
     };
     if value.contains('#')
         || value
@@ -87,7 +91,7 @@ pub(super) fn validate_token_uri(value: &str) -> Result<()> {
     {
         return Err(invalid());
     }
-    Ok(())
+    Ok(uri)
 }
 
 #[derive(Deserialize)]

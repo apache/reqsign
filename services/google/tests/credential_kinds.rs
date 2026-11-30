@@ -1123,6 +1123,35 @@ async fn vm_known_email_and_explicit_override_bypass_lazy_lookup() -> Result<()>
 }
 
 #[tokio::test]
+async fn vm_query_signing_rejects_invalid_clock_before_signing_io() -> Result<()> {
+    let http = MockHttp::new([
+        vm_token_response("vm-clock-test", 3600),
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Bytes::new())?,
+    ]);
+    let signer = Signer::new(
+        common::test_context().with_http_send(http.clone()),
+        VmMetadataCredentialProvider::new(),
+        RequestSigner::new("storage").with_clock_skew(i64::MIN),
+    );
+    let credential = signer.credential_for(SIGNED_URL_LIFETIME).await?;
+    assert_vm_requests(&http, &[VM_TOKEN_PATH]);
+
+    let before = request();
+    let mut parts = before.clone();
+    let err = signer
+        .sign_with_credential(&mut parts, &credential, SIGNED_URL_LIFETIME)
+        .await
+        .expect_err("invalid signing clock must fail before resolving the VM email");
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("clock skew"));
+    assert_vm_requests(&http, &[VM_TOKEN_PATH]);
+    assert_unchanged(&parts, &before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn vm_email_failure_keeps_request_intact_and_explicit_email_bypasses_lookup() -> Result<()> {
     let token = json_response(json!({"access_token": "vm-access", "expires_in": 3600}));
     let missing = Response::builder()
@@ -1286,14 +1315,12 @@ async fn post_policy_local_signature_matches_google_conformance_vector() -> Resu
 
 const POST_POLICY_TOKEN: &str = "invented-policy-oauth";
 
-fn assert_policy_sign_blob(http: &MockHttp, signer_email: &str, encoded_policy: &str) {
+fn assert_policy_sign_blob(http: &MockHttp, expected_uri: &str, encoded_policy: &str) {
     let requests = http.requests.lock().unwrap();
     assert_eq!(requests.len(), 1);
     let request = &requests[0];
     assert_eq!(request.method(), Method::POST);
-    assert_eq!(request.uri().scheme_str(), Some("https"));
-    assert_eq!(request.uri().host(), Some("iamcredentials.googleapis.com"));
-    assert_eq!(request.uri().path(), sign_blob_path(signer_email));
+    assert_eq!(request.uri().to_string(), expected_uri);
     assert_eq!(request.headers()[header::CONTENT_TYPE], "application/json");
     let authorization = &request.headers()[header::AUTHORIZATION];
     assert_eq!(authorization, &format!("Bearer {POST_POLICY_TOKEN}"));
@@ -1309,23 +1336,35 @@ async fn post_policy_iam_sign_blob_replays_google_conformance_signature() -> Res
     let vector = PostPolicyVector::official();
     // The official signature is replayed through an injected IAM response.
     let signature = hex::decode(&vector.fields["x-goog-signature"]).unwrap();
-    let http = MockHttp::new([json_response(json!({
-        "signedBlob": BASE64_STANDARD.encode(signature),
-    }))]);
-    let context = Context::new().with_http_send(http.clone());
     let credential = Credential::with_token(Token::new(POST_POLICY_TOKEN, None))
         .with_signer_email("provider@example.test");
-    let signed = RequestSigner::new("storage")
-        .with_signer_email(vector.email())
-        .sign_post_policy(
-            &context,
-            &credential,
-            vector.timestamp.parse()?,
-            vector.policy_json.as_bytes(),
-        )
-        .await?;
-    assert_policy_sign_blob(&http, vector.email(), &vector.fields["policy"]);
-    vector.assert_fields(signed);
+    let base = RequestSigner::new("storage").with_signer_email(vector.email());
+    let blob_path = sign_blob_path(vector.email());
+    for (signer, expected_uri) in [
+        (
+            base.clone(),
+            format!("https://iamcredentials.googleapis.com{blob_path}"),
+        ),
+        (
+            base.with_iam_credentials_endpoint("http://[::1]:8765/proxy/%2F/?tenant=a%2Fb")?,
+            format!("http://[::1]:8765/proxy/%2F{blob_path}?tenant=a%2Fb"),
+        ),
+    ] {
+        let http = MockHttp::new([json_response(json!({
+            "signedBlob": BASE64_STANDARD.encode(&signature),
+        }))]);
+        let context = Context::new().with_http_send(http.clone());
+        let signed = signer
+            .sign_post_policy(
+                &context,
+                &credential,
+                vector.timestamp.parse()?,
+                vector.policy_json.as_bytes(),
+            )
+            .await?;
+        assert_policy_sign_blob(&http, &expected_uri, &vector.fields["policy"]);
+        vector.assert_fields(signed);
+    }
     Ok(())
 }
 
@@ -1367,7 +1406,10 @@ async fn post_policy_uses_vm_issuer_and_preserves_policy_bytes() -> Result<()> {
         .unwrap();
     assert_vm_requests(&issuer, &[VM_TOKEN_PATH]);
 
-    let signer = RequestSigner::new("storage").with_region("us-central1");
+    let signer = RequestSigner::new("storage")
+        .with_region("us-central1")
+        .with_time("2099-01-01T00:00:00Z".parse()?)
+        .with_clock_skew(i64::MAX);
     let time = "2030-03-03T23:59:58-02:00".parse()?;
     assert_eq!(
         signer.post_policy_signing_fields(&credential, time).await?,
@@ -1386,7 +1428,11 @@ async fn post_policy_uses_vm_issuer_and_preserves_policy_bytes() -> Result<()> {
 
     let encoded_policy = BASE64_STANDARD.encode(policy_json);
     let signature = hex::encode(BASE64_STANDARD.decode(SIGNED_BLOB).unwrap());
-    assert_policy_sign_blob(&http, EMAIL, &encoded_policy);
+    let expected_uri = format!(
+        "https://iamcredentials.googleapis.com{}",
+        sign_blob_path(EMAIL)
+    );
+    assert_policy_sign_blob(&http, &expected_uri, &encoded_policy);
     assert_eq!(
         signed.into_fields(),
         [
