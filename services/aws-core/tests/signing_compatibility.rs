@@ -23,8 +23,9 @@ use reqsign_aws_core::constants::{
     X_AMZ_CONTENT_SHA_256, X_AMZ_S3_SESSION_TOKEN, X_AMZ_SECURITY_TOKEN,
 };
 use reqsign_aws_core::signing::{
-    SigV4SigningOptions, canonicalize_headers_with_standard_session_token,
-    canonicalize_signing_headers, sign_request_parts, sigv4_authentication_query,
+    SigV4SigningOptions, canonical_request_string_with_encoding,
+    canonicalize_headers_with_standard_session_token, canonicalize_signing_headers,
+    sign_request_parts, sigv4_authentication_query,
 };
 use reqsign_aws_core::{Credential, EMPTY_STRING_SHA256, PercentEncodingMode};
 use reqsign_core::SigningRequest;
@@ -72,6 +73,42 @@ fn released_header_helpers_keep_token_and_checksum_defaults() -> Result<()> {
 }
 
 #[test]
+fn released_sigv4a_canonical_helper_hashes_its_advertised_headers() -> Result<()> {
+    let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
+    let credential = credential();
+    let (mut parts, ()) = Request::get("https://example.com/key")
+        .header(header::AUTHORIZATION, "Bearer gateway-fixture")
+        .body(())?
+        .into_parts();
+
+    for expires_in in [None, Some(Duration::from_secs(60))] {
+        let mut request = SigningRequest::build(&mut parts)?;
+        canonicalize_headers_with_standard_session_token(
+            &mut request,
+            &credential,
+            expires_in,
+            now,
+        )?;
+        if expires_in.is_none() {
+            request
+                .headers
+                .insert("x-amz-region-set", HeaderValue::from_static("us-east-1"));
+        }
+        // SigV4a 4.0.0 advertises this list in both signing locations.
+        let advertised = request.header_name_to_vec_sorted().join(";");
+        let canonical =
+            canonical_request_string_with_encoding(&request, &[], PercentEncodingMode::Single)?;
+        assert_eq!(canonical.lines().rev().nth(1), Some(advertised.as_str()));
+        assert!(
+            canonical
+                .lines()
+                .any(|line| line == "authorization:Bearer gateway-fixture")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn released_sigv4_entry_point_keeps_wire_signatures() -> Result<()> {
     const URI: &str = "https://example.com/a%2Fb//next/../key?list=1";
     let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
@@ -113,13 +150,18 @@ fn released_sigv4_entry_point_keeps_wire_signatures() -> Result<()> {
         "X-Amz-Signature=ba50b3b5ac239daafaafecc7c0885d8fb928443756b77f50030b4b82a7fc85c6"
     ));
 
-    let request = SigningRequest::build(&mut presigned)?;
+    let mut request = SigningRequest::build(&mut presigned)?;
+    request.headers.insert(
+        header::AUTHORIZATION,
+        HeaderValue::from_static("Bearer gateway-fixture"),
+    );
     let authentication =
         sigv4_authentication_query(&request, &credential, expires, now, "s3", "us-east-1", true);
     assert!(
         authentication
             .iter()
-            .any(|(name, value)| name == "X-Amz-SignedHeaders" && value == "host;x-fixture")
+            .any(|(name, value)| name == "X-Amz-SignedHeaders"
+                && value == "authorization;host;x-fixture")
     );
     assert!(
         authentication

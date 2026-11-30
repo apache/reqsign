@@ -50,7 +50,7 @@ pub const X_AMZ_REGION_SET: &str = "x-amz-region-set";
 pub const X_AMZ_SECURITY_TOKEN_QUERY: &str = "X-Amz-Security-Token";
 const X_AMZ_S3_SESSION_TOKEN_QUERY: &str = "X-Amz-S3session-Token";
 
-/// Build the canonical request shared by AWS SigV4-family algorithms.
+/// Build the canonical request using all staged headers and single URI encoding.
 pub fn canonical_request_string(
     request: &SigningRequest,
     canonical_query: &[(String, String)],
@@ -58,17 +58,23 @@ pub fn canonical_request_string(
     canonical_request_string_with_encoding(request, canonical_query, PercentEncodingMode::Single)
 }
 
-/// Build an AWS canonical request with the selected URI percent-encoding mode.
+/// Build an AWS canonical request using all staged headers and the selected URI encoding.
+///
+/// SigV4a 4.0.0 advertises the full staged header list separately. Use the
+/// same list here, including any `Authorization` header still present.
 pub fn canonical_request_string_with_encoding(
     request: &SigningRequest,
     canonical_query: &[(String, String)],
     percent_encoding_mode: PercentEncodingMode,
 ) -> Result<String> {
-    canonical_request_string_with_uri_options(
+    let signed_headers = request.header_name_to_vec_sorted();
+    canonical_request_string_with_signed_headers(
         request,
         canonical_query,
         percent_encoding_mode,
         UriPathNormalizationMode::Disabled,
+        &signed_headers,
+        None,
     )
 }
 
@@ -113,7 +119,7 @@ pub fn signed_header_names<'a>(
     names
 }
 
-/// Build the canonical request using the list from [`signed_header_names`].
+/// Build the canonical request from the supplied list of signed header names.
 #[doc(hidden)]
 pub fn canonical_request_string_with_signed_headers(
     request: &SigningRequest,
@@ -993,7 +999,7 @@ fn canonicalize_signing_headers_with_payload(
     Ok(())
 }
 
-/// Build the SigV4 presigning query using the default signed headers.
+/// Build the SigV4 presigning query with the same header list as [`canonical_request_string`].
 #[doc(hidden)]
 pub fn sigv4_authentication_query(
     request: &SigningRequest,
@@ -1005,7 +1011,7 @@ pub fn sigv4_authentication_query(
     uses_s3_express_session_token: bool,
 ) -> Vec<(String, String)> {
     sigv4_authentication_query_with_signed_headers(
-        &signed_header_names(request, &[], None),
+        &request.header_name_to_vec_sorted(),
         cred,
         expires_in,
         now,
