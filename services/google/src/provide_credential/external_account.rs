@@ -31,7 +31,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::constants::IAM_SCOPE;
 use crate::credential::{
-    Credential, ExternalAccount, Token, external_account, parse_service_account_impersonation_url,
+    Credential, CredentialMetadata, ExternalAccount, Token, external_account,
+    parse_service_account_impersonation_url,
 };
 use crate::service_account_impersonation::generate_access_token;
 use reqsign_core::time::Timestamp;
@@ -84,10 +85,6 @@ struct ExecutableResponse {
     saml_response: Option<String>,
     #[serde(default)]
     expiration_time: Option<i64>,
-    #[serde(default)]
-    code: Option<String>,
-    #[serde(default)]
-    message: Option<String>,
 }
 
 struct ExecutableSubjectToken {
@@ -108,8 +105,6 @@ struct AwsMetadataCredentialResponse {
     expiration: Option<String>,
     #[serde(default)]
     code: Option<String>,
-    #[serde(default)]
-    message: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -127,13 +122,20 @@ struct AwsSignedHeader {
 }
 
 /// Google configuration for exchanging an external subject token.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct ExternalAccountConfig {
     audience: String,
     subject_token_type: String,
     token_url: String,
     service_account_impersonation_url: Option<String>,
     service_account_impersonation_lifetime: Option<Duration>,
+}
+
+impl Debug for ExternalAccountConfig {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ExternalAccountConfig")
+            .finish_non_exhaustive()
+    }
 }
 
 impl ExternalAccountConfig {
@@ -221,6 +223,7 @@ pub struct ExternalAccountCredentialProvider {
     config: ExternalAccountConfig,
     subject_token_source: ExternalAccountSubjectTokenSource,
     scope: Option<String>,
+    metadata: CredentialMetadata,
 }
 
 impl Debug for ExternalAccountCredentialProvider {
@@ -246,6 +249,7 @@ impl ExternalAccountCredentialProvider {
                 external_account.credential_source,
             ),
             scope: None,
+            metadata: external_account.metadata,
         }
     }
 
@@ -260,6 +264,7 @@ impl ExternalAccountCredentialProvider {
                 LoadedSubjectToken::new(subject_token, None),
             ),
             scope: None,
+            metadata: CredentialMetadata::default(),
         }
     }
 
@@ -275,6 +280,7 @@ impl ExternalAccountCredentialProvider {
                 LoadedSubjectToken::new(subject_token, Some(expires_at)),
             ),
             scope: None,
+            metadata: CredentialMetadata::default(),
         }
     }
 
@@ -361,7 +367,7 @@ impl ExternalAccountCredentialProvider {
         source: &external_account::UrlSource,
     ) -> Result<String> {
         let url = resolve_template(ctx, &source.url)?;
-        debug!("loading OIDC token from URL: {}", url);
+        debug!("loading OIDC token from the configured URL");
 
         let mut req = http::Request::get(&url);
 
@@ -369,15 +375,21 @@ impl ExternalAccountCredentialProvider {
         if let Some(headers) = &source.headers {
             for (key, value) in headers {
                 let value = resolve_template(ctx, value)?;
+                let mut value = http::HeaderValue::from_str(&value).map_err(|_| {
+                    Error::config_invalid("invalid external account subject-token request header")
+                })?;
+                value.set_sensitive(true);
                 req = req.header(key, value);
             }
         }
 
-        let resp = ctx
-            .http_send(req.body(Vec::<u8>::new().into()).map_err(|e| {
-                reqsign_core::Error::unexpected("failed to build HTTP request").with_source(e)
-            })?)
-            .await?;
+        let req = req.body(bytes::Bytes::new()).map_err(|_| {
+            Error::unexpected("failed to build external account subject-token request")
+        })?;
+        let resp = ctx.http_send(req).await.map_err(|err| {
+            Error::new(err.kind(), "external account subject-token request failed")
+                .set_retryable(err.is_retryable())
+        })?;
 
         if resp.status() != http::StatusCode::OK {
             let status = resp.status();
@@ -533,19 +545,16 @@ impl ExternalAccountCredentialProvider {
         let credentials_url = format!("{}/{}", credentials_url.trim_end_matches('/'), role_name);
         let content = fetch_aws_metadata_text(ctx, &credentials_url, metadata_token).await?;
         let response: AwsMetadataCredentialResponse = serde_json::from_str(content.trim())
-            .map_err(|e| {
-                reqsign_core::Error::unexpected("failed to parse AWS metadata credentials response")
-                    .with_source(e)
-            })?;
+            .map_err(|_| Error::unexpected("failed to parse AWS metadata credentials response"))?;
 
-        if let Some(code) = response.code.as_deref() {
-            if code != "Success" {
-                return Err(reqsign_core::Error::credential_invalid(format!(
-                    "AWS metadata credentials response returned [{}] {}",
-                    code,
-                    response.message.as_deref().unwrap_or_default()
-                )));
-            }
+        if response
+            .code
+            .as_deref()
+            .is_some_and(|code| code != "Success")
+        {
+            return Err(Error::credential_invalid(
+                "AWS metadata credential request was rejected",
+            ));
         }
         if response.access_key_id.is_empty() || response.secret_access_key.is_empty() {
             return Err(reqsign_core::Error::credential_invalid(
@@ -619,12 +628,15 @@ impl ExternalAccountCredentialProvider {
                 reqsign_core::Error::unexpected("failed to build AWS IMDSv2 token request")
                     .with_source(e)
             })?;
-        let resp = ctx.http_send_as_string(req).await?;
+        let resp = ctx.http_send_as_string(req).await.map_err(|err| {
+            Error::new(err.kind(), "AWS IMDSv2 session token request failed")
+                .set_retryable(err.is_retryable())
+        })?;
         if resp.status() != http::StatusCode::OK {
-            return Err(reqsign_core::Error::unexpected(format!(
-                "failed to fetch AWS IMDSv2 session token: {}",
-                resp.body()
-            )));
+            return Err(
+                Error::unexpected("failed to fetch AWS IMDSv2 session token")
+                    .with_context(format!("http_status: {}", resp.status().as_u16())),
+            );
         }
         let token = resp.into_body();
         if token.trim().is_empty() {
@@ -774,9 +786,8 @@ impl ExternalAccountCredentialProvider {
         require_expiration: bool,
         require_unexpired: bool,
     ) -> Result<ExecutableSubjectToken> {
-        let response: ExecutableResponse = serde_json::from_slice(body).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to parse executable response").with_source(e)
-        })?;
+        let response: ExecutableResponse = serde_json::from_slice(body)
+            .map_err(|_| Error::unexpected("failed to parse executable response"))?;
 
         if response.version != EXECUTABLE_RESPONSE_VERSION {
             return Err(reqsign_core::Error::credential_invalid(format!(
@@ -786,19 +797,9 @@ impl ExternalAccountCredentialProvider {
         }
 
         if !response.success {
-            let message = match (response.code.as_deref(), response.message.as_deref()) {
-                (Some(code), Some(message)) => {
-                    format!("executable credential source failed with code {code}: {message}")
-                }
-                (None, Some(message)) => {
-                    format!("executable credential source failed: {message}")
-                }
-                (Some(code), None) => {
-                    format!("executable credential source failed with code {code}")
-                }
-                (None, None) => "executable credential source failed".to_string(),
-            };
-            return Err(reqsign_core::Error::credential_invalid(message));
+            return Err(Error::credential_invalid(
+                "executable credential source reported failure",
+            ));
         }
 
         let token_type = response.token_type.as_deref().ok_or_else(|| {
@@ -810,16 +811,16 @@ impl ExternalAccountCredentialProvider {
             token_type,
             TOKEN_TYPE_JWT | TOKEN_TYPE_ID_TOKEN | TOKEN_TYPE_SAML2
         ) {
-            return Err(reqsign_core::Error::credential_invalid(format!(
-                "unsupported executable response token_type: {token_type}"
-            )));
+            return Err(Error::credential_invalid(
+                "unsupported executable response token_type",
+            ));
         }
 
         let expected = self.resolved_subject_token_type(ctx)?;
         if token_type != expected {
-            return Err(reqsign_core::Error::credential_invalid(format!(
-                "executable response token_type {token_type} does not match configured subject_token_type {expected}"
-            )));
+            return Err(Error::credential_invalid(
+                "executable response token_type does not match configured subject_token_type",
+            ));
         }
 
         let token = if token_type == TOKEN_TYPE_SAML2 {
@@ -892,35 +893,16 @@ impl ExternalAccountCredentialProvider {
         let output = execute_command_with_env(ctx, &command, &envs, timeout).await?;
         let parsed =
             self.parse_executable_response(ctx, &output.stdout, output_file.is_some(), true);
-        let subject = if output.success() {
-            parsed?
-        } else {
-            match parsed {
-                Err(err) if err.kind() == reqsign_core::ErrorKind::CredentialInvalid => {
-                    return Err(err);
-                }
-                Ok(_) => {
-                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                    let detail = if stderr.is_empty() {
-                        format!("command exited with status {}", output.status)
-                    } else {
-                        format!("command exited with status {}: {}", output.status, stderr)
-                    };
-                    return Err(reqsign_core::Error::credential_invalid(format!(
-                        "executable credential source failed: {detail}"
-                    )));
-                }
-                Err(_) => {
-                    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-                    let detail = if stderr.is_empty() {
-                        format!("command exited with status {}", output.status)
-                    } else {
-                        format!("command exited with status {}: {}", output.status, stderr)
-                    };
-                    return Err(reqsign_core::Error::credential_invalid(format!(
-                        "executable credential source failed: {detail}"
-                    )));
-                }
+        let subject = match parsed {
+            result if output.success() => result?,
+            Err(err) if err.kind() == reqsign_core::ErrorKind::CredentialInvalid => {
+                return Err(err);
+            }
+            _ => {
+                return Err(Error::credential_invalid(format!(
+                    "executable credential source failed with exit status {}",
+                    output.status,
+                )));
             }
         };
         Ok(subject.token)
@@ -959,7 +941,10 @@ impl ExternalAccountCredentialProvider {
                 reqsign_core::Error::unexpected("failed to build HTTP request").with_source(e)
             })?;
 
-        let resp = ctx.http_send(req).await?;
+        let resp = ctx.http_send(req).await.map_err(|err| {
+            Error::new(err.kind(), "Google STS token exchange request failed")
+                .set_retryable(err.is_retryable())
+        })?;
 
         if resp.status() != http::StatusCode::OK {
             let status = resp.status();
@@ -970,18 +955,14 @@ impl ExternalAccountCredentialProvider {
             );
         }
 
-        let token_resp: StsTokenResponse = serde_json::from_slice(resp.body()).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to parse STS response").with_source(e)
-        })?;
+        let token_resp: StsTokenResponse = serde_json::from_slice(resp.body())
+            .map_err(|_| Error::unexpected("failed to parse STS response"))?;
 
         let expires_at = token_resp
             .expires_in
             .map(|expires_in| Timestamp::now() + Duration::from_secs(expires_in));
 
-        Ok(Token {
-            access_token: token_resp.access_token,
-            expires_at,
-        })
+        Ok(Token::new(token_resp.access_token, expires_at))
     }
 
     async fn impersonate_service_account(
@@ -1032,7 +1013,7 @@ impl ProvideCredential for ExternalAccountCredentialProvider {
 
         // Try to impersonate service account if configured
         let final_token = if let Some(token) = self
-            .impersonate_service_account(ctx, &sts_token.access_token)
+            .impersonate_service_account(ctx, sts_token.access_token())
             .await?
         {
             token
@@ -1040,7 +1021,7 @@ impl ProvideCredential for ExternalAccountCredentialProvider {
             sts_token
         };
 
-        let credential = Credential::with_token(final_token);
+        let credential = Credential::with_token(final_token).with_metadata(self.metadata.clone());
         Ok(Some(match signer_email {
             Some(signer_email) => credential.with_signer_email(signer_email),
             None => credential,
@@ -1135,17 +1116,20 @@ async fn fetch_aws_metadata_text(
 ) -> Result<String> {
     let mut req = http::Request::builder().method(Method::GET).uri(url);
     if let Some(token) = session_token {
-        req = req.header(AWS_IMDSV2_TOKEN_HEADER, token);
+        let mut value = http::HeaderValue::from_str(token)
+            .map_err(|_| Error::credential_invalid("invalid AWS IMDSv2 session token"))?;
+        value.set_sensitive(true);
+        req = req.header(AWS_IMDSV2_TOKEN_HEADER, value);
     }
     let req = req.body(Vec::<u8>::new().into()).map_err(|e| {
         reqsign_core::Error::unexpected("failed to build AWS metadata request").with_source(e)
     })?;
-    let resp = ctx.http_send_as_string(req).await?;
+    let resp = ctx.http_send_as_string(req).await.map_err(|err| {
+        Error::new(err.kind(), "AWS metadata request failed").set_retryable(err.is_retryable())
+    })?;
     if resp.status() != http::StatusCode::OK {
-        return Err(reqsign_core::Error::unexpected(format!(
-            "AWS metadata request to {url} failed: {}",
-            resp.body()
-        )));
+        return Err(Error::unexpected("AWS metadata request failed")
+            .with_context(format!("http_status: {}", resp.status().as_u16())));
     }
     Ok(resp.into_body())
 }
@@ -1165,7 +1149,7 @@ async fn execute_command_with_env(
     timeout: Duration,
 ) -> Result<reqsign_core::CommandOutput> {
     #[cfg(windows)]
-    {
+    let (program, flag, script) = {
         let mut script = String::new();
         for (k, v) in envs {
             script.push_str("set \"");
@@ -1176,19 +1160,11 @@ async fn execute_command_with_env(
         }
         script.push_str(command);
 
-        let args = ["/C", script.as_str()];
-        tokio::time::timeout(timeout, ctx.command_execute("cmd", &args))
-            .await
-            .map_err(|_| {
-                reqsign_core::Error::credential_invalid(format!(
-                    "executable credential source timed out after {}ms",
-                    timeout.as_millis()
-                ))
-            })?
-    }
+        ("cmd", "/C", script)
+    };
 
     #[cfg(not(windows))]
-    {
+    let (program, flag, script) = {
         let mut script = String::new();
         for (k, v) in envs {
             script.push_str(k);
@@ -1199,16 +1175,25 @@ async fn execute_command_with_env(
         script.push_str("exec ");
         script.push_str(command);
 
-        let args = ["-c", script.as_str()];
-        tokio::time::timeout(timeout, ctx.command_execute("sh", &args))
-            .await
-            .map_err(|_| {
-                reqsign_core::Error::credential_invalid(format!(
-                    "executable credential source timed out after {}ms",
-                    timeout.as_millis()
-                ))
-            })?
-    }
+        ("sh", "-c", script)
+    };
+
+    let args = [flag, script.as_str()];
+    tokio::time::timeout(timeout, ctx.command_execute(program, &args))
+        .await
+        .map_err(|_| {
+            Error::credential_invalid(format!(
+                "executable credential source timed out after {}ms",
+                timeout.as_millis()
+            ))
+        })?
+        .map_err(|err| {
+            Error::new(
+                err.kind(),
+                "could not execute external account credential command",
+            )
+            .set_retryable(err.is_retryable())
+        })
 }
 
 #[cfg(windows)]
@@ -1625,6 +1610,7 @@ mod tests {
             }),
             service_account_impersonation_url: None,
             service_account_impersonation: None,
+            metadata: CredentialMetadata::default(),
         };
 
         let http = CaptureStsHttpSend {
@@ -1737,6 +1723,7 @@ mod tests {
             }),
             service_account_impersonation_url: Some(impersonation_url.to_string()),
             service_account_impersonation: None,
+            metadata: CredentialMetadata::default(),
         };
 
         let http = CaptureStsAndImpersonateHttpSend::default();
@@ -1754,7 +1741,7 @@ mod tests {
             .await?
             .expect("credential must exist");
         assert!(cred.has_valid_token());
-        assert_eq!(cred.signer_email.as_deref(), Some("sa@example.com"));
+        assert_eq!(cred.signer_email(), Some("sa@example.com"));
 
         assert_eq!(
             sts_scope.lock().expect("lock").as_deref(),
@@ -1785,6 +1772,7 @@ mod tests {
             }),
             service_account_impersonation_url: None,
             service_account_impersonation: None,
+            metadata: CredentialMetadata::default(),
         };
 
         let http = UrlThenStsHttpSend {
@@ -1836,6 +1824,7 @@ mod tests {
             credential_source: external_account::Source::Aws(source),
             service_account_impersonation_url: None,
             service_account_impersonation: None,
+            metadata: CredentialMetadata::default(),
         }
     }
 
@@ -1991,6 +1980,7 @@ mod tests {
                     .to_string(),
             ),
             service_account_impersonation: None,
+            metadata: CredentialMetadata::default(),
         }
     }
 
@@ -2123,7 +2113,9 @@ mod tests {
             .load_oidc_token(&ctx)
             .await
             .expect_err("error response must fail");
-        assert!(err.to_string().contains("Caller not authorized"));
+        assert_eq!(err.kind(), reqsign_core::ErrorKind::CredentialInvalid);
+        assert!(err.to_string().contains("reported failure"));
+        assert!(!format!("{err:?}").contains("Caller not authorized"));
     }
 
     #[derive(Clone, Debug)]
@@ -2176,7 +2168,8 @@ mod tests {
             .load_oidc_token(&ctx)
             .await
             .expect_err("non-zero exit must fail");
-        assert!(!err.to_string().is_empty());
+        assert!(err.to_string().contains("exit status"));
+        assert!(!format!("{err:?}").contains("permission denied"));
     }
 
     #[tokio::test]

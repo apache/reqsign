@@ -64,14 +64,14 @@ async fn test_client_side_credential_access_boundary_live_interoperability() -> 
     .grant(None)
     .await?;
     let token = downscoped
-        .token
+        .token()
         .expect("client-side CAB output must contain a token");
     let expires_at = token
-        .expires_at
+        .expires_at()
         .expect("client-side CAB output must have an expiration");
     let signer = Signer::new(
         crate::common::test_context(),
-        TokenCredentialProvider::new(token.access_token).with_expires_at(expires_at),
+        TokenCredentialProvider::new(token.access_token()).with_expires_at(expires_at),
         RequestSigner::new("storage"),
     );
 

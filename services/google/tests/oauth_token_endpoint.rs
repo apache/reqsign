@@ -60,18 +60,14 @@ impl HttpSend for MockHttp {
 }
 
 fn service_account() -> ServiceAccount {
-    ServiceAccount {
-        private_key: include_str!("fixtures/rsa_pkcs8.pem").into(),
-        client_email: "test@example.iam.gserviceaccount.com".into(),
-    }
+    ServiceAccount::new(
+        "test@example.iam.gserviceaccount.com",
+        include_str!("fixtures/rsa_pkcs8.pem"),
+    )
 }
 
 fn oauth_credentials() -> OAuth2Credentials {
-    OAuth2Credentials {
-        client_id: "test-client".into(),
-        client_secret: "client-secret".into(),
-        refresh_token: "refresh-secret".into(),
-    }
+    OAuth2Credentials::new("test-client", "client-secret", "refresh-secret")
 }
 
 fn jwt_claims(request: &Request<Bytes>) -> Value {
@@ -113,13 +109,13 @@ async fn service_account_uses_selected_uri_for_request_and_audience_on_each_exch
         for _ in 0..2 {
             let output = provider.provide_credential(&ctx).await?.unwrap();
             assert_eq!(
-                output.signer_email.as_deref(),
+                output.signer_email(),
                 Some("test@example.iam.gserviceaccount.com")
             );
-            assert!(output.service_account.is_none());
-            let token = output.token.unwrap();
-            assert_eq!(token.access_token, "access-secret");
-            assert!(token.expires_at.is_some());
+            assert!(output.service_account().is_none());
+            let token = output.token().unwrap();
+            assert_eq!(token.access_token(), "access-secret");
+            assert!(token.expires_at().is_some());
         }
         let requests = http.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
@@ -148,14 +144,10 @@ async fn authorized_user_uses_selected_uri_and_preserves_refresh_fields() -> Res
             provider = provider.with_token_uri(uri)?;
         }
         for _ in 0..2 {
-            let token = provider
-                .provide_credential(&ctx)
-                .await?
-                .unwrap()
-                .token
-                .unwrap();
-            assert_eq!(token.access_token, "access-secret");
-            assert!(token.expires_at.is_some());
+            let credential = provider.provide_credential(&ctx).await?.unwrap();
+            let token = credential.token().unwrap();
+            assert_eq!(token.access_token(), "access-secret");
+            assert!(token.expires_at().is_some());
         }
         let requests = http.requests.lock().unwrap();
         assert_eq!(requests.len(), 2);
@@ -189,8 +181,8 @@ async fn adapter_selects_explicit_configuration_then_file_uri_then_default() -> 
     for file_uri in [None, Some("https://file.example/token")] {
         for override_uri in [None, Some(CUSTOM_URI)] {
             let service_json = json!({
-                "type": "service_account", "private_key": sa.private_key,
-                "client_email": sa.client_email, "token_uri": file_uri,
+                "type": "service_account", "private_key": sa.private_key(),
+                "client_email": sa.client_email(), "token_uri": file_uri,
             });
             let user_json = json!({
                 "type": "authorized_user", "client_id": "test-client",
@@ -326,7 +318,7 @@ async fn custom_oauth_sources_compose_with_existing_granter() -> Result<()> {
         )
         .grant(None)
         .await?;
-        assert!(output.token.unwrap().expires_at.is_some());
+        assert!(output.token().unwrap().expires_at().is_some());
         Ok(http)
     }
     let service =

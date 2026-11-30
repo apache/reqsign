@@ -267,9 +267,8 @@ async fn main() -> Result<()> {
 }
 ```
 
-The same example is in the
-[`ClientSideCredentialAccessBoundaryGranter`](https://docs.rs/reqsign-google/latest/reqsign_google/struct.ClientSideCredentialAccessBoundaryGranter.html)
-rustdoc.
+For the next major `reqsign-google` API, see the
+[Google credential model migration](./upgrading-google-credential-model.md).
 
 ## Default signers take an explicit `Context`
 

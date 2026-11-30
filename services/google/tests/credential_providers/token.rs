@@ -51,9 +51,9 @@ async fn test_token_credential_provider_inline() -> Result<()> {
     assert!(credential.has_token());
     assert!(credential.has_valid_token());
 
-    let token = credential.token.as_ref().unwrap();
-    assert_eq!("test-access-token", token.access_token);
-    assert_eq!(Some(expires_at), token.expires_at);
+    let token = credential.token().unwrap();
+    assert_eq!("test-access-token", token.access_token());
+    assert_eq!(Some(expires_at), token.expires_at());
 
     Ok(())
 }
@@ -77,9 +77,9 @@ async fn test_token_credential_provider_from_path() -> Result<()> {
     assert!(credential.has_token());
     assert!(credential.has_valid_token());
 
-    let token = credential.token.as_ref().unwrap();
-    assert_eq!("test-access-token", token.access_token);
-    assert!(token.expires_at.is_some());
+    let token = credential.token().unwrap();
+    assert_eq!("test-access-token", token.access_token());
+    assert!(token.expires_at().is_some());
 
     Ok(())
 }
@@ -95,14 +95,13 @@ async fn test_token_credential_provider_relative_expiry_saturates_for_inline_and
         .await?
         .expect("inline credential must be provided");
     let inline_token = inline
-        .token
-        .as_ref()
+        .token()
         .expect("inline credential must contain a token");
-    assert_eq!("inline-access-token", inline_token.access_token);
+    assert_eq!("inline-access-token", inline_token.access_token());
     assert_eq!(
         Some(MAX_JIFF_UNIX_SECOND),
         inline_token
-            .expires_at
+            .expires_at()
             .map(|expires_at| expires_at.as_second())
     );
 
@@ -115,15 +114,12 @@ async fn test_token_credential_provider_relative_expiry_saturates_for_inline_and
     fs::remove_file(&path).expect("token file must be removed");
 
     let file = result?.expect("file credential must be provided");
-    let file_token = file
-        .token
-        .as_ref()
-        .expect("file credential must contain a token");
-    assert_eq!("file-access-token", file_token.access_token);
+    let file_token = file.token().expect("file credential must contain a token");
+    assert_eq!("file-access-token", file_token.access_token());
     assert_eq!(
         Some(MAX_JIFF_UNIX_SECOND),
         file_token
-            .expires_at
+            .expires_at()
             .map(|expires_at| expires_at.as_second())
     );
 

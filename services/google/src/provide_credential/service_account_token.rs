@@ -18,68 +18,21 @@
 use std::fmt::{self, Debug, Formatter};
 use std::time::Duration;
 
-use form_urlencoded::Serializer;
-use http::header::CONTENT_TYPE;
 use log::debug;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{
     Context, Error, ProvideCredential, ProvideCredentialDyn, Result, SigningCredential,
 };
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
-use crate::constants::{DEFAULT_SCOPE, GOOGLE_SCOPE, TOKEN_OPERATION_HEADROOM};
+use crate::constants::TOKEN_OPERATION_HEADROOM;
 use crate::credential::{Credential, ServiceAccount, Token};
-use crate::jwt::encode_rs256;
+use crate::jwt::{Purpose, sign_service_account_jwt};
 
-use super::oauth::{OAUTH_TOKEN_ENDPOINT, checked_expiration, oauth_error, validate_token_uri};
-const JWT_BEARER_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-const JWT_LIFETIME: Duration = Duration::from_secs(3600);
-
-#[derive(Debug, Serialize)]
-struct Claims<'a> {
-    iss: &'a str,
-    scope: &'a str,
-    aud: &'a str,
-    exp: u64,
-    iat: u64,
-}
-
-impl<'a> Claims<'a> {
-    fn new(
-        client_email: &'a str,
-        scope: &'a str,
-        token_uri: &'a str,
-        now: Timestamp,
-    ) -> Result<Self> {
-        let iat = u64::try_from(now.as_second())
-            .map_err(|_| Error::unexpected("service account JWT timestamp is invalid"))?;
-        let exp = iat
-            .checked_add(JWT_LIFETIME.as_secs())
-            .ok_or_else(|| Error::unexpected("service account JWT timestamp is invalid"))?;
-        Ok(Self {
-            iss: client_email,
-            scope,
-            aud: token_uri,
-            exp,
-            iat,
-        })
-    }
-}
-
-#[derive(Debug, Serialize)]
-struct JwtHeader {
-    alg: &'static str,
-    typ: &'static str,
-}
-
-impl JwtHeader {
-    fn rs256() -> Self {
-        Self {
-            alg: "RS256",
-            typ: "JWT",
-        }
-    }
-}
+use super::oauth::{
+    OAUTH_TOKEN_ENDPOINT, checked_expiration, exchange_jwt_bearer, resolve_scope,
+    validate_token_uri,
+};
 
 #[derive(Deserialize)]
 struct TokenResponse {
@@ -139,6 +92,7 @@ enum Source {
 pub struct ServiceAccountTokenCredentialProvider {
     source: Source,
     scope: Option<String>,
+    subject: Option<String>,
     token_uri: String,
 }
 
@@ -156,6 +110,7 @@ impl ServiceAccountTokenCredentialProvider {
         Self {
             source: Source::ServiceAccount(service_account),
             scope: None,
+            subject: None,
             token_uri: OAUTH_TOKEN_ENDPOINT.to_string(),
         }
     }
@@ -171,6 +126,7 @@ impl ServiceAccountTokenCredentialProvider {
         Self {
             source: Source::Provider(Box::new(provider)),
             scope: None,
+            subject: None,
             token_uri: OAUTH_TOKEN_ENDPOINT.to_string(),
         }
     }
@@ -181,6 +137,14 @@ impl ServiceAccountTokenCredentialProvider {
     /// the Google Cloud platform scope is used.
     pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
         self.scope = Some(scope.into());
+        self
+    }
+
+    /// Set the Workspace user delegated to by the service-account OAuth assertion.
+    ///
+    /// The service account must be authorized for domain-wide delegation.
+    pub fn with_subject(mut self, subject: impl Into<String>) -> Self {
+        self.subject = Some(subject.into());
         self
     }
 
@@ -204,127 +168,56 @@ impl ServiceAccountTokenCredentialProvider {
         self.token_uri = token_uri;
         Ok(self)
     }
-
-    async fn service_account(&self, ctx: &Context) -> Result<Option<ServiceAccount>> {
-        let service_account = match &self.source {
-            Source::ServiceAccount(service_account) => service_account.clone(),
-            Source::Provider(provider) => {
-                let credential = match provider.provide_credential_dyn(ctx).await? {
-                    Some(credential) => credential,
-                    None => return Ok(None),
-                };
-                credential.service_account.ok_or_else(|| {
-                    Error::credential_invalid(
-                        "service account OAuth token provider requires a service-account credential",
-                    )
-                })?
-            }
-        };
-
-        if !service_account.is_valid() {
-            return Err(Error::credential_invalid(
-                "service account OAuth token provider requires a client email and private key",
-            ));
-        }
-        Ok(Some(service_account))
-    }
 }
 
 impl ProvideCredential for ServiceAccountTokenCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, ctx: &Context) -> Result<Option<Self::Credential>> {
-        let Some(service_account) = self.service_account(ctx).await? else {
-            return Ok(None);
+        let source_credential;
+        let (service_account, metadata) = match &self.source {
+            Source::ServiceAccount(account) => (account, account.metadata()),
+            Source::Provider(provider) => {
+                let Some(credential) = provider.provide_credential_dyn(ctx).await? else {
+                    return Ok(None);
+                };
+                source_credential = credential;
+                let account = source_credential.service_account().ok_or_else(|| {
+                    Error::credential_invalid(
+                        "service account OAuth token provider requires a service-account credential",
+                    )
+                })?;
+                (account, source_credential.metadata())
+            }
         };
-        let token = exchange_service_account_token(
+
+        let scope = resolve_scope(ctx, self.scope.as_deref());
+        debug!("exchanging a service-account assertion for an OAuth access token");
+        let assertion = sign_service_account_jwt(
             ctx,
-            &service_account,
-            self.scope.as_deref(),
-            &self.token_uri,
-        )
-        .await?;
+            service_account,
+            Purpose::OAuth {
+                aud: &self.token_uri,
+                scope: &scope,
+                sub: self.subject.as_deref(),
+            },
+            Timestamp::now(),
+        )?;
+        let request_started_at = Timestamp::now();
+        let response = exchange_jwt_bearer(ctx, &self.token_uri, &assertion).await?;
+        let token = parse_token_response(&response, request_started_at)?;
+        let required_until = checked_expiration(Timestamp::now(), TOKEN_OPERATION_HEADROOM)?;
+        if !token.is_valid_at(required_until) {
+            return Err(Error::credential_invalid(
+                "service account OAuth token is not valid long enough for Google signing",
+            ));
+        }
         Ok(Some(
-            Credential::with_token(token).with_signer_email(service_account.client_email),
+            Credential::with_token(token)
+                .with_signer_email(service_account.client_email())
+                .with_metadata(metadata.clone()),
         ))
     }
-}
-
-fn resolve_scope(ctx: &Context, scope: Option<&str>) -> String {
-    scope
-        .map(ToOwned::to_owned)
-        .or_else(|| ctx.env_var(GOOGLE_SCOPE))
-        .unwrap_or_else(|| DEFAULT_SCOPE.to_string())
-}
-
-async fn exchange_service_account_token(
-    ctx: &Context,
-    service_account: &ServiceAccount,
-    scope: Option<&str>,
-    token_uri: &str,
-) -> Result<Token> {
-    if !service_account.is_valid() {
-        return Err(Error::credential_invalid(
-            "service account OAuth exchange requires a client email and private key",
-        ));
-    }
-
-    let scope = resolve_scope(ctx, scope);
-    debug!("exchanging service account for token with scope: {scope}");
-    let request = build_token_request(
-        ctx.crypto_provider()?,
-        service_account,
-        &scope,
-        token_uri,
-        Timestamp::now(),
-    )?;
-    let request_started_at = Timestamp::now();
-    let response = ctx.http_send(request).await.map_err(|err| {
-        Error::new(err.kind(), "service account OAuth token request failed")
-            .set_retryable(err.is_retryable())
-    })?;
-    let completed_at = Timestamp::now();
-
-    if response.status() != http::StatusCode::OK {
-        return Err(oauth_error(response.status(), response.body()));
-    }
-    let token = parse_token_response(response.body(), request_started_at)?;
-    let required_until = checked_expiration(completed_at, TOKEN_OPERATION_HEADROOM)?;
-    if !token.is_valid_at(required_until) {
-        return Err(Error::credential_invalid(
-            "service account OAuth token is not valid long enough for Google signing",
-        ));
-    }
-    Ok(token)
-}
-
-fn build_token_request(
-    provider: &dyn reqsign_core::crypto::CryptoProvider,
-    service_account: &ServiceAccount,
-    scope: &str,
-    token_uri: &str,
-    now: Timestamp,
-) -> Result<http::Request<bytes::Bytes>> {
-    let jwt = encode_rs256(
-        provider,
-        &JwtHeader::rs256(),
-        &Claims::new(&service_account.client_email, scope, token_uri, now)?,
-        service_account.private_key.as_bytes(),
-    )?;
-    let body = Serializer::new(String::new())
-        .append_pair("grant_type", JWT_BEARER_GRANT_TYPE)
-        .append_pair("assertion", &jwt)
-        .finish();
-
-    http::Request::builder()
-        .method(http::Method::POST)
-        .uri(token_uri)
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(body.into_bytes().into())
-        .map_err(|err| {
-            Error::unexpected("failed to build service account OAuth token request")
-                .with_source(err)
-        })
 }
 
 fn parse_token_response(body: &[u8], request_started_at: Timestamp) -> Result<Token> {
@@ -337,10 +230,7 @@ fn parse_token_response(body: &[u8], request_started_at: Timestamp) -> Result<To
     }
     let expires_at =
         checked_expiration(request_started_at, Duration::from_secs(response.expires_in))?;
-    Ok(Token {
-        access_token: response.access_token,
-        expires_at: Some(expires_at),
-    })
+    Ok(Token::new(response.access_token, Some(expires_at)))
 }
 
 #[cfg(test)]
@@ -349,11 +239,12 @@ mod tests {
     use std::sync::{Arc, Mutex};
 
     use bytes::Bytes;
-    use http::{HeaderMap, Method};
+    use http::{HeaderMap, Method, header::CONTENT_TYPE};
     use reqsign_core::hash::base64_decode;
     use reqsign_core::{ErrorKind, FileRead, Granter, HttpSend, StaticEnv, time::Timestamp};
     use serde_json::Value;
 
+    use crate::constants::{DEFAULT_SCOPE, GOOGLE_SCOPE};
     use crate::{
         CredentialAccessBoundaryGrant, CredentialAccessBoundaryPermissions,
         DefaultCredentialProvider, FileCredentialProvider,
@@ -442,17 +333,17 @@ mod tests {
     }
 
     fn service_account() -> ServiceAccount {
-        ServiceAccount {
-            private_key: include_str!("../../tests/fixtures/rsa_pkcs8.pem").to_string(),
-            client_email: "provider@example.iam.gserviceaccount.com".to_string(),
-        }
+        ServiceAccount::new(
+            "provider@example.iam.gserviceaccount.com",
+            include_str!("../../tests/fixtures/rsa_pkcs8.pem"),
+        )
     }
 
     fn service_account_json(service_account: &ServiceAccount) -> String {
         serde_json::json!({
             "type": "service_account",
-            "private_key": service_account.private_key,
-            "client_email": service_account.client_email,
+            "private_key": service_account.private_key(),
+            "client_email": service_account.client_email(),
         })
         .to_string()
     }
@@ -505,22 +396,20 @@ mod tests {
     #[tokio::test]
     async fn exchanges_service_account_with_exact_request_shape() -> Result<()> {
         let http = MockHttpSend::new([oauth_success("source-token", 3600)]);
-        let service_account = service_account();
+        let service_account = service_account().with_private_key_id("delegation-kid");
         let provider = ServiceAccountTokenCredentialProvider::new(service_account.clone())
-            .with_scope("scope-a scope-b");
+            .with_scope("scope-a scope-b")
+            .with_subject("workspace-user@example.test");
         let output = provider
             .provide_credential(&crate::test_context().with_http_send(http.clone()))
             .await?
             .expect("credential must be returned");
 
-        assert!(output.service_account.is_none());
-        assert_eq!(
-            output.signer_email.as_deref(),
-            Some(service_account.client_email.as_str())
-        );
-        let token = output.token.expect("token must be present");
-        assert_eq!(token.access_token, "source-token");
-        assert!(token.expires_at.is_some());
+        assert!(output.service_account().is_none());
+        assert_eq!(output.signer_email(), Some(service_account.client_email()));
+        let token = output.token().expect("token must be present");
+        assert_eq!(token.access_token(), "source-token");
+        assert!(token.expires_at().is_some());
 
         let requests = http.requests();
         assert_eq!(requests.len(), 1);
@@ -533,21 +422,25 @@ mod tests {
         );
 
         let fields = form_fields(&request.body);
-        assert_eq!(fields["grant_type"], JWT_BEARER_GRANT_TYPE);
+        assert_eq!(
+            fields["grant_type"],
+            "urn:ietf:params:oauth:grant-type:jwt-bearer"
+        );
         let segments = fields["assertion"].split('.').collect::<Vec<_>>();
         assert_eq!(segments.len(), 3);
         assert_eq!(
             decode_jwt_json(segments[0]),
-            serde_json::json!({"alg": "RS256", "typ": "JWT"})
+            serde_json::json!({"alg": "RS256", "typ": "JWT", "kid": "delegation-kid"})
         );
         let claims = decode_jwt_json(segments[1]);
-        assert_eq!(claims["iss"], service_account.client_email);
+        assert_eq!(claims["iss"], service_account.client_email());
         assert_eq!(claims["scope"], "scope-a scope-b");
+        assert_eq!(claims["sub"], "workspace-user@example.test");
         assert_eq!(claims["aud"], OAUTH_TOKEN_ENDPOINT);
         assert_eq!(
             claims["exp"].as_u64().expect("exp must be an integer")
                 - claims["iat"].as_u64().expect("iat must be an integer"),
-            JWT_LIFETIME.as_secs()
+            3600
         );
         Ok(())
     }
@@ -577,10 +470,7 @@ mod tests {
         assert!(missing.provide_credential(&ctx).await?.is_none());
 
         let wrong_variant = ServiceAccountTokenCredentialProvider::from_provider(FixedProvider {
-            credential: Some(Credential::with_token(Token {
-                access_token: "source-token".to_string(),
-                expires_at: None,
-            })),
+            credential: Some(Credential::with_token(Token::new("source-token", None))),
         });
         let err = wrong_variant
             .provide_credential(&ctx)
@@ -588,10 +478,10 @@ mod tests {
             .expect_err("token-only source must be rejected");
         assert_eq!(err.kind(), ErrorKind::CredentialInvalid);
 
-        let invalid_key = ServiceAccountTokenCredentialProvider::new(ServiceAccount {
-            private_key: "private-key-secret".to_string(),
-            client_email: "provider@example.iam.gserviceaccount.com".to_string(),
-        });
+        let invalid_key = ServiceAccountTokenCredentialProvider::new(ServiceAccount::new(
+            "provider@example.iam.gserviceaccount.com",
+            "private-key-secret",
+        ));
         let err = invalid_key
             .provide_credential(&ctx)
             .await
@@ -618,9 +508,9 @@ mod tests {
         .expect("file source must return a credential");
         assert_eq!(
             file_output
-                .token
+                .token()
                 .expect("file source token must be present")
-                .access_token,
+                .access_token(),
             "file-token"
         );
 
@@ -642,9 +532,9 @@ mod tests {
                 .expect("default source must return a credential");
         assert_eq!(
             default_output
-                .token
+                .token()
                 .expect("default source token must be present")
-                .access_token,
+                .access_token(),
             "default-token"
         );
         Ok(())
@@ -673,7 +563,7 @@ mod tests {
         )
         .expect("response must parse");
         assert_eq!(
-            token.expires_at,
+            token.expires_at(),
             Some(
                 "2030-01-01T01:00:00Z"
                     .parse()
@@ -708,7 +598,7 @@ mod tests {
             StaticCredentialProvider::new(source_json),
         );
         let debug = format!("{provider:?}");
-        assert!(!debug.contains(&service_account.private_key));
+        assert!(!debug.contains(service_account.private_key()));
         assert!(!debug.contains("BEGIN PRIVATE KEY"));
 
         let body = br#"{
@@ -751,10 +641,10 @@ mod tests {
         .grant(None)
         .await?;
 
-        assert!(output.service_account.is_none());
-        let token = output.token.expect("downscoped token must be present");
-        assert_eq!(token.access_token, "downscoped-token");
-        assert!(token.expires_at.is_some());
+        assert!(output.service_account().is_none());
+        let token = output.token().expect("downscoped token must be present");
+        assert_eq!(token.access_token(), "downscoped-token");
+        assert!(token.expires_at().is_some());
 
         let requests = http.requests();
         assert_eq!(requests.len(), 2);

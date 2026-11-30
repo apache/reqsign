@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 use crate::constants::{GOOG_URI_ENCODE_SET, TOKEN_OPERATION_HEADROOM};
 use crate::{Credential, Token};
 
-const IAM_CREDENTIALS_ENDPOINT: &str = "https://iamcredentials.googleapis.com";
+pub(crate) const IAM_CREDENTIALS_ENDPOINT: &str = "https://iamcredentials.googleapis.com";
 const IAM_CREDENTIALS_REQUEST_HEADROOM: Duration = Duration::from_secs(10);
 const MAX_ACCESS_TOKEN_LIFETIME: Duration = Duration::from_secs(43_200);
 
@@ -248,39 +248,6 @@ impl ServiceAccountImpersonationGranter {
         self
     }
 
-    fn source_token<'a>(
-        &self,
-        credential: &'a Credential,
-        required_until: Timestamp,
-    ) -> Result<&'a Token> {
-        if credential.service_account.is_some() {
-            return Err(Error::credential_invalid(
-                "Google service-account impersonation requires a token-only source credential",
-            ));
-        }
-        let token = credential.token.as_ref().ok_or_else(|| {
-            Error::credential_invalid(
-                "Google service-account impersonation requires an OAuth access token",
-            )
-        })?;
-        if !is_valid_access_token(&token.access_token) {
-            return Err(Error::credential_invalid(
-                "Google service-account impersonation source access token is empty or malformed",
-            ));
-        }
-        if token.expires_at.is_none() {
-            return Err(Error::credential_invalid(
-                "Google service-account impersonation source token expiration is required",
-            ));
-        }
-        if !token.is_valid_at(required_until) {
-            return Err(Error::credential_invalid(
-                "source OAuth access token expires before Google service-account impersonation can complete",
-            ));
-        }
-        Ok(token)
-    }
-
     fn validate_lifetime(expires_in: Option<Duration>) -> Result<()> {
         let Some(expires_in) = expires_in else {
             return Ok(());
@@ -311,14 +278,16 @@ impl GrantCredential for ServiceAccountImpersonationGranter {
         credential: &Self::Credential,
         expires_in: Option<Duration>,
     ) -> Result<Self::Credential> {
+        let operation = "Google service-account impersonation";
+        let source = credential.require_oauth_token(operation)?;
         Self::validate_lifetime(expires_in)?;
         let (endpoint, delegates) = self.grant.validate()?;
         let required_until = self.required_valid_until(credential, expires_in);
-        let source = self.source_token(credential, required_until)?;
+        validate_iam_source_token(source, required_until, operation)?;
         let token = generate_access_token(
             ctx,
             &endpoint,
-            &source.access_token,
+            source.access_token(),
             &self.grant.scopes,
             Some(&delegates),
             expires_in,
@@ -486,13 +455,10 @@ pub(crate) async fn generate_access_token(
         Error::unexpected("IAM Credentials response contains an invalid expiration")
     })?;
 
-    Ok(Token {
-        access_token: response.access_token,
-        expires_at: Some(expires_at),
-    })
+    Ok(Token::new(response.access_token, Some(expires_at)))
 }
 
-fn iam_credentials_error(status: http::StatusCode) -> Error {
+pub(crate) fn iam_credentials_error(status: http::StatusCode) -> Error {
     let error = match status {
         http::StatusCode::UNAUTHORIZED => {
             Error::credential_invalid("IAM Credentials rejected the source credential")
@@ -515,7 +481,7 @@ fn iam_credentials_error(status: http::StatusCode) -> Error {
     error.with_context(format!("http_status: {}", status.as_u16()))
 }
 
-fn is_service_account_email(value: &str) -> bool {
+pub(crate) fn is_service_account_email(value: &str) -> bool {
     let Some((local, domain)) = value.split_once('@') else {
         return false;
     };
@@ -539,7 +505,30 @@ fn is_valid_scope(value: &str) -> bool {
             .any(|value| value.is_whitespace() || value.is_control())
 }
 
-fn is_valid_access_token(value: &str) -> bool {
+fn validate_iam_source_token(
+    token: &Token,
+    required_until: Timestamp,
+    operation: &str,
+) -> Result<()> {
+    if !is_valid_access_token(token.access_token()) {
+        return Err(Error::credential_invalid(format!(
+            "{operation} source access token is empty or malformed"
+        )));
+    }
+    if token.expires_at().is_none() {
+        return Err(Error::credential_invalid(format!(
+            "{operation} source token expiration is required"
+        )));
+    }
+    if !token.is_valid_at(required_until) {
+        return Err(Error::credential_invalid(format!(
+            "source OAuth access token expires before {operation} can complete"
+        )));
+    }
+    Ok(())
+}
+
+pub(crate) fn is_valid_access_token(value: &str) -> bool {
     !value.is_empty()
         && value.is_ascii()
         && !value
@@ -641,10 +630,10 @@ mod tests {
     }
 
     fn source(expires_at: &str) -> Credential {
-        Credential::with_token(Token {
-            access_token: "source-secret-token".to_string(),
-            expires_at: Some(timestamp(expires_at)),
-        })
+        Credential::with_token(Token::new(
+            "source-secret-token",
+            Some(timestamp(expires_at)),
+        ))
     }
 
     fn grant() -> ServiceAccountImpersonationGrant {
@@ -680,13 +669,13 @@ mod tests {
             .await?;
 
         assert_eq!(
-            credential.signer_email.as_deref(),
+            credential.signer_email(),
             Some("target@example-project.iam.gserviceaccount.com")
         );
-        let token = credential.token.expect("token must exist");
-        assert_eq!(token.access_token, "impersonated-secret-token");
-        assert_eq!(token.expires_at, Some(expires_at));
-        assert!(credential.service_account.is_none());
+        let token = credential.token().expect("token must exist");
+        assert_eq!(token.access_token(), "impersonated-secret-token");
+        assert_eq!(token.expires_at(), Some(expires_at));
+        assert!(credential.service_account().is_none());
 
         let requests = http.requests.lock().expect("lock poisoned");
         let request = requests.first().expect("request must be captured");
@@ -750,26 +739,23 @@ mod tests {
         let invalid_cases = [
             (
                 ServiceAccountImpersonationGranter::new(grant()).with_time(now),
-                Credential::with_service_account(ServiceAccount {
-                    client_email: "source@example-project.iam.gserviceaccount.com".to_string(),
-                    private_key: "private-key".to_string(),
-                }),
+                Credential::with_service_account(ServiceAccount::new(
+                    "source@example-project.iam.gserviceaccount.com",
+                    "private-key",
+                )),
                 Some(Duration::from_secs(3600)),
             ),
             (
                 ServiceAccountImpersonationGranter::new(grant()).with_time(now),
-                Credential::with_token(Token {
-                    access_token: "source-secret-token".to_string(),
-                    expires_at: None,
-                }),
+                Credential::with_token(Token::new("source-secret-token", None)),
                 Some(Duration::from_secs(3600)),
             ),
             (
                 ServiceAccountImpersonationGranter::new(grant()).with_time(now),
-                Credential::with_token(Token {
-                    access_token: "malformed source token".to_string(),
-                    expires_at: Some(timestamp("2026-09-02T02:00:00Z")),
-                }),
+                Credential::with_token(Token::new(
+                    "malformed source token",
+                    Some(timestamp("2026-09-02T02:00:00Z")),
+                )),
                 Some(Duration::from_secs(3600)),
             ),
             (
@@ -911,11 +897,11 @@ mod tests {
         let first = granter.grant(None).await?;
         let second = granter.grant(None).await?;
         assert_eq!(
-            first.token.expect("token must exist").access_token,
+            first.token().expect("token must exist").access_token(),
             "first-token"
         );
         assert_eq!(
-            second.token.expect("token must exist").access_token,
+            second.token().expect("token must exist").access_token(),
             "second-token"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 1);
@@ -937,7 +923,7 @@ mod tests {
             .await?
             .expect("provider must return an impersonated credential");
         assert_eq!(
-            credential.token.expect("token must exist").access_token,
+            credential.token().expect("token must exist").access_token(),
             "provider-token"
         );
         {

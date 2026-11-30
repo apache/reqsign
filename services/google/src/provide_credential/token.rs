@@ -92,10 +92,7 @@ impl TokenCredentialProvider {
             Expiration::In(duration) => Timestamp::now().saturating_add(duration),
         });
 
-        Ok(Credential::with_token(Token {
-            access_token,
-            expires_at,
-        }))
+        Ok(Credential::with_token(Token::new(access_token, expires_at)))
     }
 }
 
@@ -112,7 +109,7 @@ impl ProvideCredential for TokenCredentialProvider {
                 debug!("loading access token from file path: {path}");
                 let content = ctx.file_read(path).await?;
                 String::from_utf8(content)
-                    .map_err(|e| Error::unexpected("invalid UTF-8 in token file").with_source(e))?
+                    .map_err(|_| Error::unexpected("invalid UTF-8 in token file"))?
             }
         };
 

@@ -100,15 +100,12 @@ async fn main() -> Result<()> {
     match chain.provide_credential(&ctx).await? {
         Some(cred) => {
             info!("Successfully resolved credentials!");
-            if let Some(sa) = &cred.service_account {
-                println!("Service Account: {}", sa.client_email);
+            if let Some(sa) = cred.service_account() {
+                println!("Service Account: {}", sa.client_email());
             }
-            if let Some(token) = &cred.token {
-                println!(
-                    "Token: {}...",
-                    &token.access_token[..20.min(token.access_token.len())]
-                );
-                if let Some(expires_at) = token.expires_at {
+            if let Some(token) = cred.token() {
+                println!("OAuth access token loaded");
+                if let Some(expires_at) = token.expires_at() {
                     println!("Expires at: {expires_at}");
                 }
             }

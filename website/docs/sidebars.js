@@ -74,6 +74,7 @@ module.exports = {
         "guides/custom-runtimes",
         "guides/testing",
         "guides/upgrading-to-0.21",
+        "guides/upgrading-google-credential-model",
       ],
     },
     "architecture",

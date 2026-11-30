@@ -16,68 +16,33 @@
 // under the License.
 
 use asyncband::mutex::Mutex;
-use form_urlencoded::Serializer;
-use http::{Uri, header};
+use http::{HeaderValue, Uri, header};
 use log::debug;
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt::{self, Debug, Formatter};
 use std::sync::{Arc, Mutex as SyncMutex, Weak};
 use std::time::Duration;
 
 use reqsign_core::{
-    Context, Result, SignRequest, SigningCredential, SigningRequest, crypto, hash::hex_sha256,
-    time::*,
+    Context, Error, Result, SignRequest, SigningCredential, SigningRequest, crypto,
+    hash::hex_sha256, time::*,
 };
 
 use crate::constants::{
-    DEFAULT_SCOPE, GOOG_QUERY_ENCODE_SET, GOOG_URI_ENCODE_SET, GOOGLE_SCOPE,
-    TOKEN_OPERATION_HEADROOM,
+    ACCOUNT_PATH_ENCODE_SET, GOOG_QUERY_ENCODE_SET, GOOG_URI_ENCODE_SET, TOKEN_OPERATION_HEADROOM,
 };
 use crate::credential::{Credential, ServiceAccount, Token};
-use crate::jwt::encode_rs256;
-use crate::provide_credential::oauth::oauth_error;
+use crate::jwt::{Purpose, sign_service_account_jwt};
+use crate::provide_credential::oauth::{
+    OAUTH_TOKEN_ENDPOINT, bearer_header, checked_expiration, exchange_jwt_bearer, resolve_scope,
+};
 
-/// Claims is used to build JWT for Google Cloud.
-#[derive(Debug, Serialize)]
-struct Claims {
-    iss: String,
-    scope: String,
-    aud: String,
-    exp: u64,
-    iat: u64,
-}
-
-impl Claims {
-    fn new(client_email: &str, scope: &str) -> Self {
-        let current = Timestamp::now().as_second() as u64;
-
-        Claims {
-            iss: client_email.to_string(),
-            scope: scope.to_string(),
-            aud: "https://oauth2.googleapis.com/token".to_string(),
-            exp: current + 3600,
-            iat: current,
-        }
-    }
-}
-
-/// Header is used to build RS256 JWT for Google Cloud OAuth2.
-#[derive(Debug, Serialize)]
-struct JwtHeader {
-    alg: &'static str,
-    typ: &'static str,
-}
-
-impl JwtHeader {
-    fn rs256() -> Self {
-        Self {
-            alg: "RS256",
-            typ: "JWT",
-        }
-    }
-}
+const GOOGLE_CLOUD_QUOTA_PROJECT: &str = "GOOGLE_CLOUD_QUOTA_PROJECT";
+const USER_PROJECT_HEADER: &str = "x-goog-user-project";
+const API_KEY_HEADER: &str = "x-goog-api-key";
 
 /// OAuth2 token response.
 #[derive(Deserialize)]
@@ -88,12 +53,12 @@ struct TokenResponse {
 }
 
 const TOKEN_CACHE_CAPACITY: usize = 64;
-const JWT_BEARER_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 #[derive(Clone, PartialEq, Eq)]
 struct TokenCacheKey {
     client_email: String,
     private_key_hash: String,
+    private_key_id: Option<String>,
     scope: String,
 }
 
@@ -106,7 +71,7 @@ impl TokenCache {
     fn find(&mut self, key: &TokenCacheKey) -> Option<Token> {
         let now = Timestamp::now();
         self.entries
-            .retain(|(_, token)| token.expires_at.is_some() && token.is_valid_at(now));
+            .retain(|(_, token)| token.expires_at().is_some() && token.is_valid_at(now));
         let index = self
             .entries
             .iter()
@@ -120,7 +85,7 @@ impl TokenCache {
     fn insert(&mut self, key: TokenCacheKey, token: Token) {
         let now = Timestamp::now();
         self.entries.retain(|(candidate, cached)| {
-            candidate != &key && cached.expires_at.is_some() && cached.is_valid_at(now)
+            candidate != &key && cached.expires_at().is_some() && cached.is_valid_at(now)
         });
         while self.entries.len() >= TOKEN_CACHE_CAPACITY {
             self.entries.pop_front();
@@ -215,6 +180,8 @@ pub struct RequestSigner {
     region: String,
     scope: Option<String>,
     signer_email: Option<String>,
+    quota_project_id: Option<String>,
+    id_token_audience: Option<String>,
     token_state: Arc<TokenState>,
 }
 
@@ -236,6 +203,8 @@ impl Default for RequestSigner {
             region: "auto".to_string(),
             scope: None,
             signer_email: None,
+            quota_project_id: None,
+            id_token_audience: None,
             token_state: Arc::default(),
         }
     }
@@ -266,6 +235,23 @@ impl RequestSigner {
         self
     }
 
+    /// Set the quota project for header authentication.
+    ///
+    /// A caller-supplied `x-goog-user-project` header takes precedence. This
+    /// setting overrides the Context environment and credential metadata.
+    pub fn with_quota_project_id(mut self, project: impl Into<String>) -> Self {
+        self.quota_project_id = Some(project.into());
+        self
+    }
+
+    /// Require an unexpired ID token for this exact audience in header mode.
+    ///
+    /// The audience is a caller-selected string, such as an IAP client ID.
+    pub fn with_id_token_audience(mut self, audience: impl Into<String>) -> Self {
+        self.id_token_audience = Some(audience.into());
+        self
+    }
+
     /// Set the region for the builder.
     pub fn with_region(mut self, region: impl Into<String>) -> Self {
         self.region = region.into();
@@ -274,13 +260,6 @@ impl RequestSigner {
 
     fn token_required_until(&self) -> Timestamp {
         Timestamp::now() + TOKEN_OPERATION_HEADROOM
-    }
-
-    fn resolve_scope(&self, ctx: &Context) -> String {
-        self.scope
-            .clone()
-            .or_else(|| ctx.env_var(GOOGLE_SCOPE))
-            .unwrap_or_else(|| DEFAULT_SCOPE.to_string())
     }
 
     #[cfg(test)]
@@ -300,10 +279,11 @@ impl RequestSigner {
     /// Exchange a service account for an access token, reusing a cached token
     /// when it remains fresh and covers the operation headroom.
     async fn cached_or_exchange_token(&self, ctx: &Context, sa: &ServiceAccount) -> Result<Token> {
-        let scope = self.resolve_scope(ctx);
+        let scope = resolve_scope(ctx, self.scope.as_deref());
         let key = TokenCacheKey {
-            client_email: sa.client_email.clone(),
-            private_key_hash: hex_sha256(ctx.crypto_provider()?, sa.private_key.as_bytes())?,
+            client_email: sa.client_email().to_owned(),
+            private_key_hash: hex_sha256(ctx.crypto_provider()?, sa.private_key().as_bytes())?,
+            private_key_id: sa.private_key_id().map(str::to_owned),
             scope: scope.clone(),
         };
 
@@ -335,7 +315,7 @@ impl RequestSigner {
                 "exchanged token is not valid long enough for header authentication",
             ));
         }
-        if token.expires_at.is_some() && token.is_valid() {
+        if token.expires_at().is_some() && token.is_valid() {
             self.token_state
                 .cache
                 .lock()
@@ -345,84 +325,102 @@ impl RequestSigner {
         Ok(token)
     }
 
-    /// Exchange a service account for an access token.
-    ///
-    /// This method is used internally when a token is needed but only a service account
-    /// is available. It creates a JWT and exchanges it for an OAuth2 access token.
     async fn exchange_token(
         &self,
         ctx: &Context,
         sa: &ServiceAccount,
         scope: &str,
     ) -> Result<Token> {
-        debug!("exchanging service account for token with scope: {scope}");
-        let provider = ctx.crypto_provider()?;
-
-        let jwt = encode_rs256(
-            provider,
-            &JwtHeader::rs256(),
-            &Claims::new(&sa.client_email, scope),
-            sa.private_key.as_bytes(),
+        debug!("exchanging a service-account assertion for an OAuth access token");
+        let assertion = sign_service_account_jwt(
+            ctx,
+            sa,
+            Purpose::OAuth {
+                aud: OAUTH_TOKEN_ENDPOINT,
+                scope,
+                sub: None,
+            },
+            Timestamp::now(),
         )?;
-
-        // Exchange JWT for access token
-        let body = Serializer::new(String::new())
-            .append_pair("grant_type", JWT_BEARER_GRANT_TYPE)
-            .append_pair("assertion", &jwt)
-            .finish();
-        let req = http::Request::builder()
-            .method(http::Method::POST)
-            .uri("https://oauth2.googleapis.com/token")
-            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(body.into_bytes().into())
-            .map_err(|e| {
-                reqsign_core::Error::unexpected("failed to build HTTP request").with_source(e)
-            })?;
-
-        let resp = ctx.http_send(req).await?;
-
-        if resp.status() != http::StatusCode::OK {
-            return Err(oauth_error(resp.status(), resp.body()));
-        }
-
-        let token_resp: TokenResponse = serde_json::from_slice(resp.body()).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to parse token response").with_source(e)
-        })?;
-
-        if token_resp.expires_in == Some(0) {
-            return Err(reqsign_core::Error::credential_invalid(
+        let response = exchange_jwt_bearer(ctx, OAUTH_TOKEN_ENDPOINT, &assertion).await?;
+        let token: TokenResponse = serde_json::from_slice(&response)
+            .map_err(|_| Error::unexpected("failed to parse OAuth access token response"))?;
+        if token.expires_in == Some(0) {
+            return Err(Error::credential_invalid(
                 "exchanged token is not valid long enough for header authentication",
             ));
         }
-
-        let expires_at = token_resp
+        let expires_at = token
             .expires_in
-            .map(|expires_in| Timestamp::now() + Duration::from_secs(expires_in));
-
-        Ok(Token {
-            access_token: token_resp.access_token,
-            expires_at,
-        })
+            .map(|expires_in| checked_expiration(Timestamp::now(), Duration::from_secs(expires_in)))
+            .transpose()?;
+        Ok(Token::new(token.access_token, expires_at))
     }
 
-    fn build_token_auth(
+    async fn sign_headers(
         &self,
-        parts: &mut http::request::Parts,
-        token: &Token,
-    ) -> Result<SigningRequest> {
-        let mut req = SigningRequest::build(parts)?;
-
-        req.headers.insert(header::AUTHORIZATION, {
-            let mut value: http::HeaderValue = format!("Bearer {}", token.access_token)
-                .parse()
-                .map_err(|e| {
-                    reqsign_core::Error::unexpected("failed to parse header value").with_source(e)
+        ctx: &Context,
+        req: &mut http::request::Parts,
+        credential: &Credential,
+    ) -> Result<()> {
+        let id_token = match (self.id_token_audience.as_deref(), credential.id_token()) {
+            (Some(expected), Some((id_token, actual))) if expected == actual => Some(id_token),
+            (Some(_), _) | (_, Some(_)) => {
+                return Err(Error::credential_invalid(
+                    "Google ID-token header authentication requires a token for the configured audience",
+                ));
+            }
+            (None, None) => None,
+        };
+        let mut signing_req = SigningRequest::build(req)?;
+        if !signing_req.headers.contains_key(USER_PROJECT_HEADER) {
+            let project = self
+                .quota_project_id
+                .as_deref()
+                .map(Cow::Borrowed)
+                .or_else(|| ctx.env_var(GOOGLE_CLOUD_QUOTA_PROJECT).map(Cow::Owned))
+                .or_else(|| credential.quota_project_id().map(Cow::Borrowed));
+            if let Some(project) = project {
+                let value = HeaderValue::from_str(&project).map_err(|_| {
+                    Error::config_invalid("Google quota project is not a valid header value")
                 })?;
-            value.set_sensitive(true);
-            value
-        });
+                signing_req.headers.insert(USER_PROJECT_HEADER, value);
+            }
+        }
+        let (name, value) = match id_token {
+            Some(token) => (header::AUTHORIZATION, bearer_header(token)?),
+            None => self.header_authentication(ctx, credential).await?,
+        };
+        signing_req.headers.insert(name, value);
+        signing_req.apply(req)
+    }
 
-        Ok(req)
+    async fn header_authentication(
+        &self,
+        ctx: &Context,
+        credential: &Credential,
+    ) -> Result<(header::HeaderName, HeaderValue)> {
+        if let Some(key) = credential.api_key() {
+            let mut value = HeaderValue::from_str(key).map_err(|_| {
+                Error::credential_invalid("invalid Google API-key authentication header")
+            })?;
+            value.set_sensitive(true);
+            return Ok((header::HeaderName::from_static(API_KEY_HEADER), value));
+        }
+        if let Some(jwt) = credential.self_signed_jwt() {
+            return Ok((header::AUTHORIZATION, bearer_header(jwt)?));
+        }
+        if let Some(token) = credential
+            .token()
+            .filter(|token| token.is_valid_at(self.token_required_until()))
+        {
+            return Ok((header::AUTHORIZATION, bearer_header(token.access_token())?));
+        }
+        let key = credential.service_account().filter(|key| key.is_valid()).ok_or_else(|| {
+            Error::credential_invalid("Google header authentication requires a valid OAuth token or local service-account key")
+        })?;
+        let token = self.cached_or_exchange_token(ctx, key).await?;
+        Ok((header::AUTHORIZATION, bearer_header(token.access_token())?))
     }
 
     fn build_string_to_sign(
@@ -497,13 +495,13 @@ impl RequestSigner {
         let (string_to_sign, authentication_query) = self.build_string_to_sign(
             provider,
             &mut req,
-            &service_account.client_email,
+            service_account.client_email(),
             now,
             expires_seconds,
         )?;
         let signature = Self::sign_with_service_account(
             provider,
-            &service_account.private_key,
+            service_account.private_key(),
             &string_to_sign,
         )?;
 
@@ -540,46 +538,37 @@ impl RequestSigner {
             reqsign_core::Error::unexpected("failed to encode signBlob request").with_source(e)
         })?;
 
+        let signer_email = utf8_percent_encode(signer_email, ACCOUNT_PATH_ENCODE_SET);
         let req = http::Request::builder()
             .method(http::Method::POST)
             .uri(format!(
                 "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{signer_email}:signBlob"
             ))
             .header(header::CONTENT_TYPE, "application/json")
-            .header(header::AUTHORIZATION, {
-                let mut value: http::HeaderValue = format!("Bearer {}", token.access_token)
-                    .parse()
-                    .map_err(|e| {
-                        reqsign_core::Error::unexpected("failed to parse header value")
-                            .with_source(e)
-                    })?;
-                value.set_sensitive(true);
-                value
-            })
+            .header(header::AUTHORIZATION, bearer_header(token.access_token())?)
             .body(body.into())
-            .map_err(|e| {
-                reqsign_core::Error::unexpected("failed to build HTTP request").with_source(e)
-            })?;
+            .map_err(|_| Error::unexpected("failed to build signBlob request"))?;
 
         if !token.is_valid_at(self.token_required_until()) {
-            return Err(reqsign_core::Error::credential_invalid(
-                "token required for iamcredentials signBlob query signing",
+            return Err(Error::credential_invalid(
+                "IAM Credentials signBlob requires an OAuth token valid for the RPC",
             ));
         }
-        let resp = ctx.http_send(req).await?;
-
-        if resp.status() != http::StatusCode::OK {
-            let body = String::from_utf8_lossy(resp.body());
-            return Err(reqsign_core::Error::unexpected(format!(
-                "iamcredentials signBlob failed: {body}"
-            )));
-        }
-
-        let sign_resp: SignBlobResponse = serde_json::from_slice(resp.body()).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to parse signBlob response").with_source(e)
+        let resp = ctx.http_send(req).await.map_err(|err| {
+            Error::new(err.kind(), "IAM Credentials signBlob request failed")
+                .set_retryable(err.is_retryable())
         })?;
 
-        let signed = reqsign_core::hash::base64_decode(&sign_resp.signed_blob)?;
+        if resp.status() != http::StatusCode::OK {
+            return Err(Error::unexpected("IAM Credentials signBlob failed")
+                .with_context(format!("http_status: {}", resp.status().as_u16())));
+        }
+
+        let sign_resp: SignBlobResponse = serde_json::from_slice(resp.body())
+            .map_err(|_| Error::unexpected("failed to parse signBlob response"))?;
+
+        let signed = reqsign_core::hash::base64_decode(&sign_resp.signed_blob)
+            .map_err(|_| Error::unexpected("signBlob response contains an invalid signature"))?;
 
         Ok(hex::encode(signed))
     }
@@ -623,13 +612,13 @@ impl SignRequest for RequestSigner {
         _expires_in: Option<Duration>,
     ) -> Timestamp {
         if credential
-            .service_account
-            .as_ref()
+            .service_account()
             .is_some_and(ServiceAccount::is_valid)
+            || credential.token().is_none()
         {
             Timestamp::now()
         } else {
-            // For query signing, the OAuth token authorizes the signBlob RPC.
+            // For query signing, the OAuth token authorizes only the signBlob RPC.
             self.token_required_until()
         }
     }
@@ -641,98 +630,67 @@ impl SignRequest for RequestSigner {
         credential: Option<&Self::Credential>,
         expires_in: Option<Duration>,
     ) -> Result<()> {
-        let Some(cred) = credential else {
+        let Some(credential) = credential else {
+            if expires_in.is_none() && self.id_token_audience.is_some() {
+                return Err(Error::credential_invalid(
+                    "Google ID-token header authentication requires an ID token",
+                ));
+            }
             return Ok(());
         };
 
-        let required_until = self.required_valid_until(cred, expires_in);
-        if !cred.is_valid_at(required_until) {
-            return Err(reqsign_core::Error::credential_invalid(
+        let required_until = self.required_valid_until(credential, expires_in);
+        if !credential.is_valid_at(required_until) {
+            return Err(Error::credential_invalid(
                 "credential expires before the requested signing operation deadline",
             ));
         }
 
-        let (signing_req, final_uri) = match expires_in {
-            // Query signing - prefer ServiceAccount, otherwise use IAMCredentials signBlob if possible.
-            Some(expires) => {
-                if let Some(sa) = cred
-                    .service_account
-                    .as_ref()
-                    .filter(|service_account| service_account.is_valid())
-                {
-                    let expires_seconds = query_expiration_seconds(expires)?;
-                    let (signing_req, uri) = self.build_signed_query_with_service_account(
-                        ctx.crypto_provider()?,
-                        req,
-                        sa,
-                        expires_seconds,
-                    )?;
-                    (signing_req, Some(uri))
-                } else if let (Some(token), Some(signer_email)) = (
-                    cred.token.as_ref(),
-                    self.signer_email
-                        .as_deref()
-                        .or(cred.signer_email.as_deref()),
-                ) {
-                    let expires_seconds = query_expiration_seconds(expires)?;
-                    let (signing_req, uri) = self
-                        .build_signed_query_via_iamcredentials(
-                            ctx,
-                            req,
-                            token,
-                            signer_email,
-                            expires_seconds,
-                        )
-                        .await?;
-                    (signing_req, Some(uri))
-                } else {
-                    return Err(reqsign_core::Error::credential_invalid(
-                        "service account or token + signer identity required for query signing",
-                    ));
-                }
-            }
-            // Header authentication - prefer valid token, otherwise exchange from SA
-            None => {
-                let token_required_until = self.token_required_until();
-                if let Some(token) = &cred.token {
-                    if token.is_valid_at(token_required_until) {
-                        (self.build_token_auth(req, token)?, None)
-                    } else if let Some(sa) = cred
-                        .service_account
-                        .as_ref()
-                        .filter(|service_account| service_account.is_valid())
-                    {
-                        // Token expired, but we have SA, use cached token or exchange for new token
-                        debug!("token expired, obtaining token from service account");
-                        let new_token = self.cached_or_exchange_token(ctx, sa).await?;
-                        (self.build_token_auth(req, &new_token)?, None)
-                    } else {
-                        return Err(reqsign_core::Error::credential_invalid(
-                            "token expired and no service account available",
-                        ));
-                    }
-                } else if let Some(sa) = cred
-                    .service_account
-                    .as_ref()
-                    .filter(|service_account| service_account.is_valid())
-                {
-                    // No token but have SA, use cached token or exchange for token
-                    let token = self.cached_or_exchange_token(ctx, sa).await?;
-                    (self.build_token_auth(req, &token)?, None)
-                } else {
-                    return Err(reqsign_core::Error::credential_invalid(
-                        "no valid credential available",
-                    ));
-                }
-            }
+        let Some(expires) = expires_in else {
+            return self.sign_headers(ctx, req, credential).await;
         };
 
-        signing_req.apply(req).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to apply signing request").with_source(e)
-        })?;
-        if let Some(uri) = final_uri {
-            req.uri = uri;
-        }
+        let (signing_req, uri) = if let Some(key) =
+            credential.service_account().filter(|key| key.is_valid())
+        {
+            let expires_seconds = query_expiration_seconds(expires)?;
+            self.build_signed_query_with_service_account(
+                ctx.crypto_provider()?,
+                req,
+                key,
+                expires_seconds,
+            )?
+        } else {
+            let missing_credential = || {
+                Error::credential_invalid(
+                    "GCS V4 URL signing requires a local service-account key or an OAuth token with signer identity",
+                )
+            };
+            let token = credential.token().ok_or_else(missing_credential)?;
+            let signer_email = self
+                .signer_email
+                .as_deref()
+                .or_else(|| credential.signer_email());
+            let (signer_email, expires_seconds) = match (signer_email, credential.metadata_source())
+            {
+                (Some(email), _) => (Cow::Borrowed(email), query_expiration_seconds(expires)?),
+                (None, Some(source)) => {
+                    let expires_seconds = query_expiration_seconds(expires)?;
+                    (Cow::Owned(source.signer_email().await?), expires_seconds)
+                }
+                (None, None) => return Err(missing_credential()),
+            };
+            self.build_signed_query_via_iamcredentials(
+                ctx,
+                req,
+                token,
+                &signer_email,
+                expires_seconds,
+            )
+            .await?
+        };
+        signing_req.apply(req)?;
+        req.uri = uri;
         Ok(())
     }
 }
@@ -928,6 +886,7 @@ fn append_query_fragment(uri: &Uri, fragment: &str) -> Result<Uri> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::constants::{DEFAULT_SCOPE, GOOGLE_SCOPE};
     use bytes::Bytes;
     use http::header;
     use reqsign_core::{ErrorKind, HttpSend, ProvideCredential, Signer};
@@ -1047,14 +1006,14 @@ mod tests {
     }
 
     fn query_signing_credentials() -> [Credential; 2] {
-        let service_account = Credential::with_service_account(ServiceAccount {
-            client_email: "test-signer@example.com".to_string(),
-            private_key: include_str!("../tests/fixtures/rsa_pkcs8.pem").to_string(),
-        });
-        let iam = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(60)),
-        })
+        let service_account = Credential::with_service_account(ServiceAccount::new(
+            "test-signer@example.com",
+            include_str!("../tests/fixtures/rsa_pkcs8.pem"),
+        ));
+        let iam = Credential::with_token(Token::new(
+            "test-access-token",
+            Some(Timestamp::now() + Duration::from_secs(60)),
+        ))
         .with_signer_email("test-signer@example.com");
         [service_account, iam]
     }
@@ -1145,9 +1104,9 @@ mod tests {
 
             let expected = expected_string_to_sign(&ctx, &parts.uri, &canonical_request)?;
             let signature = query_get(query, "X-Goog-Signature").unwrap();
-            if let Some(service_account) = credential.service_account {
+            if let Some(service_account) = credential.service_account() {
                 let expected_signature = ctx.crypto_provider()?.rsa_pkcs1v15_sha256_sign(
-                    service_account.private_key.as_bytes(),
+                    service_account.private_key().as_bytes(),
                     expected.as_bytes(),
                 )?;
                 assert_eq!(signature, hex::encode(expected_signature));
@@ -1269,10 +1228,13 @@ mod tests {
             .body(())?
             .into_parts()
             .0;
-        let mut expired = iam.clone();
-        expired.token.as_mut().unwrap().expires_at = Some(Timestamp::now());
-        let mut missing_signer = iam.clone();
-        missing_signer.signer_email = None;
+        let oauth = iam
+            .token()
+            .expect("IAM query credential has an OAuth token");
+        let expired =
+            Credential::with_token(Token::new(oauth.access_token(), Some(Timestamp::now())))
+                .with_signer_email(iam.signer_email().expect("IAM query signer identity"));
+        let missing_signer = Credential::with_token(oauth.clone());
 
         for (credential, duration, kind, message) in [
             (
@@ -1313,14 +1275,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn query_signing_uses_credential_signer_email() -> Result<()> {
+    async fn query_signing_uses_oauth_for_an_incomplete_key_with_signer_email() -> Result<()> {
         let signer_email = "inferred-signer@example.com";
         let ctx = crate::test_context()
             .with_http_send(MockHttpSend::default().with_expected_signer_email(signer_email));
-        let credential = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(60)),
-        })
+        let credential = Credential::with_service_account_and_token(
+            ServiceAccount::new("key-identity@example.test", ""),
+            Token::new(
+                "test-access-token",
+                Some(Timestamp::now() + Duration::from_secs(60)),
+            ),
+        )
         .with_signer_email(signer_email);
         let mut parts = http::Request::get("https://storage.googleapis.com/bucket/object")
             .body(())?
@@ -1352,10 +1317,10 @@ mod tests {
         let explicit_email = "explicit-signer@example.com";
         let ctx = crate::test_context()
             .with_http_send(MockHttpSend::default().with_expected_signer_email(explicit_email));
-        let credential = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(60)),
-        })
+        let credential = Credential::with_token(Token::new(
+            "test-access-token",
+            Some(Timestamp::now() + Duration::from_secs(60)),
+        ))
         .with_signer_email("inferred-signer@example.com");
         let mut parts = http::Request::get("https://storage.googleapis.com/bucket/object")
             .body(())?
@@ -1388,10 +1353,10 @@ mod tests {
     -> Result<()> {
         let mock_http = MockHttpSend::default();
         let ctx = crate::test_context().with_http_send(mock_http);
-        let credential = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(60)),
-        });
+        let credential = Credential::with_token(Token::new(
+            "test-access-token",
+            Some(Timestamp::now() + Duration::from_secs(60)),
+        ));
         assert!(!credential.is_valid());
 
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1430,11 +1395,8 @@ mod tests {
     #[tokio::test]
     async fn bearer_authentication_preserves_uri_and_header_values() -> Result<()> {
         let signer = RequestSigner::new("storage");
-        let credential = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: None,
-        })
-        .with_signer_email("signer@example.com");
+        let credential = Credential::with_token(Token::new("test-access-token", None))
+            .with_signer_email("signer@example.com");
         let original_uri = format!("https://storage.googleapis.com/bucket/object?{RAW_QUERY}");
         let mut parts = http::Request::get(&original_uri)
             .header("x-custom", " value ")
@@ -1458,10 +1420,10 @@ mod tests {
     #[tokio::test]
     async fn bearer_authentication_uses_token_inside_refresh_window() -> Result<()> {
         let signer = RequestSigner::new("storage");
-        let credential = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(30)),
-        });
+        let credential = Credential::with_token(Token::new(
+            "test-access-token",
+            Some(Timestamp::now() + Duration::from_secs(30)),
+        ));
         assert!(!credential.is_valid());
 
         let mut parts = http::Request::get("https://storage.googleapis.com/bucket/object")
@@ -1482,10 +1444,10 @@ mod tests {
 
     #[tokio::test]
     async fn service_account_exchange_preserves_optional_expiration_response() -> Result<()> {
-        let credential = Credential::with_service_account(ServiceAccount {
-            private_key: include_str!("../tests/fixtures/rsa_pkcs8.pem").to_string(),
-            client_email: "signer@example.iam.gserviceaccount.com".to_string(),
-        });
+        let credential = Credential::with_service_account(ServiceAccount::new(
+            "signer@example.iam.gserviceaccount.com",
+            include_str!("../tests/fixtures/rsa_pkcs8.pem"),
+        ));
         let mut parts = http::Request::get("https://storage.googleapis.com/bucket/object")
             .body(())?
             .into_parts()
@@ -1506,10 +1468,10 @@ mod tests {
 
     #[tokio::test]
     async fn signer_reuses_refreshed_token_for_operation_but_refreshes_next_time() -> Result<()> {
-        let credential = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(30)),
-        });
+        let credential = Credential::with_token(Token::new(
+            "test-access-token",
+            Some(Timestamp::now() + Duration::from_secs(30)),
+        ));
         assert!(!credential.is_valid());
 
         let calls = Arc::new(AtomicUsize::new(0));
@@ -1543,10 +1505,10 @@ mod tests {
     #[tokio::test]
     async fn bearer_authentication_rejects_token_shorter_than_operation_headroom() -> Result<()> {
         let signer = RequestSigner::new("storage");
-        let credential = Credential::with_token(Token {
-            access_token: "test-access-token".to_string(),
-            expires_at: Some(Timestamp::now() + Duration::from_secs(5)),
-        });
+        let credential = Credential::with_token(Token::new(
+            "test-access-token",
+            Some(Timestamp::now() + Duration::from_secs(5)),
+        ));
         let mut parts = http::Request::get("https://storage.googleapis.com/bucket/object")
             .body(())?
             .into_parts()
@@ -1605,17 +1567,17 @@ mod tests {
     }
 
     fn test_service_account(client_email: &str) -> ServiceAccount {
-        ServiceAccount {
-            private_key: include_str!("../tests/fixtures/rsa_pkcs8.pem").to_string(),
-            client_email: client_email.to_string(),
-        }
+        ServiceAccount::new(
+            client_email,
+            include_str!("../tests/fixtures/rsa_pkcs8.pem"),
+        )
     }
 
     fn test_service_account_with_alternate_key(client_email: &str) -> ServiceAccount {
-        ServiceAccount {
-            private_key: include_str!("../tests/fixtures/rsa_pkcs8_alt.pem").to_string(),
-            client_email: client_email.to_string(),
-        }
+        ServiceAccount::new(
+            client_email,
+            include_str!("../tests/fixtures/rsa_pkcs8_alt.pem"),
+        )
     }
 
     #[tokio::test]
@@ -2163,21 +2125,18 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn expired_credential_token_with_service_account_uses_token_cache() -> Result<()> {
+    async fn supplied_access_token_precedes_cached_or_exchanged_token() -> Result<()> {
         let http = QueuedOAuthHttpSend::new([QueuedOAuthHttpSend::json_response(
             r#"{"access_token":"exchanged-from-expired","expires_in":3600}"#,
         )]);
         let ctx = crate::test_context().with_http_send(http.clone());
-        let credential = Credential {
-            service_account: Some(test_service_account(
-                "signer@example.iam.gserviceaccount.com",
-            )),
-            token: Some(Token {
-                access_token: "expired-token".to_string(),
-                expires_at: Some(Timestamp::now() - Duration::from_secs(60)),
-            }),
-            signer_email: None,
-        };
+        let credential = Credential::with_service_account_and_token(
+            test_service_account("cache@example.iam.gserviceaccount.com"),
+            Token::new(
+                "expired-token",
+                Some(Timestamp::now() - Duration::from_secs(60)),
+            ),
+        );
         let signer = RequestSigner::new("storage");
 
         for _ in 0..3 {
@@ -2196,6 +2155,22 @@ mod tests {
 
         assert_eq!(http.calls.load(Ordering::SeqCst), 1);
         assert_eq!(signer.cache_len(), 1);
+
+        let key = credential.service_account().unwrap().clone();
+        let supplied =
+            Credential::with_service_account_and_token(key, Token::new("supplied-token", None));
+        let mut parts = http::Request::get("https://storage.googleapis.com/bucket/object")
+            .body(())?
+            .into_parts()
+            .0;
+        signer
+            .sign_request(&ctx, &mut parts, Some(&supplied), None)
+            .await?;
+        assert_eq!(
+            parts.headers[header::AUTHORIZATION],
+            "Bearer supplied-token"
+        );
+        assert_eq!(http.calls.load(Ordering::SeqCst), 1);
         Ok(())
     }
 
@@ -2204,9 +2179,13 @@ mod tests {
     -> Result<()> {
         let http = QueuedOAuthHttpSend::new([]);
         let ctx = crate::test_context().with_http_send(http.clone());
-        let credential = Credential::with_service_account(test_service_account(
-            "signer@example.iam.gserviceaccount.com",
-        ));
+        let credential = Credential::with_service_account_and_token(
+            test_service_account("signer@example.iam.gserviceaccount.com"),
+            Token::new(
+                "expired-token",
+                Some(Timestamp::now() - Duration::from_secs(60)),
+            ),
+        );
         let signer = RequestSigner::new("storage");
         let mut parts = http::Request::get("https://storage.googleapis.com/bucket/object")
             .body(())?
@@ -2241,16 +2220,14 @@ mod tests {
         let key_for = |index: usize| TokenCacheKey {
             client_email: format!("sa-{index}@example.iam.gserviceaccount.com"),
             private_key_hash: "hash".to_string(),
+            private_key_id: None,
             scope: DEFAULT_SCOPE.to_string(),
         };
 
         for index in 0..TOKEN_CACHE_CAPACITY {
             cache.insert(
                 key_for(index),
-                Token {
-                    access_token: format!("token-{index}"),
-                    expires_at,
-                },
+                Token::new(format!("token-{index}"), expires_at),
             );
         }
         assert_eq!(cache.len(), TOKEN_CACHE_CAPACITY);
@@ -2260,16 +2237,13 @@ mod tests {
             cache
                 .find(&key_for(0))
                 .expect("entry 0 must exist")
-                .access_token,
+                .access_token(),
             "token-0"
         );
 
         cache.insert(
             key_for(TOKEN_CACHE_CAPACITY),
-            Token {
-                access_token: format!("token-{TOKEN_CACHE_CAPACITY}"),
-                expires_at,
-            },
+            Token::new(format!("token-{TOKEN_CACHE_CAPACITY}"), expires_at),
         );
         assert_eq!(cache.len(), TOKEN_CACHE_CAPACITY);
         assert!(cache.find(&key_for(0)).is_some());

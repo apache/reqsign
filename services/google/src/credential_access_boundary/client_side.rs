@@ -320,11 +320,14 @@ impl Drop for RefreshLockLease {
 ///         source,
 ///         ClientSideCredentialAccessBoundaryGranter::new(grant),
 ///     );
-///     let first = granter.grant(None).await?.token.expect("CAB token");
-///     let second = granter.grant(None).await?.token.expect("CAB token");
-///     assert!(first.access_token.starts_with("intermediary."));
-///     assert!(second.access_token.starts_with("intermediary."));
-///     assert_ne!(first.access_token, second.access_token);
+///     let first = granter.grant(None).await?;
+///     let second = granter.grant(None).await?;
+///     let first = first.token().expect("CAB token");
+///     let second = second.token().expect("CAB token");
+///     assert!(first.access_token().starts_with("intermediary."));
+///     assert!(second.access_token().starts_with("intermediary."));
+///     assert_ne!(first.access_token(), second.access_token());
+///     assert!(first.expires_at().is_some());
 ///     println!("client-side CAB token generated with a mock STS response");
 ///     Ok(())
 /// }
@@ -476,27 +479,13 @@ impl ClientSideCredentialAccessBoundaryGranter {
         Ok(requested)
     }
 
-    fn source_token<'a>(
-        &self,
-        credential: &'a Credential,
-        required_until: Timestamp,
-    ) -> Result<&'a Token> {
-        if credential.service_account.is_some() {
-            return Err(Error::credential_invalid(
-                "client-side credential access boundary requires a token-only source credential",
-            ));
-        }
-        let token = credential.token.as_ref().ok_or_else(|| {
-            Error::credential_invalid(
-                "client-side credential access boundary requires an OAuth access token",
-            )
-        })?;
-        if token.access_token.is_empty() {
+    fn validate_source_token(token: &Token, required_until: Timestamp) -> Result<()> {
+        if token.access_token().is_empty() {
             return Err(Error::credential_invalid(
                 "client-side credential access boundary source access token is empty",
             ));
         }
-        if token.expires_at.is_none() {
+        if token.expires_at().is_none() {
             return Err(Error::credential_invalid(
                 "client-side credential access boundary source token expiration is required",
             ));
@@ -506,7 +495,7 @@ impl ClientSideCredentialAccessBoundaryGranter {
                 "source OAuth access token expires before the client-side CAB intermediary exchange can complete",
             ));
         }
-        Ok(token)
+        Ok(())
     }
 
     fn build_intermediary_request(
@@ -568,7 +557,7 @@ impl ClientSideCredentialAccessBoundaryGranter {
                 })?,
         );
 
-        let source_expiration = source.expires_at.ok_or_else(|| {
+        let source_expiration = source.expires_at().ok_or_else(|| {
             Error::credential_invalid(
                 "client-side credential access boundary source token expiration is required",
             )
@@ -611,14 +600,14 @@ impl ClientSideCredentialAccessBoundaryGranter {
         provider: &dyn crypto::CryptoProvider,
         source: &Token,
     ) -> Result<IntermediaryCacheKey> {
-        let source_expires_at = source.expires_at.ok_or_else(|| {
+        let source_expires_at = source.expires_at().ok_or_else(|| {
             Error::credential_invalid(
                 "client-side credential access boundary source token expiration is required",
             )
         })?;
         Ok(IntermediaryCacheKey {
             endpoint: STS_ENDPOINT,
-            source_authority: hex_sha256(provider, source.access_token.as_bytes())?,
+            source_authority: hex_sha256(provider, source.access_token().as_bytes())?,
             source_expires_at,
         })
     }
@@ -665,7 +654,7 @@ impl ClientSideCredentialAccessBoundaryGranter {
             ));
         }
 
-        let request = self.build_intermediary_request(&source.access_token)?;
+        let request = self.build_intermediary_request(source.access_token())?;
         let response = ctx.http_send(request).await.map_err(|err| {
             Error::new(
                 err.kind(),
@@ -737,14 +726,15 @@ impl GrantCredential for ClientSideCredentialAccessBoundaryGranter {
         credential: &Self::Credential,
         expires_in: Option<Duration>,
     ) -> Result<Self::Credential> {
+        let source = credential.require_oauth_token("client-side credential access boundary")?;
         let minimum_lifetime = self.effective_minimum_lifetime(expires_in)?;
         let restrictions = serialize_restrictions(&self.grant)?;
         let required_until = checked_expiration(
             self.now(),
             minimum_lifetime.saturating_add(TOKEN_EXCHANGE_HEADROOM),
         )?;
+        Self::validate_source_token(source, required_until)?;
         let provider = ctx.crypto_provider()?;
-        let source = self.source_token(credential, required_until)?;
         let intermediary = self
             .intermediary_credentials(ctx, provider, source, minimum_lifetime)
             .await?;
@@ -758,10 +748,8 @@ impl GrantCredential for ClientSideCredentialAccessBoundaryGranter {
             intermediary.access_token.as_str(),
             URL_SAFE_NO_PAD.encode(encrypted)
         );
-        let output = Credential::with_token(Token {
-            access_token,
-            expires_at: Some(intermediary.expires_at),
-        });
+        let output =
+            Credential::with_token(Token::new(access_token, Some(intermediary.expires_at)));
 
         let completed_at = self.time_after_generation();
         let required_until = checked_expiration(completed_at, minimum_lifetime)?;
@@ -1381,10 +1369,7 @@ mod tests {
     }
 
     fn source_token(access_token: &str, expires_at: Option<Timestamp>) -> Credential {
-        Credential::with_token(Token {
-            access_token: access_token.to_string(),
-            expires_at,
-        })
+        Credential::with_token(Token::new(access_token, expires_at))
     }
 
     fn viewer_bucket_grant() -> CredentialAccessBoundaryGrant {
@@ -1437,17 +1422,16 @@ mod tests {
     }
 
     fn output_token(credential: &Credential) -> &Token {
-        assert!(credential.service_account.is_none());
+        assert!(credential.service_account().is_none());
         credential
-            .token
-            .as_ref()
+            .token()
             .expect("granted credential must contain a token")
     }
 
     fn decrypt_restrictions(
         credential: &Credential,
     ) -> (String, [u8; AES_GCM_NONCE_BYTES], ClientSideAccessBoundary) {
-        let token = &output_token(credential).access_token;
+        let token = output_token(credential).access_token();
         let (intermediary, encoded_restrictions) = token
             .split_once('.')
             .expect("client-issued token must contain two parts");
@@ -1533,7 +1517,7 @@ mod tests {
         assert!(calls[0].aad.is_empty());
         assert_eq!(calls[0].plaintext, VIEWER_GRANT_PROTO);
 
-        let token = &output_token(&output).access_token;
+        let token = output_token(&output).access_token();
         let (_, encoded) = token
             .split_once('.')
             .expect("client-issued token must contain two parts");
@@ -1845,23 +1829,13 @@ mod tests {
         let ctx = test_context().with_http_send(http.clone());
         let operation =
             ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
-        let valid_token = Token {
-            access_token: "source".to_string(),
-            expires_at: Some(now + Duration::from_secs(2 * 60 * 60)),
-        };
+        let valid_token = Token::new("source", Some(now + Duration::from_secs(2 * 60 * 60)));
         let invalid_sources = [
-            Credential::with_service_account(ServiceAccount {
-                private_key: "private".to_string(),
-                client_email: "service@example.com".to_string(),
-            }),
-            Credential {
-                service_account: Some(ServiceAccount {
-                    private_key: "private".to_string(),
-                    client_email: "service@example.com".to_string(),
-                }),
-                token: Some(valid_token),
-                signer_email: None,
-            },
+            Credential::with_service_account(ServiceAccount::new("service@example.com", "private")),
+            Credential::with_service_account_and_token(
+                ServiceAccount::new("service@example.com", "private"),
+                valid_token,
+            ),
             source_token("", Some(now + Duration::from_secs(2 * 60 * 60))),
             source_token("source", None),
             source_token("source", Some(now + DEFAULT_MINIMUM_TOKEN_LIFETIME)),
@@ -1935,7 +1909,7 @@ mod tests {
             .expect("maximum feasible lifetime must succeed");
 
         assert_eq!(
-            output_token(&output).expires_at,
+            output_token(&output).expires_at(),
             Some(timestamp("2030-01-01T12:00:01Z"))
         );
     }
@@ -1967,7 +1941,7 @@ mod tests {
             .await
             .expect("explicit expiration must succeed");
         assert_eq!(
-            output_token(&explicit).expires_at,
+            output_token(&explicit).expires_at(),
             Some(timestamp("2030-01-01T01:00:02Z"))
         );
 
@@ -2002,7 +1976,7 @@ mod tests {
             )
             .await
             .expect("STS expiration must clamp to source expiration");
-        assert_eq!(output_token(&clamped).expires_at, Some(source_expiry));
+        assert_eq!(output_token(&clamped).expires_at(), Some(source_expiry));
     }
 
     #[tokio::test]
@@ -2171,6 +2145,16 @@ mod tests {
             .grant_credential(&ctx, &source, None)
             .await
             .expect("first grant must succeed");
+        let mixed = Credential::with_service_account_and_token(
+            ServiceAccount::new("combined@example.test", "invented-key"),
+            source.token().unwrap().clone(),
+        );
+        let err = operation
+            .grant_credential(&ctx, &mixed, None)
+            .await
+            .expect_err("a local key with the cached source token is still incompatible");
+        assert_eq!(err.kind(), ErrorKind::CredentialInvalid);
+
         let second = operation
             .grant_credential(&ctx, &source, None)
             .await
@@ -2179,12 +2163,12 @@ mod tests {
         assert_eq!(http.calls.load(Ordering::SeqCst), 1);
         assert_eq!(operation.cache_len().await, 1);
         assert_ne!(
-            output_token(&first).access_token,
-            output_token(&second).access_token
+            output_token(&first).access_token(),
+            output_token(&second).access_token()
         );
         assert_eq!(
-            output_token(&first).expires_at,
-            output_token(&second).expires_at
+            output_token(&first).expires_at(),
+            output_token(&second).expires_at()
         );
         assert_eq!(decrypt_restrictions(&first).1, [1; AES_GCM_NONCE_BYTES]);
         assert_eq!(decrypt_restrictions(&second).1, [2; AES_GCM_NONCE_BYTES]);
@@ -2443,7 +2427,7 @@ mod tests {
                 .await
                 .expect("grant task must not panic")
                 .expect("concurrent grant must succeed");
-            tokens.insert(output_token(&output).access_token.clone());
+            tokens.insert(output_token(&output).access_token().to_owned());
         }
         assert_eq!(tokens.len(), 8);
         assert_eq!(http.calls.load(Ordering::SeqCst), 1);
@@ -2604,8 +2588,8 @@ mod tests {
         assert_eq!(provider_calls.load(Ordering::SeqCst), 1);
         assert_eq!(http.calls.load(Ordering::SeqCst), 1);
         assert_ne!(
-            output_token(&first).access_token,
-            output_token(&second).access_token
+            output_token(&first).access_token(),
+            output_token(&second).access_token()
         );
     }
 
@@ -2625,7 +2609,7 @@ mod tests {
             )
             .await
             .expect("client-side grant must succeed");
-        let expected = format!("Bearer {}", output_token(&output).access_token);
+        let expected = format!("Bearer {}", output_token(&output).access_token());
         let (provider, _) = FixedCredentialProvider::new(output);
         let signer = Signer::new(test_context(), provider, RequestSigner::new("storage"));
         let mut parts =

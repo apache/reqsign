@@ -154,27 +154,13 @@ impl ServerSideCredentialAccessBoundaryGranter {
         self
     }
 
-    fn source_token<'a>(
-        &self,
-        credential: &'a Credential,
-        required_until: Timestamp,
-    ) -> Result<&'a Token> {
-        if credential.service_account.is_some() {
-            return Err(Error::credential_invalid(
-                "server-side credential access boundary exchange requires a token-only source credential",
-            ));
-        }
-        let token = credential.token.as_ref().ok_or_else(|| {
-            Error::credential_invalid(
-                "server-side credential access boundary exchange requires an OAuth access token",
-            )
-        })?;
-        if token.access_token.is_empty() {
+    fn validate_source_token(token: &Token, required_until: Timestamp) -> Result<()> {
+        if token.access_token().is_empty() {
             return Err(Error::credential_invalid(
                 "server-side credential access boundary source access token is empty",
             ));
         }
-        if token.expires_at.is_none() {
+        if token.expires_at().is_none() {
             return Err(Error::credential_invalid(
                 "server-side credential access boundary source token expiration is required",
             ));
@@ -184,7 +170,7 @@ impl ServerSideCredentialAccessBoundaryGranter {
                 "source OAuth access token expires before the server-side CAB exchange can complete",
             ));
         }
-        Ok(token)
+        Ok(())
     }
 
     fn build_request(
@@ -232,7 +218,7 @@ impl ServerSideCredentialAccessBoundaryGranter {
             ));
         }
 
-        let source_expiration = source.expires_at.ok_or_else(|| {
+        let source_expiration = source.expires_at().ok_or_else(|| {
             Error::credential_invalid(
                 "server-side credential access boundary source token expiration is required",
             )
@@ -264,10 +250,8 @@ impl ServerSideCredentialAccessBoundaryGranter {
             ));
         }
 
-        let credential = Credential::with_token(Token {
-            access_token: token_response.access_token,
-            expires_at: Some(expires_at),
-        });
+        let credential =
+            Credential::with_token(Token::new(token_response.access_token, Some(expires_at)));
         let required_until = checked_expiration(response_time, TOKEN_OPERATION_HEADROOM)?;
         if !credential.is_valid_at(required_until) {
             return Err(Error::credential_invalid(
@@ -295,6 +279,8 @@ impl GrantCredential for ServerSideCredentialAccessBoundaryGranter {
         credential: &Self::Credential,
         expires_in: Option<Duration>,
     ) -> Result<Self::Credential> {
+        let source =
+            credential.require_oauth_token("server-side credential access boundary exchange")?;
         if expires_in.is_some() {
             return Err(Error::request_invalid(
                 "server-side credential access boundary exchange does not accept a requested lifetime",
@@ -303,8 +289,8 @@ impl GrantCredential for ServerSideCredentialAccessBoundaryGranter {
 
         let options = self.grant.options_json()?;
         let required_until = self.required_valid_until(credential, expires_in);
-        let source = self.source_token(credential, required_until)?;
-        let request = self.build_request(&source.access_token, &options)?;
+        Self::validate_source_token(source, required_until)?;
+        let request = self.build_request(source.access_token(), &options)?;
         let response = ctx.http_send(request).await.map_err(|err| {
             Error::new(err.kind(), "server-side CAB STS request failed")
                 .set_retryable(err.is_retryable())
@@ -455,10 +441,7 @@ mod tests {
     }
 
     fn source_token(access_token: &str, expires_at: Option<Timestamp>) -> Credential {
-        Credential::with_token(Token {
-            access_token: access_token.to_string(),
-            expires_at,
-        })
+        Credential::with_token(Token::new(access_token, expires_at))
     }
 
     fn response(status: http::StatusCode, body: impl Into<Bytes>) -> http::Response<Bytes> {
@@ -513,10 +496,9 @@ mod tests {
     }
 
     fn output_token(credential: &Credential) -> &Token {
-        assert!(credential.service_account.is_none());
+        assert!(credential.service_account().is_none());
         credential
-            .token
-            .as_ref()
+            .token()
             .expect("granted credential must contain a token")
     }
 
@@ -537,9 +519,9 @@ mod tests {
             .await
             .expect("token exchange must succeed");
 
-        assert_eq!(output_token(&output).access_token, "downscoped-token");
+        assert_eq!(output_token(&output).access_token(), "downscoped-token");
         assert_eq!(
-            output_token(&output).expires_at,
+            output_token(&output).expires_at(),
             Some(timestamp("2030-01-01T01:00:02Z"))
         );
         let requests = http.requests();
@@ -631,16 +613,15 @@ mod tests {
             .expect_err("server-side lifetime selection must fail");
         assert_eq!(err.kind(), ErrorKind::RequestInvalid);
 
-        let mut mixed = valid_source.clone();
-        mixed.service_account = Some(ServiceAccount {
-            private_key: "private-secret".to_string(),
-            client_email: "service@example.com".to_string(),
-        });
+        let mixed = Credential::with_service_account_and_token(
+            ServiceAccount::new("service@example.com", "private-secret"),
+            valid_source.token().expect("OAuth source token").clone(),
+        );
         let invalid_sources = [
-            Credential::with_service_account(ServiceAccount {
-                private_key: "private-secret".to_string(),
-                client_email: "service@example.com".to_string(),
-            }),
+            Credential::with_service_account(ServiceAccount::new(
+                "service@example.com",
+                "private-secret",
+            )),
             mixed,
             source_token("", Some(timestamp("2030-01-01T02:00:00Z"))),
             source_token("unknown-expiration", None),
@@ -682,19 +663,19 @@ mod tests {
             .await
             .expect("explicit expiration must succeed");
         assert_eq!(
-            output_token(&anchored).expires_at,
+            output_token(&anchored).expires_at(),
             Some(timestamp("2030-01-01T00:05:05Z"))
         );
         let inherited = operation
             .grant_credential(&ctx, &source, None)
             .await
             .expect("missing expires_in must inherit source expiration");
-        assert_eq!(output_token(&inherited).expires_at, Some(source_expiry));
+        assert_eq!(output_token(&inherited).expires_at(), Some(source_expiry));
         let clamped = operation
             .grant_credential(&ctx, &source, None)
             .await
             .expect("STS expiration must clamp to source expiration");
-        assert_eq!(output_token(&clamped).expires_at, Some(source_expiry));
+        assert_eq!(output_token(&clamped).expires_at(), Some(source_expiry));
 
         let err = operation
             .grant_credential(&ctx, &source, None)
@@ -730,7 +711,7 @@ mod tests {
             .expect("maximum documented lifetime must be accepted");
 
         assert_eq!(
-            output_token(&output).expires_at,
+            output_token(&output).expires_at(),
             Some(timestamp("2030-01-01T12:00:05Z"))
         );
     }
@@ -831,8 +812,8 @@ mod tests {
             .grant(None)
             .await
             .expect("second grant must succeed");
-        assert_eq!(output_token(&first).access_token, "downscoped-1");
-        assert_eq!(output_token(&second).access_token, "downscoped-2");
+        assert_eq!(output_token(&first).access_token(), "downscoped-1");
+        assert_eq!(output_token(&second).access_token(), "downscoped-2");
         let err = granter
             .grant(None)
             .await
@@ -897,15 +878,15 @@ mod tests {
             .await
             .expect("replacement context must reload the source");
 
-        assert_eq!(output_token(&first).access_token, "downscoped-1");
-        assert_eq!(output_token(&second).access_token, "downscoped-2");
-        assert_eq!(output_token(&replaced).access_token, "downscoped-3");
+        assert_eq!(output_token(&first).access_token(), "downscoped-1");
+        assert_eq!(output_token(&second).access_token(), "downscoped-2");
+        assert_eq!(output_token(&replaced).access_token(), "downscoped-3");
         assert_eq!(
-            output_token(&provider_replaced).access_token,
+            output_token(&provider_replaced).access_token(),
             "downscoped-provider-replaced"
         );
         assert_eq!(
-            output_token(&context_isolated).access_token,
+            output_token(&context_isolated).access_token(),
             "downscoped-context-isolated"
         );
         assert_eq!(provider_calls.load(Ordering::SeqCst), 2);

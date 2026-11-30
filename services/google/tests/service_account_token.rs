@@ -61,14 +61,14 @@ async fn test_service_account_token_provider_with_server_side_cab_live_interoper
     .grant(None)
     .await?;
     let token = downscoped
-        .token
+        .token()
         .expect("server-side CAB output must contain a token");
     let expires_at = token
-        .expires_at
+        .expires_at()
         .expect("server-side CAB output must have an expiration");
     let signer = Signer::new(
         crate::common::test_context(),
-        TokenCredentialProvider::new(token.access_token).with_expires_at(expires_at),
+        TokenCredentialProvider::new(token.access_token()).with_expires_at(expires_at),
         RequestSigner::new("storage"),
     );
 

@@ -54,10 +54,12 @@ pub use sign_request::RequestSigner;
 
 mod provide_credential;
 pub use provide_credential::{
-    AuthorizedUserCredentialProvider, DefaultCredentialProvider, DefaultCredentialProviderBuilder,
-    EnvCredentialProvider, ExternalAccountConfig, ExternalAccountCredentialProvider,
-    FileCredentialProvider, ServiceAccountTokenCredentialProvider, StaticCredentialProvider,
-    TokenCredentialProvider, VmMetadataCredentialProvider, WellKnownCredentialProvider,
+    ApiKeyCredentialProvider, AuthorizedUserCredentialProvider, DefaultCredentialProvider,
+    DefaultCredentialProviderBuilder, EnvCredentialProvider, ExternalAccountConfig,
+    ExternalAccountCredentialProvider, FileCredentialProvider, IdTokenCredentialProvider,
+    SelfSignedJwtCredentialProvider, ServiceAccountTokenCredentialProvider,
+    StaticCredentialProvider, TokenCredentialProvider, VmIdTokenFormat,
+    VmMetadataCredentialProvider, WellKnownCredentialProvider,
 };
 
 #[cfg(test)]

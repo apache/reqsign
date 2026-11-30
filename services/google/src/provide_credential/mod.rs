@@ -27,8 +27,17 @@ pub use file::FileCredentialProvider;
 
 mod parse;
 
-mod vm_metadata;
+pub(crate) mod vm_metadata;
 pub use vm_metadata::VmMetadataCredentialProvider;
+
+mod api_key;
+pub use api_key::ApiKeyCredentialProvider;
+
+mod id_token;
+pub use id_token::{IdTokenCredentialProvider, VmIdTokenFormat};
+
+mod self_signed_jwt;
+pub use self_signed_jwt::SelfSignedJwtCredentialProvider;
 
 mod static_provider;
 pub use static_provider::StaticCredentialProvider;

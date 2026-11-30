@@ -20,11 +20,92 @@
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use reqsign_core::crypto::CryptoProvider;
-use reqsign_core::{Error, Result};
+use reqsign_core::time::Timestamp;
+use reqsign_core::{Context, Error, Result};
 use serde::Serialize;
+use std::time::Duration;
+
+use crate::ServiceAccount;
+
+pub(crate) const JWT_LIFETIME: Duration = Duration::from_secs(3600);
+
+#[derive(Serialize)]
+struct Header<'a> {
+    alg: &'static str,
+    typ: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kid: Option<&'a str>,
+}
+
+/// Mutually exclusive claims specific to the intended use of an assertion.
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum Purpose<'a> {
+    OAuth {
+        aud: &'a str,
+        scope: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        sub: Option<&'a str>,
+    },
+    IdToken {
+        aud: &'a str,
+        target_audience: &'a str,
+        sub: &'a str,
+    },
+    Audience {
+        aud: &'a str,
+        sub: &'a str,
+    },
+    Scope {
+        scope: &'a str,
+        sub: &'a str,
+    },
+}
+
+#[derive(Serialize)]
+struct ServiceAccountClaims<'a> {
+    iss: &'a str,
+    #[serde(flatten)]
+    purpose: Purpose<'a>,
+    exp: i64,
+    iat: i64,
+}
+
+pub(crate) fn sign_service_account_jwt(
+    ctx: &Context,
+    account: &ServiceAccount,
+    purpose: Purpose<'_>,
+    iat: Timestamp,
+) -> Result<String> {
+    if !account.is_valid() {
+        return Err(Error::credential_invalid(
+            "service account JWT requires a client email and private key",
+        ));
+    }
+    let expiration = iat
+        .checked_add(JWT_LIFETIME)
+        .ok_or_else(|| Error::unexpected("service account JWT expiration is invalid"))?;
+    let header = Header {
+        alg: "RS256",
+        typ: "JWT",
+        kid: account.private_key_id(),
+    };
+    let claims = ServiceAccountClaims {
+        iss: account.client_email(),
+        purpose,
+        exp: expiration.as_second(),
+        iat: iat.as_second(),
+    };
+    encode_rs256(
+        ctx.crypto_provider()?,
+        &header,
+        &claims,
+        account.private_key().as_bytes(),
+    )
+}
 
 /// Encode a compact RS256 JWS using the selected provider.
-pub(crate) fn encode_rs256<H, C>(
+fn encode_rs256<H, C>(
     provider: &dyn CryptoProvider,
     header: &H,
     claims: &C,

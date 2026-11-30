@@ -98,10 +98,10 @@ async fn exchanges_caller_policy_without_changing_roles_or_prefixes() -> Result<
         )
         .grant(None)
         .await?;
-        let token = output.token.unwrap();
-        assert_eq!(token.access_token, "downscoped-token");
+        let token = output.token().unwrap();
+        assert_eq!(token.access_token(), "downscoped-token");
         // The returned token may never outlive its source.
-        assert_eq!(token.expires_at, Some(expires_at));
+        assert_eq!(token.expires_at(), Some(expires_at));
 
         let requests = http.0.lock().unwrap();
         assert_eq!(requests.len(), count);
