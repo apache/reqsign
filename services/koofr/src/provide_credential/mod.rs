@@ -16,7 +16,7 @@
 // under the License.
 
 mod login;
-pub use login::LoginCredentialProvider;
+pub use login::{LoginCredentialProvider, LoginResponseError};
 
 mod static_provider;
 pub use static_provider::StaticCredentialProvider;

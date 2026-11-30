@@ -635,9 +635,10 @@ credentials. The first-party SDK exchange returns no expiry: a cached token
 remains until the caller replaces the `Signer` or starts a new provider/context
 cache, and Koofr rejecting the token does not invalidate that cache. An
 explicit `http://` endpoint sends the exchange in cleartext; redirect policy
-belongs to the configured HTTP client. Error messages expose only the HTTP
-status classification and never response bodies, free-form server fields, the
-endpoint, or parser/transport sources.
+belongs to the configured HTTP client. A non-200 `/token` response produces
+an error with a `LoginResponseError` source that contains only the HTTP status
+code. Exchange diagnostics omit response bodies and headers, free-form server
+fields, the endpoint, credentials, and parser and transport sources.
 
 ### 4.9 WASM compatibility
 
