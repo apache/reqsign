@@ -26,10 +26,13 @@ use reqsign_core::time::Timestamp;
 use reqsign_core::{Result, SigningRequest};
 
 use crate::constants::{
-    AWS_QUERY_ENCODE_SET, AWS_URI_ENCODE_SET, X_AMZ_CONTENT_SHA_256, X_AMZ_DATE,
-    X_AMZ_S3_SESSION_TOKEN, X_AMZ_SECURITY_TOKEN,
+    AWS_QUERY_ENCODE_SET, AWS_URI_ENCODE_SET, X_AMZ_DATE, X_AMZ_S3_SESSION_TOKEN,
+    X_AMZ_SECURITY_TOKEN,
 };
-use crate::{Credential, PercentEncodingMode, SessionTokenMode, UriPathNormalizationMode};
+use crate::{
+    Credential, PayloadChecksumMode, PayloadHash, PercentEncodingMode, SessionTokenMode,
+    UriPathNormalizationMode,
+};
 
 mod streaming;
 
@@ -88,6 +91,7 @@ pub fn canonical_request_string_with_uri_options(
         percent_encoding_mode,
         uri_path_normalization_mode,
         &signed_headers,
+        None,
     )
 }
 
@@ -117,6 +121,7 @@ pub fn canonical_request_string_with_signed_headers(
     percent_encoding_mode: PercentEncodingMode,
     uri_path_normalization_mode: UriPathNormalizationMode,
     signed_headers: &[&str],
+    payload_hash: Option<&PayloadHash>,
 ) -> Result<String> {
     let mut output = String::with_capacity(256);
     let path = uri_path_normalization_mode.normalize(&request.path);
@@ -167,24 +172,7 @@ pub fn canonical_request_string_with_signed_headers(
         reqsign_core::Error::unexpected(format!("failed to write signed headers: {e}"))
     })?;
 
-    if request.headers.get(X_AMZ_CONTENT_SHA_256).is_none() {
-        write!(output, "UNSIGNED-PAYLOAD").map_err(|e| {
-            reqsign_core::Error::unexpected(format!("failed to write unsigned payload: {e}"))
-        })?;
-    } else {
-        write!(
-            output,
-            "{}",
-            request.headers[X_AMZ_CONTENT_SHA_256]
-                .to_str()
-                .map_err(|e| {
-                    reqsign_core::Error::unexpected(format!("invalid header value: {e}"))
-                })?
-        )
-        .map_err(|e| {
-            reqsign_core::Error::unexpected(format!("failed to write content sha256: {e}"))
-        })?;
-    }
+    output.push_str(PayloadHash::resolve(&request.headers, payload_hash)?);
 
     Ok(output)
 }
@@ -207,30 +195,25 @@ pub fn canonicalize_headers(
     expires_in: Option<Duration>,
     now: Timestamp,
 ) -> Result<()> {
-    canonicalize_headers_inner(request, credential, expires_in, now, X_AMZ_SECURITY_TOKEN)
+    canonicalize_headers_with_payload(
+        request,
+        credential,
+        expires_in,
+        now,
+        PayloadChecksumMode::default(),
+        None,
+    )
 }
 
-/// Add SigV4 headers while always using the standard AWS session-token header.
-///
-/// This is the explicit standard-token entry point for shared callers. S3
-/// Express callers that need the CreateSession representation select it from
-/// their signing service configuration.
+/// Add shared AWS signing headers with the selected payload checksum mode.
 #[doc(hidden)]
-pub fn canonicalize_headers_with_standard_session_token(
+pub fn canonicalize_headers_with_payload(
     request: &mut SigningRequest,
     credential: &Credential,
     expires_in: Option<Duration>,
     now: Timestamp,
-) -> Result<()> {
-    canonicalize_headers_inner(request, credential, expires_in, now, X_AMZ_SECURITY_TOKEN)
-}
-
-fn canonicalize_headers_inner(
-    request: &mut SigningRequest,
-    credential: &Credential,
-    expires_in: Option<Duration>,
-    now: Timestamp,
-    session_token_header: &'static str,
+    payload_checksum_mode: PayloadChecksumMode,
+    payload_hash: Option<&PayloadHash>,
 ) -> Result<()> {
     remove_previous_header_authentication(&mut request.headers)?;
 
@@ -260,12 +243,7 @@ fn canonicalize_headers_inner(
         request.headers.insert(X_AMZ_DATE, value);
     }
 
-    if request.headers.get(X_AMZ_CONTENT_SHA_256).is_none() {
-        request.headers.insert(
-            X_AMZ_CONTENT_SHA_256,
-            HeaderValue::from_static("UNSIGNED-PAYLOAD"),
-        );
-    }
+    payload_checksum_mode.insert_header(&mut request.headers, payload_hash);
 
     if let Some(token) = &credential.session_token {
         let mut value = HeaderValue::from_str(token).map_err(|e| {
@@ -273,7 +251,7 @@ fn canonicalize_headers_inner(
         })?;
         value.set_sensitive(true);
 
-        request.headers.insert(session_token_header, value);
+        request.headers.insert(X_AMZ_SECURITY_TOKEN, value);
     }
 
     Ok(())
@@ -691,6 +669,8 @@ pub struct SigV4SigningOptions<'a> {
     pub percent_encoding_mode: PercentEncodingMode,
     /// Canonical URI path normalization mode.
     pub uri_path_normalization_mode: UriPathNormalizationMode,
+    /// Whether header signing generates a missing payload checksum header.
+    pub payload_checksum_mode: PayloadChecksumMode,
     /// Whether the signing service selected the S3 Express CreateSession token.
     pub uses_s3_express_session_token: bool,
     /// Whether the session token participates in the canonical request.
@@ -774,6 +754,7 @@ fn sign_sigv4(
 ) -> Result<SigV4RequestSignature> {
     let original_uri = req.uri.clone();
     let mut signed_req = SigningRequest::build(req)?;
+    let payload_hash = req.extensions.get::<PayloadHash>();
 
     canonicalize_signing_headers(
         &mut signed_req,
@@ -781,6 +762,8 @@ fn sign_sigv4(
         expires_in,
         now,
         options.uses_s3_express_session_token,
+        options.payload_checksum_mode,
+        payload_hash,
     )?;
     let exclude_session_token = options.session_token_mode == SessionTokenMode::Exclude;
     let token_header_name = if options.uses_s3_express_session_token {
@@ -816,6 +799,7 @@ fn sign_sigv4(
         options.percent_encoding_mode,
         options.uri_path_normalization_mode,
         &signed_headers,
+        payload_hash,
     )?;
     let encoded_req = reqsign_core::hash::hex_sha256(provider, creq.as_bytes())?;
 
@@ -907,8 +891,17 @@ pub fn canonicalize_signing_headers(
     expires_in: Option<Duration>,
     now: Timestamp,
     uses_s3_express_session_token: bool,
+    payload_checksum_mode: PayloadChecksumMode,
+    payload_hash: Option<&PayloadHash>,
 ) -> Result<()> {
-    canonicalize_headers(request, credential, expires_in, now)?;
+    canonicalize_headers_with_payload(
+        request,
+        credential,
+        expires_in,
+        now,
+        payload_checksum_mode,
+        payload_hash,
+    )?;
 
     if !uses_s3_express_session_token || expires_in.is_some() || credential.session_token.is_none()
     {

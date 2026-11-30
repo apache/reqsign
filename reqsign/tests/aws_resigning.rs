@@ -24,7 +24,10 @@ use http::{HeaderValue, Request, header, request::Parts};
 use reqsign::aws::{v4, v4a};
 use reqsign::time::Timestamp;
 use reqsign::{Context, ErrorKind, RustCryptoProvider, SignRequest, Signer};
-use v4::{Credential, SessionTokenMode, UriPathNormalizationMode};
+use v4::{
+    Credential, EMPTY_STRING_SHA256, PayloadChecksumMode, PayloadHash, SessionTokenMode,
+    UriPathNormalizationMode, constants::X_AMZ_CONTENT_SHA_256,
+};
 
 const REGION: &str = "us-east-1";
 const OBJECT_URI: &str = "https://example.com/object%2fkey";
@@ -643,6 +646,80 @@ async fn header_to_presign_keeps_an_indistinguishable_unsigned_payload_header() 
                 .split('&')
                 .any(|pair| pair == "X-Amz-SignedHeaders=host%3Bx-amz-content-sha256")
         );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn explicit_payload_hash_survives_resigning_without_a_generated_header() -> Result<()> {
+    assert_payload_hash_on_retry(|time| {
+        v4_signer(time).with_payload_checksum_mode(PayloadChecksumMode::NoHeader)
+    })
+    .await?;
+    assert_payload_hash_on_retry(|time| {
+        v4a_signer(time).with_payload_checksum_mode(PayloadChecksumMode::NoHeader)
+    })
+    .await
+}
+
+async fn assert_payload_hash_on_retry<S: SignRequest<Credential = Credential>>(
+    new_signer: impl Fn(Timestamp) -> S,
+) -> Result<()> {
+    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let first_time = "2024-12-31T23:59:59Z".parse()?;
+    let retry_time = "2025-01-01T00:00:01Z".parse()?;
+    let initial_credential = credential("first-access-key", Some("first-token"));
+    let retry_credential = credential("next-access-key", None);
+    let first = static_signer(&context, new_signer(first_time), &initial_credential);
+    let retry = static_signer(&context, new_signer(retry_time), &retry_credential);
+    let retry_request_signer = new_signer(retry_time);
+
+    let mut input = request(OBJECT_URI);
+    let hash = PayloadHash::new(EMPTY_STRING_SHA256)?;
+    input.extensions.insert(hash.clone());
+    for first_lifetime in [None, PRESIGN] {
+        let mut signed = input.clone();
+        first.sign(&mut signed, first_lifetime).await?;
+        for retry_lifetime in [None, PRESIGN] {
+            let mut fresh = input.clone();
+            retry.sign(&mut fresh, retry_lifetime).await?;
+            let mut retried = signed.clone();
+            retry.sign(&mut retried, retry_lifetime).await?;
+            assert_eq!(retried.uri, fresh.uri);
+            assert_eq!(retried.headers, fresh.headers);
+            assert!(!retried.headers.contains_key(X_AMZ_CONTENT_SHA_256));
+            assert_eq!(retried.extensions.get::<PayloadHash>(), Some(&hash));
+
+            // The first header value agrees with the extension, but a second
+            // conflicting value makes the request ambiguous.
+            let mut conflicting = signed.clone();
+            conflicting.headers.append(
+                X_AMZ_CONTENT_SHA_256,
+                HeaderValue::from_static(EMPTY_STRING_SHA256),
+            );
+            conflicting.headers.append(
+                X_AMZ_CONTENT_SHA_256,
+                HeaderValue::from_static("UNSIGNED-PAYLOAD"),
+            );
+            let before = conflicting.clone();
+            let error = retry_request_signer
+                .sign_request(
+                    &context,
+                    &mut conflicting,
+                    Some(&retry_credential),
+                    retry_lifetime,
+                )
+                .await
+                .expect_err("conflicting explicit and wire hashes must fail");
+            assert_eq!(error.kind(), ErrorKind::RequestInvalid);
+            assert!(
+                error
+                    .to_string()
+                    .contains("conflicts with x-amz-content-sha256")
+            );
+            assert_request_unchanged(&conflicting, &before);
+            assert_eq!(conflicting.extensions.get::<PayloadHash>(), Some(&hash));
+        }
     }
     Ok(())
 }

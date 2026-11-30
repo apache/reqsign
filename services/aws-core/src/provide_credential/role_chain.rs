@@ -299,6 +299,7 @@ impl AssumeRoleChainCredentialProvider {
                     region,
                     percent_encoding_mode: crate::PercentEncodingMode::Single,
                     uri_path_normalization_mode: crate::UriPathNormalizationMode::Disabled,
+                    payload_checksum_mode: crate::PayloadChecksumMode::default(),
                     uses_s3_express_session_token: false,
                     session_token_mode: crate::SessionTokenMode::Include,
                     excluded_headers: &[],
