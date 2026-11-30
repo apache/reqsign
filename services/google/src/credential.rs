@@ -131,7 +131,7 @@ impl Debug for ImpersonatedServiceAccount {
 pub(crate) enum ImpersonationSource {
     AuthorizedUser(OAuth2Credentials),
     ServiceAccount(ServiceAccount),
-    ExternalAccount(ExternalAccount),
+    ExternalAccount(Box<ExternalAccount>),
     ImpersonatedServiceAccount,
 }
 
@@ -246,6 +246,11 @@ pub struct ExternalAccount {
     pub service_account_impersonation_url: Option<String>,
     /// Optional service account impersonation options.
     pub service_account_impersonation: Option<external_account::ImpersonationOptions>,
+    /// Optional delegation chain for the impersonation request.
+    pub(crate) delegates: Option<Vec<String>>,
+    pub(crate) workforce_pool_user_project: Option<String>,
+    pub(crate) client_id: Option<String>,
+    pub(crate) client_secret: Option<String>,
     #[serde(flatten)]
     pub(crate) metadata: CredentialMetadata,
 }

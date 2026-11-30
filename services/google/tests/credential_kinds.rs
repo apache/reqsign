@@ -765,6 +765,130 @@ async fn adc_metadata_survives_discovery_and_oauth_exchange() -> Result<()> {
     Ok(())
 }
 
+#[tokio::test]
+async fn workforce_adc_sends_the_sts_project_or_client_authentication() -> Result<()> {
+    const STS_URL: &str = "https://sts.example.test/v1/token";
+    const WORKFORCE_AUDIENCE: &str =
+        "//iam.googleapis.com/locations/global/workforcePools/pool/providers/oidc";
+    const SUBJECT_TYPE: &str = "urn:ietf:params:oauth:token-type:jwt";
+    const SCOPE: &str = "https://www.googleapis.com/auth/devstorage.read_only";
+
+    for (client_id, client_secret, expected_authorization) in [
+        (None, None, None),
+        (
+            Some("invented-client"),
+            Some("invented-secret"),
+            Some("Basic aW52ZW50ZWQtY2xpZW50OmludmVudGVkLXNlY3JldA=="),
+        ),
+        (
+            Some("invented-client"),
+            None,
+            Some("Basic aW52ZW50ZWQtY2xpZW50Og=="),
+        ),
+    ] {
+        let input = json!({
+            "type": "external_account",
+            "audience": "${WORKFORCE_AUDIENCE}",
+            "subject_token_type": SUBJECT_TYPE,
+            "token_url": STS_URL,
+            "credential_source": {"file": "/invented-subject-token"},
+            "workforce_pool_user_project": "workforce-billing",
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "quota_project_id": "adc-quota",
+            "universe_domain": "universe.example.test",
+        });
+        let http = MockHttp::new([json_response(
+            json!({"access_token": "workforce-token", "expires_in": 3600}),
+        )]);
+        let ctx = Context::new()
+            .with_file_read(SubjectTokenFile)
+            .with_http_send(http.clone())
+            .with_env(StaticEnv {
+                home_dir: None,
+                envs: HashMap::from([
+                    ("WORKFORCE_AUDIENCE".into(), WORKFORCE_AUDIENCE.into()),
+                    ("GOOGLE_SCOPE".into(), SCOPE.into()),
+                ]),
+            });
+        let credential = StaticCredentialProvider::new(input.to_string())
+            .provide_credential(&ctx)
+            .await?
+            .expect("workforce credential");
+        assert_eq!(
+            credential.token().unwrap().access_token(),
+            "workforce-token"
+        );
+        assert_eq!(credential.quota_project_id(), Some("adc-quota"));
+        assert_eq!(credential.universe_domain(), "universe.example.test");
+
+        let requests = http.requests.lock().unwrap();
+        let [request] = requests.as_slice() else {
+            panic!("expected a single STS request");
+        };
+        assert_eq!(request.method(), Method::POST);
+        assert_eq!(request.uri(), STS_URL);
+        assert_eq!(
+            request.headers()[header::CONTENT_TYPE],
+            "application/x-www-form-urlencoded"
+        );
+        assert!(!request.headers().contains_key("x-goog-user-project"));
+        let authorization = request.headers().get(header::AUTHORIZATION);
+        assert_eq!(
+            authorization.map(|value| value.to_str().unwrap()),
+            expected_authorization
+        );
+        if let Some(authorization) = authorization {
+            assert!(authorization.is_sensitive());
+        }
+
+        let form: HashMap<_, _> = form_urlencoded::parse(request.body()).collect();
+        let mut expected = HashMap::from([
+            (
+                "grant_type".into(),
+                "urn:ietf:params:oauth:grant-type:token-exchange".into(),
+            ),
+            (
+                "requested_token_type".into(),
+                "urn:ietf:params:oauth:token-type:access_token".into(),
+            ),
+            ("audience".into(), WORKFORCE_AUDIENCE.into()),
+            ("subject_token_type".into(), SUBJECT_TYPE.into()),
+            ("subject_token".into(), "invented-subject-token".into()),
+            ("scope".into(), SCOPE.into()),
+        ]);
+        if expected_authorization.is_none() {
+            expected.insert(
+                "options".into(),
+                r#"{"userProject":"workforce-billing"}"#.into(),
+            );
+        }
+        assert_eq!(form, expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn workforce_adc_rejects_a_workload_pool_before_loading_the_subject_token() {
+    let input = json!({
+        "type": "external_account",
+        "audience": "//iam.googleapis.com/projects/1/locations/global/workloadIdentityPools/pool/providers/oidc",
+        "subject_token_type": "urn:ietf:params:oauth:token-type:jwt",
+        "token_url": "https://sts.example.test/v1/token",
+        "credential_source": {"file": "/unexpected-workload-subject-token"},
+        "workforce_pool_user_project": "workforce-billing",
+    });
+    let ctx = Context::new()
+        .with_file_read(SubjectTokenFile)
+        .with_http_send(MockHttp::default());
+    let error = StaticCredentialProvider::new(input.to_string())
+        .provide_credential(&ctx)
+        .await
+        .expect_err("workload pools cannot use a workforce user project");
+    assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+    assert!(error.to_string().contains("workforce_pool_user_project"));
+}
+
 const VM_TOKEN_PATH: &str = "/computeMetadata/v1/instance/service-accounts/default/token";
 const VM_EMAIL_PATH: &str = "/computeMetadata/v1/instance/service-accounts/default/email";
 const SIGNED_URL_LIFETIME: Option<Duration> = Some(Duration::from_secs(3600));

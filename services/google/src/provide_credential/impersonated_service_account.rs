@@ -67,7 +67,7 @@ impl ImpersonatedServiceAccountCredentialProvider {
                     .await
             }
             ImpersonationSource::ExternalAccount(source) => {
-                ExternalAccountCredentialProvider::new(source.clone())
+                ExternalAccountCredentialProvider::new(source.as_ref().clone())
                     .with_scope(IAM_SCOPE)
                     .provide_credential(ctx)
                     .await

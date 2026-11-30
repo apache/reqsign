@@ -15,6 +15,10 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use std::error::Error as _;
+use std::io;
+use std::path::PathBuf;
+
 use log::debug;
 
 use reqsign_core::{Context, ProvideCredential, ProvideCredentialChain, Result};
@@ -28,7 +32,7 @@ use super::{parse::parse_credential_bytes, vm_metadata::VmMetadataCredentialProv
 ///
 /// Resolution order follows ADC (Application Default Credentials):
 /// 1. Env var `GOOGLE_APPLICATION_CREDENTIALS`
-/// 2. Well-known location (`~/.config/gcloud/application_default_credentials.json`)
+/// 2. [Well-known gcloud credentials file](WellKnownCredentialProvider)
 /// 3. VM metadata service (GCE / Cloud Functions / App Engine)
 #[derive(Debug)]
 pub struct DefaultCredentialProvider {
@@ -108,6 +112,16 @@ impl ProvideCredential for EnvCredentialProvider {
     }
 }
 
+/// Loads the gcloud Application Default Credentials file.
+///
+/// A nonempty `CLOUDSDK_CONFIG` selects the directory that contains
+/// `application_default_credentials.json`. Otherwise, the file is under
+/// `gcloud` in the first available directory among `APPDATA`, `XDG_CONFIG_HOME`,
+/// and `$HOME/.config`.
+///
+/// This provider returns no credential when it has no path or the file reader
+/// reports an I/O `NotFound` error. Other read, parsing, and exchange errors are
+/// returned to direct callers. [DefaultCredentialProvider] continues on errors.
 #[derive(Default, Clone, Debug)]
 pub struct WellKnownCredentialProvider {
     scope: Option<String>,
@@ -129,29 +143,39 @@ impl ProvideCredential for WellKnownCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, ctx: &Context) -> Result<Option<Self::Credential>> {
-        let config_dir = if let Some(v) = ctx.env_var("APPDATA") {
-            v
-        } else if let Some(v) = ctx.env_var("XDG_CONFIG_HOME") {
-            v
-        } else if let Some(v) = ctx.env_var("HOME") {
-            format!("{v}/.config")
-        } else {
+        let env_directory = |name| {
+            ctx.env_var(name)
+                .filter(|dir| !dir.is_empty())
+                .map(PathBuf::from)
+        };
+        let Some(config_dir) = env_directory("CLOUDSDK_CONFIG").or_else(|| {
+            env_directory("APPDATA")
+                .or_else(|| env_directory("XDG_CONFIG_HOME"))
+                .or_else(|| env_directory("HOME").map(|home| home.join(".config")))
+                .map(|root| root.join("gcloud"))
+        }) else {
             return Ok(None);
         };
-
-        let path = format!("{config_dir}/gcloud/application_default_credentials.json");
+        let path = config_dir.join("application_default_credentials.json");
+        let path = path.to_string_lossy();
         debug!("trying to load credential from well-known location: {path}");
 
         let content = match ctx.file_read(&path).await {
-            Ok(v) => v,
-            Err(_) => return Ok(None),
+            Ok(content) => content,
+            Err(err) if is_missing_adc_file(&err) => return Ok(None),
+            Err(err) => return Err(err.with_context(format!("ADC file: {path}"))),
         };
 
-        match parse_credential_bytes(ctx, &content, self.scope.clone()).await {
-            Ok(v) => Ok(v),
-            Err(_) => Ok(None),
-        }
+        parse_credential_bytes(ctx, &content, self.scope.clone())
+            .await
+            .map_err(|err| err.with_context(format!("ADC file: {path}")))
     }
+}
+
+fn is_missing_adc_file(err: &reqsign_core::Error) -> bool {
+    std::iter::successors(err.source(), |&cause| cause.source())
+        .filter_map(|cause| cause.downcast_ref::<io::Error>())
+        .any(|cause| cause.kind() == io::ErrorKind::NotFound)
 }
 
 /// Builder for `DefaultCredentialProvider`.
@@ -237,9 +261,10 @@ impl DefaultCredentialProviderBuilder {
 mod tests {
     use super::*;
     use bytes::Bytes;
-    use reqsign_core::{FileRead, HttpSend, StaticEnv};
+    use reqsign_core::{Error, ErrorKind, FileRead, HttpSend, StaticEnv};
     use std::collections::HashMap;
     use std::env;
+    use std::path::Path;
     use std::sync::{Arc, Mutex};
 
     #[derive(Clone, Debug, Default)]
@@ -281,7 +306,8 @@ mod tests {
         async fn file_read(&self, path: &str) -> Result<Vec<u8>> {
             self.paths.lock().unwrap().push(path.to_string());
             self.files.get(path).cloned().ok_or_else(|| {
-                reqsign_core::Error::config_invalid(format!("file not found: {path}"))
+                Error::unexpected("failed to read test file")
+                    .with_source(io::Error::from(io::ErrorKind::NotFound))
             })
         }
     }
@@ -422,6 +448,161 @@ mod tests {
             .with_file_read(reqsign_file_read_tokio::TokioFileRead)
             .with_http_send(reqsign_http_send_reqwest::ReqwestHttpSend::default());
         let _ = provider.provide_credential(&ctx).await;
+    }
+
+    const ADC_FILENAME: &str = "application_default_credentials.json";
+    const SERVICE_ACCOUNT_JSON: &[u8] = br#"{
+        "type":"service_account", "client_email":"local@example.test", "private_key":"test-key"
+    }"#;
+
+    #[tokio::test]
+    async fn adc_prefers_env_and_config_directories_in_order() -> Result<()> {
+        let candidates = [
+            (
+                GOOGLE_APPLICATION_CREDENTIALS,
+                "/custom.json",
+                PathBuf::from("/custom.json"),
+            ),
+            (
+                "CLOUDSDK_CONFIG",
+                "/sdk/",
+                Path::new("/sdk/").join(ADC_FILENAME),
+            ),
+            (
+                "APPDATA",
+                "/appdata",
+                Path::new("/appdata").join("gcloud").join(ADC_FILENAME),
+            ),
+            (
+                "XDG_CONFIG_HOME",
+                "/xdg",
+                Path::new("/xdg").join("gcloud").join(ADC_FILENAME),
+            ),
+            (
+                "HOME",
+                "/home",
+                Path::new("/home")
+                    .join(".config")
+                    .join("gcloud")
+                    .join(ADC_FILENAME),
+            ),
+        ];
+        for (index, (_, _, path)) in candidates.iter().enumerate() {
+            let expected_path = path.to_str().unwrap();
+            let mut envs = candidates[index..]
+                .iter()
+                .map(|(key, value, _)| (key.to_string(), value.to_string()))
+                .collect::<HashMap<_, _>>();
+            for (key, _, _) in &candidates[..index] {
+                envs.insert(key.to_string(), String::new());
+            }
+            let file_read = MockFileRead::new(HashMap::from([(
+                expected_path.to_string(),
+                SERVICE_ACCOUNT_JSON.to_vec(),
+            )]));
+            let ctx = Context::new()
+                .with_file_read(file_read.clone())
+                .with_env(StaticEnv {
+                    home_dir: None,
+                    envs,
+                });
+            let credential = DefaultCredentialProvider::new()
+                .provide_credential(&ctx)
+                .await?
+                .expect("credential at the selected ADC path");
+            assert_eq!(
+                credential.service_account().unwrap().client_email(),
+                "local@example.test"
+            );
+            assert_eq!(file_read.paths.lock().unwrap().as_slice(), [expected_path]);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn well_known_adc_distinguishes_missing_and_malformed_files() -> Result<()> {
+        let sdk_path = Path::new("/sdk").join(ADC_FILENAME).display().to_string();
+        let home_path = Path::new("/home")
+            .join(".config")
+            .join("gcloud")
+            .join(ADC_FILENAME);
+        for malformed in [false, true] {
+            let mut files = HashMap::from([(
+                home_path.display().to_string(),
+                SERVICE_ACCOUNT_JSON.to_vec(),
+            )]);
+            if malformed {
+                files.insert(
+                    sdk_path.clone(),
+                    br#"{"private_key":"test-key", "type": "#.to_vec(),
+                );
+            }
+            let file_read = MockFileRead::new(files);
+            let http = MockHttpSend::default();
+            let ctx = Context::new()
+                .with_file_read(file_read.clone())
+                .with_http_send(http.clone())
+                .with_env(StaticEnv {
+                    home_dir: None,
+                    envs: HashMap::from([
+                        ("CLOUDSDK_CONFIG".into(), "/sdk".into()),
+                        ("HOME".into(), "/home".into()),
+                    ]),
+                });
+
+            let result = WellKnownCredentialProvider::new()
+                .provide_credential(&ctx)
+                .await;
+            if malformed {
+                let error = result.expect_err("existing malformed ADC must report its error");
+                assert_eq!(error.kind(), ErrorKind::Unexpected);
+                assert!(
+                    error
+                        .to_string()
+                        .contains("failed to parse credential file")
+                );
+                assert!(!format!("{error:?}").contains("test-key"));
+            } else {
+                assert!(result?.is_none());
+            }
+            assert!(http.uris.lock().unwrap().is_empty());
+
+            let credential = DefaultCredentialProvider::new()
+                .provide_credential(&ctx)
+                .await?
+                .expect("default chain must fall through to VM metadata");
+            assert!(credential.has_token());
+            assert_eq!(
+                file_read.paths.lock().unwrap().as_slice(),
+                [sdk_path.as_str(), sdk_path.as_str()]
+            );
+            assert_eq!(http.uris.lock().unwrap().len(), 1);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn well_known_adc_propagates_non_missing_read_errors() {
+        #[derive(Debug)]
+        struct UnreadableAdc;
+
+        impl FileRead for UnreadableAdc {
+            async fn file_read(&self, _path: &str) -> Result<Vec<u8>> {
+                Err(io::Error::from(io::ErrorKind::PermissionDenied).into())
+            }
+        }
+
+        let ctx = Context::new()
+            .with_file_read(UnreadableAdc)
+            .with_env(StaticEnv {
+                home_dir: None,
+                envs: HashMap::from([("HOME".into(), "/home".into())]),
+            });
+        let error = WellKnownCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await
+            .expect_err("permission errors must be returned");
+        assert_eq!(error.kind(), ErrorKind::PermissionDenied);
     }
 
     #[tokio::test]

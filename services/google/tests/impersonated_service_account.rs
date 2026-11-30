@@ -47,6 +47,13 @@ const DELEGATES: [&str; 2] = [
 ];
 const AUDIENCE: &str =
     "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/pool/providers/oidc";
+const WORKFORCE_AUDIENCE: &str =
+    "//iam.googleapis.com/locations/global/workforcePools/pool/providers/oidc";
+const WORKFORCE_PROJECT: &str = "workforce-billing";
+const SOURCE_DELEGATES: [&str; 2] = [
+    "projects/-/serviceAccounts/z-source-delegate@example.test",
+    "projects/-/serviceAccounts/a-source-delegate@example.test",
+];
 const SUBJECT_TYPE: &str = "urn:ietf:params:oauth:token-type:id_token";
 
 #[derive(Debug)]
@@ -184,6 +191,7 @@ async fn load_target(ctx: &Context, provider: FileCredentialProvider) -> Result<
 fn assert_iam_request(request: &Request<Bytes>, uri: &str, bearer: &str, body: Value) {
     assert_eq!(request.method(), Method::POST);
     assert_eq!(request.uri(), uri);
+    assert_eq!(request.headers()[header::CONTENT_TYPE], "application/json");
     let authorization = &request.headers()[header::AUTHORIZATION];
     assert_eq!(authorization, &format!("Bearer {bearer}"));
     assert!(authorization.is_sensitive());
@@ -202,18 +210,33 @@ fn assert_target_request(request: &Request<Bytes>, bearer: &str) {
     );
 }
 
-fn assert_sts_request(request: &Request<Bytes>, subject_token: &str) {
+fn assert_sts_request(request: &Request<Bytes>, subject_token: &str, workforce: bool) {
     assert_eq!(request.method(), Method::POST);
     assert_eq!(request.uri(), STS_URL);
+    assert_eq!(
+        request.headers()[header::CONTENT_TYPE],
+        "application/x-www-form-urlencoded"
+    );
+    assert!(!request.headers().contains_key(header::AUTHORIZATION));
     let form: HashMap<_, _> = form_urlencoded::parse(request.body()).collect();
     assert_eq!(
         form["grant_type"],
         "urn:ietf:params:oauth:grant-type:token-exchange"
     );
+    assert_eq!(
+        form["requested_token_type"],
+        "urn:ietf:params:oauth:token-type:access_token"
+    );
     assert_eq!(form["scope"], SOURCE_SCOPE);
-    assert_eq!(form["audience"], AUDIENCE);
     assert_eq!(form["subject_token"], subject_token);
     assert_eq!(form["subject_token_type"], SUBJECT_TYPE);
+    if workforce {
+        assert_eq!(form["audience"], WORKFORCE_AUDIENCE);
+        assert_eq!(form["options"], r#"{"userProject":"workforce-billing"}"#);
+    } else {
+        assert_eq!(form["audience"], AUDIENCE);
+        assert!(!form.contains_key("options"));
+    }
 }
 
 #[tokio::test]
@@ -292,8 +315,11 @@ async fn exchanges_external_account_file_sources_with_iam_scope() -> Result<()> 
     for impersonate_source in [false, true] {
         let mut source = external_source(json!({"file": SUBJECT_PATH}));
         if impersonate_source {
+            source["audience"] = WORKFORCE_AUDIENCE.into();
+            source["workforce_pool_user_project"] = WORKFORCE_PROJECT.into();
             source["service_account_impersonation_url"] = SOURCE_IAM_URL.into();
             source["service_account_impersonation"] = json!({"token_lifetime_seconds": 600});
+            source["delegates"] = json!(SOURCE_DELEGATES);
         }
         let io = MockIo::new(source);
         load_target(
@@ -314,7 +340,7 @@ async fn exchanges_external_account_file_sources_with_iam_scope() -> Result<()> 
         };
         assert_eq!(adc, ADC_PATH);
         assert_eq!(subject, SUBJECT_PATH);
-        assert_sts_request(sts, "subject-from-file");
+        assert_sts_request(sts, "subject-from-file", impersonate_source);
         match (impersonate_source, iam) {
             (false, [Call::Http(target)]) => assert_target_request(target, "sts-token"),
             (true, [Call::Http(source), Call::Http(target)]) => {
@@ -322,7 +348,7 @@ async fn exchanges_external_account_file_sources_with_iam_scope() -> Result<()> 
                     source,
                     SOURCE_IAM_URL,
                     "sts-token",
-                    json!({"scope": [SOURCE_SCOPE], "lifetime": "600s"}),
+                    json!({"scope": [SOURCE_SCOPE], "lifetime": "600s", "delegates": SOURCE_DELEGATES}),
                 );
                 assert_target_request(target, "source-token");
             }
@@ -386,7 +412,7 @@ async fn requires_explicit_opt_in_for_executable_external_account_sources() -> R
     assert_eq!(adc, ADC_PATH);
     assert_eq!(cache, EXECUTABLE_OUTPUT_PATH);
     assert!(command.ends_with("fetch-test-subject"));
-    assert_sts_request(sts, "subject-from-command");
+    assert_sts_request(sts, "subject-from-command", false);
     assert_target_request(target, "sts-token");
     Ok(())
 }

@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use form_urlencoded::Serializer;
 use http::Method;
-use http::header::{ACCEPT, CONTENT_LENGTH, CONTENT_TYPE};
+use http::header::{ACCEPT, AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE};
 use log::{debug, error};
 use reqsign_aws_v4::{
     Credential as AwsCredential, EnvCredentialProvider as AwsEnvCredentialProvider,
@@ -35,6 +35,7 @@ use crate::credential::{
     parse_service_account_impersonation_url,
 };
 use crate::service_account_impersonation::generate_access_token;
+use reqsign_core::hash::base64_encode;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, ProvideCredential, Result, SignRequest};
 
@@ -129,6 +130,10 @@ pub struct ExternalAccountConfig {
     token_url: String,
     service_account_impersonation_url: Option<String>,
     service_account_impersonation_lifetime: Option<Duration>,
+    delegates: Option<Vec<String>>,
+    workforce_pool_user_project: Option<String>,
+    client_id: Option<String>,
+    client_secret: Option<String>,
 }
 
 impl Debug for ExternalAccountConfig {
@@ -151,6 +156,10 @@ impl ExternalAccountConfig {
             token_url: token_url.into(),
             service_account_impersonation_url: None,
             service_account_impersonation_lifetime: None,
+            delegates: None,
+            workforce_pool_user_project: None,
+            client_id: None,
+            client_secret: None,
         }
     }
 
@@ -179,6 +188,10 @@ impl ExternalAccountConfig {
                 .as_ref()
                 .and_then(|options| options.token_lifetime_seconds)
                 .map(|seconds| Duration::from_secs(seconds as u64)),
+            delegates: external_account.delegates.clone(),
+            workforce_pool_user_project: external_account.workforce_pool_user_project.clone(),
+            client_id: external_account.client_id.clone(),
+            client_secret: external_account.client_secret.clone(),
         }
     }
 }
@@ -908,13 +921,35 @@ impl ExternalAccountCredentialProvider {
         Ok(subject.token)
     }
 
-    async fn exchange_sts_token(&self, ctx: &Context, oidc_token: &str) -> Result<Token> {
-        debug!("exchanging OIDC token for STS access token");
+    async fn exchange_sts_token(&self, ctx: &Context) -> Result<Token> {
+        let audience = resolve_template(ctx, &self.config.audience)?;
+        let workforce_user_project = self
+            .config
+            .workforce_pool_user_project
+            .as_deref()
+            .filter(|project| !project.is_empty());
+        if workforce_user_project.is_some() && !is_workforce_pool_audience(&audience) {
+            return Err(Error::config_invalid(
+                "workforce_pool_user_project requires a workforce pool audience",
+            ));
+        }
+
+        let subject_token = self.load_subject_token(ctx).await?;
+        debug!("exchanging external subject token for STS access token");
 
         let scope = self.resolve_sts_scope(ctx);
         let token_url = resolve_template(ctx, &self.config.token_url)?;
-        let audience = resolve_template(ctx, &self.config.audience)?;
         let subject_token_type = resolve_template(ctx, &self.config.subject_token_type)?;
+        let client_id = self.config.client_id.as_deref().filter(|id| !id.is_empty());
+        // Client authentication already identifies the user project to STS.
+        let options = workforce_user_project
+            .filter(|_| client_id.is_none())
+            .map(|project| {
+                (
+                    "options",
+                    serde_json::json!({"userProject": project}).to_string(),
+                )
+            });
 
         let body = Serializer::new(String::new())
             .append_pair(
@@ -927,19 +962,29 @@ impl ExternalAccountCredentialProvider {
             )
             .append_pair("audience", &audience)
             .append_pair("scope", &scope)
-            .append_pair("subject_token", oidc_token)
+            .append_pair("subject_token", &subject_token.token)
             .append_pair("subject_token_type", &subject_token_type)
+            .extend_pairs(options)
             .finish();
 
-        let req = http::Request::builder()
+        let mut req = http::Request::builder()
             .method(http::Method::POST)
             .uri(token_url)
             .header(ACCEPT, "application/json")
-            .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-            .body(body.into_bytes().into())
-            .map_err(|e| {
-                reqsign_core::Error::unexpected("failed to build HTTP request").with_source(e)
-            })?;
+            .header(CONTENT_TYPE, "application/x-www-form-urlencoded");
+        if let Some(client_id) = client_id {
+            let client_secret = self.config.client_secret.as_deref().unwrap_or_default();
+            let encoded = base64_encode(format!("{client_id}:{client_secret}").as_bytes());
+            let mut authorization = http::HeaderValue::from_str(&format!("Basic {encoded}"))
+                .map_err(|_| {
+                    Error::config_invalid("invalid Google STS client authentication header")
+                })?;
+            authorization.set_sensitive(true);
+            req = req.header(AUTHORIZATION, authorization);
+        }
+        let req = req.body(body.into_bytes().into()).map_err(|e| {
+            reqsign_core::Error::unexpected("failed to build HTTP request").with_source(e)
+        })?;
 
         let resp = ctx.http_send(req).await.map_err(|err| {
             Error::new(err.kind(), "Google STS token exchange request failed")
@@ -990,9 +1035,16 @@ impl ExternalAccountCredentialProvider {
             lifetime.min(MAX_LIFETIME)
         };
 
-        generate_access_token(ctx, url, access_token, &[scope], None, Some(lifetime))
-            .await
-            .map(Some)
+        generate_access_token(
+            ctx,
+            url,
+            access_token,
+            &[scope],
+            self.config.delegates.as_deref(),
+            Some(lifetime),
+        )
+        .await
+        .map(Some)
     }
 }
 impl ProvideCredential for ExternalAccountCredentialProvider {
@@ -1005,11 +1057,7 @@ impl ProvideCredential for ExternalAccountCredentialProvider {
             .as_deref()
             .and_then(|url| parse_service_account_impersonation_url(url).ok());
 
-        // Load the explicitly configured subject token.
-        let subject_token = self.load_subject_token(ctx).await?;
-
-        // Exchange for STS token
-        let sts_token = self.exchange_sts_token(ctx, &subject_token.token).await?;
+        let sts_token = self.exchange_sts_token(ctx).await?;
 
         // Try to impersonate service account if configured
         let final_token = if let Some(token) = self
@@ -1027,6 +1075,21 @@ impl ProvideCredential for ExternalAccountCredentialProvider {
             None => credential,
         }))
     }
+}
+
+fn is_workforce_pool_audience(audience: &str) -> bool {
+    let Some((location, rest)) = audience
+        .strip_prefix("//iam.googleapis.com/locations/")
+        .and_then(|path| path.split_once("/workforcePools/"))
+    else {
+        return false;
+    };
+    let Some((pool, provider)) = rest.split_once("/providers/") else {
+        return false;
+    };
+    [location, pool, provider]
+        .into_iter()
+        .all(|segment| !segment.is_empty() && !segment.contains('/'))
 }
 
 fn resolve_template(ctx: &Context, input: &str) -> Result<String> {
@@ -1610,6 +1673,10 @@ mod tests {
             }),
             service_account_impersonation_url: None,
             service_account_impersonation: None,
+            delegates: None,
+            workforce_pool_user_project: None,
+            client_id: None,
+            client_secret: None,
             metadata: CredentialMetadata::default(),
         };
 
@@ -1723,6 +1790,10 @@ mod tests {
             }),
             service_account_impersonation_url: Some(impersonation_url.to_string()),
             service_account_impersonation: None,
+            delegates: None,
+            workforce_pool_user_project: None,
+            client_id: None,
+            client_secret: None,
             metadata: CredentialMetadata::default(),
         };
 
@@ -1772,6 +1843,10 @@ mod tests {
             }),
             service_account_impersonation_url: None,
             service_account_impersonation: None,
+            delegates: None,
+            workforce_pool_user_project: None,
+            client_id: None,
+            client_secret: None,
             metadata: CredentialMetadata::default(),
         };
 
@@ -1824,6 +1899,10 @@ mod tests {
             credential_source: external_account::Source::Aws(source),
             service_account_impersonation_url: None,
             service_account_impersonation: None,
+            delegates: None,
+            workforce_pool_user_project: None,
+            client_id: None,
+            client_secret: None,
             metadata: CredentialMetadata::default(),
         }
     }
@@ -1980,6 +2059,10 @@ mod tests {
                     .to_string(),
             ),
             service_account_impersonation: None,
+            delegates: None,
+            workforce_pool_user_project: None,
+            client_id: None,
+            client_secret: None,
             metadata: CredentialMetadata::default(),
         }
     }
