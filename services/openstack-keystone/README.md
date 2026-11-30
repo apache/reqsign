@@ -126,7 +126,19 @@ preserved, and a pre-existing TempURL authentication parameter is rejected even
 when its name is percent-encoded. No prefix-based or IP-restricted options are
 provided.
 
+Use `presign_until` when the caller already has an absolute expiration in Unix
+seconds. It uses the same decimal value in the HMAC input and
+`temp_url_expires` across the full `u64` range, without reading the clock. The
+relative `presign` adds the whole seconds of the duration to the current whole
+Unix seconds and returns `RequestInvalid` if the duration or sum exceeds the
+`i64` range.
+
 ### Compatibility
+
+Acceptance of extreme expirations depends on the Swift deployment and HTTP
+method. With native Swift 2.39.0.dev127 and SHA-512 at `u64::MAX`, a PUT
+returned HTTP 201 and a subsequent read returned the full payload. GET and
+HEAD signed for the same expiration returned HTTP 500. DELETE was untested.
 
 The signer always emits algorithm-tagged Base64 (`sha1:`, `sha256:`, or
 `sha512:` followed by a standard Base64 digest), which current Swift middleware

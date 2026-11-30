@@ -19,14 +19,46 @@ use std::time::Duration;
 
 use http::{Method, Uri};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use reqsign_core::Context;
 use reqsign_core::hash::{base64_encode, hmac_sha256};
 use reqsign_core::time::Timestamp;
+use reqsign_core::{Context, ErrorKind};
 use reqsign_crypto_rustcrypto::RustCryptoProvider;
-use reqsign_openstack_keystone::TempUrlSigner;
+use reqsign_openstack_keystone::{TempUrlHashAlgorithm, TempUrlSigner};
 
 #[test]
-fn public_presign_produces_the_expected_sha256_query() {
+fn public_presign_until_preserves_unsigned_expiration() {
+    const OBJECT_URL: &str = "https://swift.invalid/v1/AUTH_test/c/a%20b";
+    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let uri: Uri = OBJECT_URL.parse().expect("test URI must parse");
+    let signer = TempUrlSigner::new("fixture-key").with_algorithm(TempUrlHashAlgorithm::Sha512);
+
+    // Independent Swift HMAC-SHA512 vectors for the decoded path and decimal expiry.
+    for (expires, signature) in [
+        (
+            0,
+            "sha512%3AuJ8FiNS4C0ynfYcqOEtq5RNjzvLuASlU%2BtsSzxI7g%2FML4sxSAoLBf5CsMBUQJ3yAJPzi4JGnd4wX85XpN4yQLQ%3D%3D",
+        ),
+        (
+            i64::MAX as u64 + 1,
+            "sha512%3AyGeCgMTN3efjUDb53%2Bvm7FmHn0U30MBUQZxkBAEEDQcPIn1MyXwO3BzjL%2BhqJXIHZoECmhKEVlFH75fosOnUbA%3D%3D",
+        ),
+        (
+            u64::MAX,
+            "sha512%3AQO38I2DoySbdIH3LdiuFLUN8NRx7wC39zWZBySwmjjSFBIHaKJ0%2By%2FuDN7Jzr%2BaZCNdv1A2WQsUH44bHAeZGxw%3D%3D",
+        ),
+    ] {
+        let signed = signer
+            .presign_until(&ctx, &Method::PUT, &uri, expires)
+            .expect("absolute presign must succeed");
+        assert_eq!(
+            signed.to_string(),
+            format!("{OBJECT_URL}?temp_url_sig={signature}&temp_url_expires={expires}")
+        );
+    }
+}
+
+#[test]
+fn public_presign_truncates_duration_and_signs_the_expected_sha256_query() {
     let ctx = Context::new().with_crypto(RustCryptoProvider::new());
     let uri: Uri =
         "https://swift.example.com/v1/AUTH_account/container/a%20b?filename=My+Test+File.pdf&x=a%2Fb"
@@ -35,7 +67,7 @@ fn public_presign_produces_the_expected_sha256_query() {
 
     let before = Timestamp::now().as_second();
     let signed = TempUrlSigner::new("mykey")
-        .presign(&ctx, &Method::GET, &uri, Duration::from_secs(3600))
+        .presign(&ctx, &Method::GET, &uri, Duration::from_millis(3_600_999))
         .expect("public presign must succeed");
     let after = Timestamp::now().as_second();
 
@@ -71,4 +103,16 @@ fn public_presign_produces_the_expected_sha256_query() {
         "filename=My+Test+File.pdf&x=a%2Fb&temp_url_sig={encoded_signature}&temp_url_expires={expires}"
     );
     assert_eq!(signed.query(), Some(expected.as_str()));
+}
+
+#[test]
+fn public_presign_rejects_duration_overflow() {
+    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let uri: Uri = "https://swift.invalid/v1/AUTH_test/c/object"
+        .parse()
+        .expect("test URI must parse");
+    let error = TempUrlSigner::new("fixture-key")
+        .presign(&ctx, &Method::PUT, &uri, Duration::MAX)
+        .expect_err("relative presign must reject a duration outside the signed range");
+    assert_eq!(error.kind(), ErrorKind::RequestInvalid);
 }

@@ -163,8 +163,13 @@ impl TempUrlSigner {
     /// decoded request path. Existing query parameters are preserved, but a URI
     /// that already contains a TempURL authentication parameter such as
     /// `temp_url_sig` is rejected. This method does not support prefix-based or
-    /// IP-restricted TempURLs. Fractions of a second in `expires_in` are
-    /// truncated to the whole-second `temp_url_expires` value.
+    /// IP-restricted TempURLs.
+    ///
+    /// The expiration is computed by adding the whole seconds of `expires_in`
+    /// to the current Unix time in whole seconds. The result is an `i64` and
+    /// can be negative before the Unix epoch. If the duration or sum exceeds the
+    /// `i64` range, this returns
+    /// [`ErrorKind::RequestInvalid`](reqsign_core::ErrorKind::RequestInvalid).
     pub fn presign(
         &self,
         ctx: &Context,
@@ -172,8 +177,27 @@ impl TempUrlSigner {
         uri: &Uri,
         expires_in: Duration,
     ) -> Result<Uri> {
-        let expires = expiration_from_now(expires_in)?;
-        self.presign_with_expiration(ctx, method, uri, expires)
+        let expires = expiration_from_now(expires_in)?.to_string();
+        self.presign_with_expiration(ctx, method, uri, &expires)
+    }
+
+    /// Create a TempURL with the caller's absolute expiration in Unix seconds.
+    ///
+    /// The signer uses the same decimal representation of `expires_unix_seconds`
+    /// in the HMAC input and the `temp_url_expires` query parameter, for the
+    /// full `u64` range. It does not read the clock. Swift's acceptance of
+    /// extreme expirations depends on the deployment and HTTP method.
+    ///
+    /// See [`Self::presign`] for the URI and query requirements.
+    pub fn presign_until(
+        &self,
+        ctx: &Context,
+        method: &Method,
+        uri: &Uri,
+        expires_unix_seconds: u64,
+    ) -> Result<Uri> {
+        let expires = expires_unix_seconds.to_string();
+        self.presign_with_expiration(ctx, method, uri, &expires)
     }
 
     fn presign_with_expiration(
@@ -181,7 +205,7 @@ impl TempUrlSigner {
         ctx: &Context,
         method: &Method,
         uri: &Uri,
-        expires: i64,
+        expires: &str,
     ) -> Result<Uri> {
         if self.key.secret.is_empty() {
             return Err(Error::config_invalid("TempURL key must not be empty"));
@@ -205,7 +229,6 @@ impl TempUrlSigner {
         } else {
             uri.path()
         };
-        let expires = expires.to_string();
         let mut message =
             Vec::with_capacity(method.as_str().len() + expires.len() + path.len() + 2);
         message.extend_from_slice(method.as_str().as_bytes());
@@ -317,7 +340,7 @@ mod tests {
     fn signs_first_party_sha256_vector() {
         let signer = TempUrlSigner::new("mykey");
         let signed = signer
-            .presign_with_expiration(
+            .presign_until(
                 &ctx(),
                 &Method::GET,
                 &uri("https://swift.example.com/v1/AUTH_account/container/object"),
@@ -341,7 +364,7 @@ mod tests {
 
         let sha1 = TempUrlSigner::new("mykey")
             .with_algorithm(TempUrlHashAlgorithm::Sha1)
-            .presign_with_expiration(&ctx(), &Method::GET, &uri, 1512508563)
+            .presign_until(&ctx(), &Method::GET, &uri, 1512508563)
             .expect("SHA-1 presign must succeed");
         assert_eq!(
             sha1.query(),
@@ -350,7 +373,7 @@ mod tests {
 
         let sha512 = TempUrlSigner::new("mykey")
             .with_algorithm(TempUrlHashAlgorithm::Sha512)
-            .presign_with_expiration(&ctx(), &Method::GET, &uri, 1512508563)
+            .presign_until(&ctx(), &Method::GET, &uri, 1512508563)
             .expect("SHA-512 presign must succeed");
         assert_eq!(
             sha512.query(),
@@ -364,7 +387,7 @@ mod tests {
     fn signs_decoded_object_path_and_preserves_encoded_uri_and_query() {
         let signer = TempUrlSigner::new("mykey");
         let signed = signer
-            .presign_with_expiration(
+            .presign_until(
                 &ctx(),
                 &Method::PUT,
                 &uri(
@@ -387,7 +410,7 @@ mod tests {
     fn decodes_percent_escapes_once_for_the_hmac() {
         let signer = TempUrlSigner::new("mykey");
         let signed = signer
-            .presign_with_expiration(
+            .presign_until(
                 &ctx(),
                 &Method::PUT,
                 &uri(
@@ -413,7 +436,7 @@ mod tests {
     fn query_does_not_change_the_signature() {
         let signer = TempUrlSigner::new("mykey");
         let plain = signer
-            .presign_with_expiration(
+            .presign_until(
                 &ctx(),
                 &Method::GET,
                 &uri("https://swift.example.com/v1/AUTH_account/container/object"),
@@ -421,7 +444,7 @@ mod tests {
             )
             .expect("presign must succeed");
         let with_query = signer
-            .presign_with_expiration(
+            .presign_until(
                 &ctx(),
                 &Method::GET,
                 &uri("https://swift.example.com/v1/AUTH_account/container/object?filename=a"),
@@ -454,7 +477,7 @@ mod tests {
                     "https://swift.example.com/v1/AUTH_account/container/object?{name}=old"
                 ));
                 let error = signer
-                    .presign_with_expiration(&ctx(), &Method::GET, &uri, 1512508563)
+                    .presign_until(&ctx(), &Method::GET, &uri, 1512508563)
                     .expect_err("existing authentication must be rejected");
 
                 assert_eq!(error.kind(), reqsign_core::ErrorKind::RequestInvalid);
@@ -466,7 +489,7 @@ mod tests {
     #[test]
     fn rejects_empty_key() {
         let error = TempUrlSigner::new("")
-            .presign_with_expiration(
+            .presign_until(
                 &ctx(),
                 &Method::GET,
                 &uri("https://swift.example.com/v1/AUTH_account/container/object"),
@@ -480,7 +503,7 @@ mod tests {
     #[test]
     fn requires_an_absolute_uri() {
         let error = TempUrlSigner::new("mykey")
-            .presign_with_expiration(
+            .presign_until(
                 &ctx(),
                 &Method::GET,
                 &uri("/v1/AUTH_account/container/object"),
@@ -531,11 +554,11 @@ mod tests {
         let context = Context::new().with_crypto(MinimalProvider);
         let error = TempUrlSigner::new("mykey")
             .with_algorithm(TempUrlHashAlgorithm::Sha512)
-            .presign(
+            .presign_until(
                 &context,
                 &Method::GET,
                 &uri("https://swift.example.com/v1/AUTH_account/container/object"),
-                Duration::from_secs(60),
+                u64::MAX,
             )
             .expect_err("unsupported SHA-512 must fail");
 
