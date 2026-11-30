@@ -87,7 +87,7 @@ For header authentication, quota project precedence is the caller's
 `GOOGLE_CLOUD_QUOTA_PROJECT` from the context, then credential metadata. GCS V4
 URLs include a quota project header in the signature only when the caller
 supplies it. A credential's universe domain and a service-account file's
-`token_uri` are metadata. Select trusted token endpoint overrides through
-explicit provider configuration.
+`token_uri` are metadata. Configure a trusted token endpoint on the provider
+or signer that performs the exchange.
 
 [Accepted Google credential model](https://github.com/apache/reqsign/issues/1125)

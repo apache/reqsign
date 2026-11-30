@@ -16,7 +16,7 @@
 // under the License.
 
 use asyncband::mutex::Mutex;
-use http::{HeaderValue, Uri, header};
+use http::{HeaderMap, HeaderValue, Uri, header};
 use log::debug;
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
@@ -37,12 +37,15 @@ use crate::constants::{
 use crate::credential::{Credential, ServiceAccount, Token};
 use crate::jwt::{Purpose, sign_service_account_jwt};
 use crate::provide_credential::oauth::{
-    OAUTH_TOKEN_ENDPOINT, bearer_header, checked_expiration, exchange_jwt_bearer, resolve_scope,
+    OAUTH_TOKEN_ENDPOINT, bearer_header, checked_expiration, exchange_jwt_bearer,
+    parse_http_endpoint, resolve_scope, validate_token_uri,
 };
 
 const GOOGLE_CLOUD_QUOTA_PROJECT: &str = "GOOGLE_CLOUD_QUOTA_PROJECT";
 const USER_PROJECT_HEADER: &str = "x-goog-user-project";
 const API_KEY_HEADER: &str = "x-goog-api-key";
+const PAYLOAD_HASH_HEADER: &str = "x-goog-content-sha256";
+const IAM_CREDENTIALS_ENDPOINT: &str = "https://iamcredentials.googleapis.com";
 
 /// OAuth2 token response.
 #[derive(Deserialize)]
@@ -60,6 +63,7 @@ struct TokenCacheKey {
     private_key_hash: String,
     private_key_id: Option<String>,
     scope: String,
+    token_uri: String,
 }
 
 #[derive(Default)]
@@ -172,12 +176,17 @@ impl Drop for RefreshLockLease {
 /// When signing requests for header authentication with a [`ServiceAccount`] credential,
 /// `RequestSigner` exchanges the service account for an OAuth2 access token and caches tokens
 /// that carry an explicit expiration in a bounded internal cache partitioned by service account
-/// identity and resolved scope. Clones of a `RequestSigner` share this token cache and coordinate
-/// refreshes per partition.
+/// identity, resolved scope, and token URI. Clones of a `RequestSigner` share this token cache
+/// and coordinate refreshes per partition.
 #[derive(Clone)]
 pub struct RequestSigner {
     service: String,
     region: String,
+    excluded_headers: Vec<String>,
+    time: Option<Timestamp>,
+    clock_skew_seconds: i64,
+    token_uri: String,
+    iam_credentials_endpoint: Uri,
     scope: Option<String>,
     signer_email: Option<String>,
     quota_project_id: Option<String>,
@@ -201,6 +210,11 @@ impl Default for RequestSigner {
         Self {
             service: String::new(),
             region: "auto".to_string(),
+            excluded_headers: Vec::new(),
+            time: None,
+            clock_skew_seconds: 0,
+            token_uri: OAUTH_TOKEN_ENDPOINT.to_string(),
+            iam_credentials_endpoint: Uri::from_static(IAM_CREDENTIALS_ENDPOINT),
             scope: None,
             signer_email: None,
             quota_project_id: None,
@@ -258,6 +272,94 @@ impl RequestSigner {
         self
     }
 
+    /// Set the additional headers to omit from GCS V4 canonical headers and `X-Goog-SignedHeaders`.
+    ///
+    /// Names match case-insensitively. `Authorization` is always excluded and
+    /// `Host` is always signed. Excluded headers remain on the outgoing request.
+    /// A supplied `x-goog-content-sha256` still determines the canonical payload hash.
+    pub fn with_excluded_headers(
+        mut self,
+        names: impl IntoIterator<Item = impl AsRef<str>>,
+    ) -> Self {
+        self.excluded_headers = names
+            .into_iter()
+            .map(|name| name.as_ref().to_ascii_lowercase())
+            .collect();
+        self
+    }
+
+    /// Use a fixed base timestamp for GCS V4 query signing.
+    ///
+    /// The signer otherwise reads the current time for each signing operation.
+    /// [`Self::with_clock_skew`] adjusts either base in whole seconds. OAuth
+    /// exchanges and credential lifetimes use the current time independently.
+    pub fn with_time(mut self, time: Timestamp) -> Self {
+        self.time = Some(time);
+        self
+    }
+
+    /// Adjust the GCS V4 query signing timestamp by a signed number of seconds.
+    ///
+    /// Positive values advance the time and negative values move it back. The
+    /// adjusted time sets `X-Goog-Date` and the date in the credential scope.
+    /// An out-of-range adjustment fails signing with a configuration error.
+    pub fn with_clock_skew(mut self, seconds: i64) -> Self {
+        self.clock_skew_seconds = seconds;
+        self
+    }
+
+    /// Set the trusted OAuth token URI for the signer's service-account exchange.
+    ///
+    /// This URI selects both the request destination and the JWT audience.
+    /// It defaults to `https://oauth2.googleapis.com/token`. A service-account
+    /// file's [`ServiceAccount::token_uri`] is metadata. A caller can explicitly
+    /// pass a trusted value from that field here. A usable supplied access token
+    /// takes precedence over the exchange.
+    ///
+    /// The URI must be absolute HTTP(S), with a host and without userinfo or a
+    /// fragment. Use HTTPS for production credentials. The caller must trust the
+    /// destination and set the transport's TLS and redirect policy.
+    pub fn with_token_uri(mut self, token_uri: impl Into<String>) -> Result<Self> {
+        let token_uri = token_uri.into();
+        validate_token_uri(&token_uri)?;
+        self.token_uri = token_uri;
+        Ok(self)
+    }
+
+    /// Set the trusted IAM Credentials base URI for GCS V4 query signing via `signBlob`.
+    ///
+    /// The default is `https://iamcredentials.googleapis.com`. The signer appends
+    /// the `signBlob` resource path for the resolved account to the base path,
+    /// trimming trailing slashes from that base path. It preserves the base query.
+    ///
+    /// The URI must be absolute HTTP(S), with a host and without userinfo or a
+    /// fragment. Use HTTPS for production credentials. The destination receives
+    /// the OAuth bearer token and must be trusted by the caller.
+    pub fn with_iam_credentials_endpoint(mut self, endpoint: impl AsRef<str>) -> Result<Self> {
+        self.iam_credentials_endpoint =
+            parse_http_endpoint(endpoint.as_ref(), "IAM Credentials endpoint")?;
+        Ok(self)
+    }
+
+    fn query_signing_time(&self) -> Result<Timestamp> {
+        let time = self.time.unwrap_or_else(Timestamp::now);
+        if self.clock_skew_seconds == 0 {
+            return Ok(time);
+        }
+
+        // The wire timestamp uses whole UTC seconds, including before the Unix epoch.
+        let seconds = time.as_second() - i64::from(time.subsec_nanosecond() < 0);
+        let out_of_range = || {
+            Error::config_invalid(
+                "Google query signing time is out of range after applying clock skew",
+            )
+        };
+        let adjusted = seconds
+            .checked_add(self.clock_skew_seconds)
+            .ok_or_else(out_of_range)?;
+        Timestamp::from_second(adjusted).map_err(|_| out_of_range())
+    }
+
     fn token_required_until(&self) -> Timestamp {
         Timestamp::now() + TOKEN_OPERATION_HEADROOM
     }
@@ -285,6 +387,7 @@ impl RequestSigner {
             private_key_hash: hex_sha256(ctx.crypto_provider()?, sa.private_key().as_bytes())?,
             private_key_id: sa.private_key_id().map(str::to_owned),
             scope: scope.clone(),
+            token_uri: self.token_uri.clone(),
         };
 
         if let Some(token) = self
@@ -336,13 +439,13 @@ impl RequestSigner {
             ctx,
             sa,
             Purpose::OAuth {
-                aud: OAUTH_TOKEN_ENDPOINT,
+                aud: &self.token_uri,
                 scope,
                 sub: None,
             },
             Timestamp::now(),
         )?;
-        let response = exchange_jwt_bearer(ctx, OAUTH_TOKEN_ENDPOINT, &assertion).await?;
+        let response = exchange_jwt_bearer(ctx, &self.token_uri, &assertion).await?;
         let token: TokenResponse = serde_json::from_slice(&response)
             .map_err(|_| Error::unexpected("failed to parse OAuth access token response"))?;
         if token.expires_in == Some(0) {
@@ -428,13 +531,22 @@ impl RequestSigner {
         provider: &dyn crypto::CryptoProvider,
         req: &mut SigningRequest,
         client_email: &str,
-        now: Timestamp,
         expires_seconds: u64,
     ) -> Result<(String, Vec<(String, String)>)> {
+        let now = self.query_signing_time()?;
         ensure_host_header(req)?;
 
+        let mut signed_headers = req.header_name_to_vec_sorted();
+        signed_headers.retain(|&name| {
+            name == header::HOST.as_str()
+                || (name != header::AUTHORIZATION.as_str()
+                    && !self
+                        .excluded_headers
+                        .iter()
+                        .any(|excluded| excluded == name))
+        });
         let authentication_query = authentication_query(
-            req,
+            &signed_headers,
             client_email,
             now,
             expires_seconds,
@@ -443,7 +555,7 @@ impl RequestSigner {
         );
         let canonical_query = canonicalize_query(req, &authentication_query);
 
-        let creq = canonical_request_string(req, &canonical_query)?;
+        let creq = canonical_request_string(req, &canonical_query, &signed_headers)?;
         let encoded_req = hex_sha256(provider, creq.as_bytes())?;
 
         let scope = format!(
@@ -490,13 +602,11 @@ impl RequestSigner {
     ) -> Result<(SigningRequest, Uri)> {
         let original_uri = parts.uri.clone();
         let mut req = SigningRequest::build(parts)?;
-        let now = Timestamp::now();
 
         let (string_to_sign, authentication_query) = self.build_string_to_sign(
             provider,
             &mut req,
             service_account.client_email(),
-            now,
             expires_seconds,
         )?;
         let signature = Self::sign_with_service_account(
@@ -539,11 +649,22 @@ impl RequestSigner {
         })?;
 
         let signer_email = utf8_percent_encode(signer_email, ACCOUNT_PATH_ENCODE_SET);
+        let endpoint = &self.iam_credentials_endpoint;
+        let base_path = endpoint.path().trim_end_matches('/');
+        let mut path_and_query =
+            format!("{base_path}/v1/projects/-/serviceAccounts/{signer_email}:signBlob");
+        if let Some(query) = endpoint.query() {
+            path_and_query.push('?');
+            path_and_query.push_str(query);
+        }
+        let invalid_uri =
+            || Error::config_invalid("failed to construct IAM Credentials signBlob URI");
+        let mut uri_parts = endpoint.clone().into_parts();
+        uri_parts.path_and_query = Some(path_and_query.parse().map_err(|_| invalid_uri())?);
+        let uri = Uri::from_parts(uri_parts).map_err(|_| invalid_uri())?;
         let req = http::Request::builder()
             .method(http::Method::POST)
-            .uri(format!(
-                "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{signer_email}:signBlob"
-            ))
+            .uri(uri)
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::AUTHORIZATION, bearer_header(token.access_token())?)
             .body(body.into())
@@ -583,13 +704,11 @@ impl RequestSigner {
     ) -> Result<(SigningRequest, Uri)> {
         let original_uri = parts.uri.clone();
         let mut req = SigningRequest::build(parts)?;
-        let now = Timestamp::now();
 
         let (string_to_sign, authentication_query) = self.build_string_to_sign(
             ctx.crypto_provider()?,
             &mut req,
             signer_email,
-            now,
             expires_seconds,
         )?;
         let signature = self
@@ -698,6 +817,7 @@ impl SignRequest for RequestSigner {
 fn canonical_request_string(
     req: &SigningRequest,
     canonical_query: &[(String, String)],
+    signed_headers: &[&str],
 ) -> Result<String> {
     // 256 is specially chosen to avoid reallocation for most requests.
     let mut f = String::with_capacity(256);
@@ -721,27 +841,13 @@ fn canonical_request_string(
     f.push('\n');
 
     // Insert signed headers
-    let signed_headers = req.header_name_to_vec_sorted();
     let mut payload_hash_range = None;
-    for name in &signed_headers {
+    for &name in signed_headers {
         f.push_str(name);
         f.push(':');
         let value_start = f.len();
-        for (value_index, value) in req.headers.get_all(*name).iter().enumerate() {
-            if value_index != 0 {
-                f.push(',');
-            }
-            let value = value.to_str().map_err(|e| {
-                reqsign_core::Error::request_invalid("invalid signed header value").with_source(e)
-            })?;
-            for (word_index, word) in value.split_ascii_whitespace().enumerate() {
-                if word_index != 0 {
-                    f.push(' ');
-                }
-                f.push_str(word);
-            }
-        }
-        if *name == "x-goog-content-sha256" {
+        append_canonical_header_value(&mut f, &req.headers, name)?;
+        if name == PAYLOAD_HASH_HEADER {
             payload_hash_range = Some(value_start..f.len());
         }
         f.push('\n');
@@ -750,12 +856,36 @@ fn canonical_request_string(
     f.push_str(&signed_headers.join(";"));
     f.push('\n');
 
-    // An explicit payload hash uses the same value as its canonical header.
     match payload_hash_range {
         Some(range) => f.extend_from_within(range),
+        None if req.headers.contains_key(PAYLOAD_HASH_HEADER) => {
+            append_canonical_header_value(&mut f, &req.headers, PAYLOAD_HASH_HEADER)?;
+        }
         None => f.push_str("UNSIGNED-PAYLOAD"),
     }
     Ok(f)
+}
+
+fn append_canonical_header_value(
+    output: &mut String,
+    headers: &HeaderMap,
+    name: &str,
+) -> Result<()> {
+    for (value_index, value) in headers.get_all(name).iter().enumerate() {
+        if value_index != 0 {
+            output.push(',');
+        }
+        let value = value
+            .to_str()
+            .map_err(|e| Error::request_invalid("invalid signed header value").with_source(e))?;
+        for (word_index, word) in value.split_ascii_whitespace().enumerate() {
+            if word_index != 0 {
+                output.push(' ');
+            }
+            output.push_str(word);
+        }
+    }
+    Ok(())
 }
 
 fn ensure_host_header(req: &mut SigningRequest) -> Result<()> {
@@ -786,7 +916,7 @@ fn query_expiration_seconds(expires_in: Duration) -> Result<u64> {
 }
 
 fn authentication_query(
-    req: &SigningRequest,
+    signed_headers: &[&str],
     client_email: &str,
     now: Timestamp,
     expires_seconds: u64,
@@ -807,10 +937,7 @@ fn authentication_query(
         ),
         ("X-Goog-Date".into(), now.format_iso8601()),
         ("X-Goog-Expires".into(), expires_seconds.to_string()),
-        (
-            "X-Goog-SignedHeaders".into(),
-            req.header_name_to_vec_sorted().join(";"),
-        ),
+        ("X-Goog-SignedHeaders".into(), signed_headers.join(";")),
     ]
 }
 
@@ -904,21 +1031,25 @@ mod tests {
     #[derive(Clone, Debug)]
     struct MockHttpSend {
         string_to_sign: Arc<Mutex<Option<String>>>,
-        expected_signer_email: String,
+        expected_uri: String,
+        status: http::StatusCode,
     }
 
     impl Default for MockHttpSend {
         fn default() -> Self {
             Self {
                 string_to_sign: Arc::default(),
-                expected_signer_email: "test-signer@example.com".to_string(),
+                expected_uri: "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/test-signer@example.com:signBlob".to_string(),
+                status: http::StatusCode::OK,
             }
         }
     }
 
     impl MockHttpSend {
         fn with_expected_signer_email(mut self, signer_email: &str) -> Self {
-            self.expected_signer_email = signer_email.to_string();
+            self.expected_uri = format!(
+                "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{signer_email}:signBlob"
+            );
             self
         }
 
@@ -930,13 +1061,7 @@ mod tests {
     impl HttpSend for MockHttpSend {
         async fn http_send(&self, req: http::Request<Bytes>) -> Result<http::Response<Bytes>> {
             assert_eq!(req.method(), http::Method::POST);
-            assert_eq!(
-                req.uri().to_string(),
-                format!(
-                    "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/{}:signBlob",
-                    self.expected_signer_email
-                )
-            );
+            assert_eq!(req.uri(), self.expected_uri.as_str());
             assert_eq!(
                 req.headers()
                     .get(header::CONTENT_TYPE)
@@ -963,7 +1088,7 @@ mod tests {
             // base64([0xab, 0xcd, 0xef]) -> hex signature "abcdef"
             let body = br#"{"signedBlob":"q83v"}"#;
             Ok(http::Response::builder()
-                .status(http::StatusCode::OK)
+                .status(self.status)
                 .body(body.as_slice().into())
                 .expect("response must build"))
         }
@@ -1058,6 +1183,7 @@ mod tests {
             .header("x-goog-meta-reviewer", " john    smith \t")
             .header("x-goog-meta-reviewer", "\tjane\t\t\tdoe\t")
             .header("x-goog-content-sha256", format!(" {PAYLOAD_HASH} "))
+            .header(header::AUTHORIZATION, "Bearer stale")
             .body(())?
             .into_parts()
             .0;
@@ -1118,6 +1244,179 @@ mod tests {
                 );
                 assert_eq!(signature, "abcdef");
             }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn query_options_apply_to_local_and_remote_signatures() -> Result<()> {
+        const PAYLOAD_HASH: &str =
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b982";
+        const URI: &str = "https://storage.example:443/bucket/object?upload=%2f&flag";
+        const ENDPOINT: &str = "http://[::1]:8765/gateway/?tenant=a%2Fb";
+        const OVERRIDE_EMAIL: &str = "alternate+signer@example.com";
+        let mut proxy_value = HeaderValue::from_bytes(b"bytes-\xff")?;
+        proxy_value.set_sensitive(true);
+        let request = http::Request::put(URI)
+            .header(header::HOST, "Storage.Example:443")
+            .header(header::AUTHORIZATION, "Bearer stale")
+            .header("x-proxy", "  alpha  ")
+            .header("x-proxy", proxy_value)
+            .header(PAYLOAD_HASH_HEADER, format!(" {PAYLOAD_HASH} "))
+            .body(())?
+            .into_parts()
+            .0;
+        let http = MockHttpSend {
+            expected_uri: "http://[::1]:8765/gateway/v1/projects/-/serviceAccounts/alternate%2Bsigner@example.com:signBlob?tenant=a%2Fb".to_string(),
+            ..Default::default()
+        };
+        let ctx = crate::test_context().with_http_send(http.clone());
+        // This future timestamp must not affect the OAuth token's RPC lifetime.
+        let base = RequestSigner::new("storage")
+            .with_time("2099-01-02T00:00:00Z".parse()?)
+            .with_excluded_headers(["X-PrOxY", "HoSt", "X-Goog-Content-Sha256"])
+            .with_signer_email(OVERRIDE_EMAIL)
+            .with_iam_credentials_endpoint(ENDPOINT)?;
+
+        for credential in query_signing_credentials() {
+            let key = credential.service_account();
+            let email = if key.is_some() {
+                "test-signer%40example.com"
+            } else {
+                "alternate%2Bsigner%40example.com"
+            };
+            for (skew, date, timestamp) in [
+                (-1, "20990101", "20990101T235959Z"),
+                (0, "20990102", "20990102T000000Z"),
+                (2, "20990102", "20990102T000002Z"),
+            ] {
+                let provider = RepeatingProvider {
+                    credential: credential.clone(),
+                    calls: Arc::default(),
+                };
+                let signer = Signer::new(ctx.clone(), provider, base.clone().with_clock_skew(skew));
+                let mut parts = request.clone();
+                signer
+                    .sign(&mut parts, Some(Duration::from_secs(10)))
+                    .await?;
+                assert_eq!(parts.headers, request.headers);
+                assert!(
+                    parts
+                        .headers
+                        .get_all("x-proxy")
+                        .iter()
+                        .next_back()
+                        .unwrap()
+                        .is_sensitive()
+                );
+
+                let auth_query = format!(
+                    "X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential={email}%2F{date}%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date={timestamp}&X-Goog-Expires=10&X-Goog-SignedHeaders=host"
+                );
+                let canonical = format!(
+                    "PUT\n/bucket/object\n{auth_query}&flag=&upload=%2F\nhost:Storage.Example:443\n\nhost\n{PAYLOAD_HASH}"
+                );
+                let hash = hex_sha256(ctx.crypto_provider()?, canonical.as_bytes())?;
+                let expected = format!(
+                    "GOOG4-RSA-SHA256\n{timestamp}\n{date}/auto/storage/goog4_request\n{hash}"
+                );
+                let signature = if let Some(key) = key {
+                    assert!(http.take_string_to_sign().is_none());
+                    hex::encode(ctx.crypto_provider()?.rsa_pkcs1v15_sha256_sign(
+                        key.private_key().as_bytes(),
+                        expected.as_bytes(),
+                    )?)
+                } else {
+                    assert_eq!(http.take_string_to_sign(), Some(expected));
+                    "abcdef".to_string()
+                };
+                assert_eq!(
+                    parts.uri.to_string(),
+                    format!("{URI}&{auth_query}&X-Goog-Signature={signature}")
+                );
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn query_clock_skew_adjusts_current_time_without_a_fixed_time() -> Result<()> {
+        let ctx = crate::test_context();
+        let [credential, _] = query_signing_credentials();
+        let configured_skew = Duration::from_secs(300);
+        let signer = RequestSigner::new("storage").with_clock_skew(300);
+        let mut parts = http::Request::get("https://storage.example/object")
+            .body(())?
+            .into_parts()
+            .0;
+        let before = (Timestamp::now() + configured_skew).format_iso8601();
+        signer
+            .sign_request(
+                &ctx,
+                &mut parts,
+                Some(&credential),
+                Some(Duration::from_secs(10)),
+            )
+            .await?;
+        let after = (Timestamp::now() + configured_skew).format_iso8601();
+        let signed_date = query_get(parts.uri.query().unwrap(), "X-Goog-Date").unwrap();
+        assert!(before.as_str() <= signed_date && signed_date <= after.as_str());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn query_signing_leaves_request_intact_after_time_or_sign_blob_failure() -> Result<()> {
+        let http = MockHttpSend {
+            expected_uri: "https://iam.example.test/v1/projects/-/serviceAccounts/test-signer@example.com:signBlob?key=uri-secret".to_string(),
+            status: http::StatusCode::FORBIDDEN,
+            ..Default::default()
+        };
+        let ctx = crate::test_context().with_http_send(http.clone());
+        let [_, credential] = query_signing_credentials();
+        let request = http::Request::put("https://storage.example/object?flag&")
+            .version(http::Version::HTTP_2)
+            .extension(42_u32)
+            .header(header::AUTHORIZATION, "Bearer stale")
+            .body(())?
+            .into_parts()
+            .0;
+        let signer = RequestSigner::new("storage")
+            .with_iam_credentials_endpoint("https://iam.example.test?key=uri-secret")?;
+        assert!(!format!("{signer:?}").contains("uri-secret"));
+        for (skew, kind, message, sent) in [
+            (i64::MAX, ErrorKind::ConfigInvalid, "clock skew", false),
+            (i64::MIN, ErrorKind::ConfigInvalid, "clock skew", false),
+            (
+                0,
+                ErrorKind::Unexpected,
+                "IAM Credentials signBlob failed",
+                true,
+            ),
+        ] {
+            let mut parts = request.clone();
+            let err = signer
+                .clone()
+                .with_clock_skew(skew)
+                .sign_request(
+                    &ctx,
+                    &mut parts,
+                    Some(&credential),
+                    Some(Duration::from_secs(10)),
+                )
+                .await
+                .expect_err("query signing should fail");
+            assert_eq!(err.kind(), kind);
+            assert!(err.to_string().contains(message), "{err}");
+            if sent {
+                assert_eq!(err.context(), ["http_status: 403"]);
+            }
+            assert!(!format!("{err:?}").contains("uri-secret"));
+            assert_eq!(parts.uri, request.uri);
+            assert_eq!(parts.headers, request.headers);
+            assert_eq!(parts.method, request.method);
+            assert_eq!(parts.version, request.version);
+            assert_eq!(parts.extensions.get::<u32>(), Some(&42));
+            assert_eq!(http.take_string_to_sign().is_some(), sent);
         }
         Ok(())
     }
@@ -2222,6 +2521,7 @@ mod tests {
             private_key_hash: "hash".to_string(),
             private_key_id: None,
             scope: DEFAULT_SCOPE.to_string(),
+            token_uri: OAUTH_TOKEN_ENDPOINT.to_string(),
         };
 
         for index in 0..TOKEN_CACHE_CAPACITY {

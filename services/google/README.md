@@ -66,6 +66,20 @@ For a complete runnable example that mocks the STS exchange and calls
 [`ClientSideCredentialAccessBoundaryGranter`](https://docs.rs/reqsign-google/latest/reqsign_google/struct.ClientSideCredentialAccessBoundaryGranter.html)
 rustdoc.
 
+## GCS V4 signed URLs
+
+Query signing keeps `Host` signed and omits `Authorization` from the signature.
+Use `RequestSigner::with_excluded_headers` for additional case-insensitive
+exclusions. The signer preserves the outgoing header values, including excluded
+headers. A supplied `x-goog-content-sha256` still sets the canonical payload
+hash.
+
+The current time is used for each signature. Use `RequestSigner::with_time` for
+a fixed timestamp or `RequestSigner::with_clock_skew` to add a signed number of
+seconds to the current or fixed time. The resulting time sets `X-Goog-Date` and
+the date in the credential scope. OAuth token validity is measured against the
+current time.
+
 For remote GCS V4 URL signing via IAM Credentials `signBlob`, an email set
 with `RequestSigner::with_signer_email` takes precedence over the credential's
 known identity. When neither is available, remote signing uses the credential's
@@ -113,20 +127,23 @@ from `service_account_impersonation_url`.
 Executable external-account sources require
 `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` in the `Context` environment.
 
-## Trusted OAuth token endpoints
+## Trusted authentication endpoints
 
 `ServiceAccountTokenCredentialProvider::with_token_uri` and
 `AuthorizedUserCredentialProvider::with_token_uri` select an explicit OAuth
-endpoint. Both default to `https://oauth2.googleapis.com/token`. The
-service-account provider uses the selected URI for both the HTTP request and
-JWT `aud`, preserving scope, signer identity, expiration, and refresh behavior.
-The authorized-user provider sends its existing refresh-token request to that URI.
+endpoint. Set `RequestSigner::with_token_uri` when the signer itself exchanges
+a service-account key for header authentication. A usable supplied access token
+takes precedence over this exchange. All three default to
+`https://oauth2.googleapis.com/token` and apply independently. A service-account
+exchange uses its selected URI for both the HTTP request and JWT `aud`. The
+authorized-user provider sends its refresh-token request to its selected URI.
 
-The file, static, and default providers use Google's canonical OAuth endpoint.
-`ServiceAccount::token_uri` exposes the optional JSON field as metadata. An
-adapter that accepts trusted authorized-user JSON can retain the field with
-Serde flattening. Select the endpoint explicitly with `with_token_uri`, giving
-adapter configuration precedence over trusted JSON.
+The file, static, and default providers use Google's canonical OAuth endpoint
+for authorized-user exchanges. `ServiceAccount::token_uri` exposes the optional
+JSON field as metadata. To use a trusted value from that field, pass it to
+`with_token_uri` on the signer or service-account provider. An adapter for
+authorized-user JSON can retain the field with Serde flattening. In either case,
+give explicit endpoint configuration precedence over trusted JSON.
 
 ```rust
 use reqsign_google::{AuthorizedUserCredentialProvider, OAuth2Credentials};
@@ -157,16 +174,21 @@ key, or wrap an existing credential source with `from_provider`. Call
 Both OAuth providers compose directly with the existing `Granter` APIs; adapters
 do not need to construct JWTs or implement OAuth exchanges.
 
-Only absolute HTTP(S) URIs with a host, valid port when present, and no userinfo
-or fragment are accepted. Invalid configuration fails before the exchange, and
-an exchange failure never falls back to another endpoint. URI query values and
-secret-bearing response bodies are omitted from provider debug output and errors.
+Use `RequestSigner::with_iam_credentials_endpoint` for remote `signBlob`
+requests. The signer trims trailing slashes from the base URI path and appends
+`/v1/projects/-/serviceAccounts/{email}:signBlob`, preserving any query
+parameters. The default base URI is
+`https://iamcredentials.googleapis.com`.
 
-The caller must trust the endpoint: it receives a signed assertion or refresh
-token and client secret. Validation checks URI syntax, not endpoint ownership or
-network policy. Use HTTPS for production credentials; HTTP is supported for
-trusted local testing. The caller also owns the HTTP transport's TLS, proxy,
-redirect, and logging policy. Untrusted credential files must not select endpoints.
+Only absolute HTTP(S) URIs with a host, valid port when present, and no userinfo
+or fragment are accepted. Invalid configuration fails before any request, and
+failures never fall back to another endpoint. Debug output and errors omit URI
+query values and secret-bearing response bodies.
+
+These destinations receive a signed assertion, refresh credentials, or a bearer
+token. The caller chooses trusted endpoints and owns the HTTP transport's TLS,
+proxy, redirect, and logging policy. Use HTTPS for production credentials. HTTP
+is supported for trusted local testing.
 
 ## Examples
 
