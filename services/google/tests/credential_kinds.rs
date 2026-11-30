@@ -999,6 +999,35 @@ async fn vm_known_email_and_explicit_override_bypass_lazy_lookup() -> Result<()>
 }
 
 #[tokio::test]
+async fn vm_query_signing_rejects_invalid_clock_before_signing_io() -> Result<()> {
+    let http = MockHttp::new([
+        vm_token_response("vm-clock-test", 3600),
+        Response::builder()
+            .status(StatusCode::NOT_FOUND)
+            .body(Bytes::new())?,
+    ]);
+    let signer = Signer::new(
+        common::test_context().with_http_send(http.clone()),
+        VmMetadataCredentialProvider::new(),
+        RequestSigner::new("storage").with_clock_skew(i64::MIN),
+    );
+    let credential = signer.credential_for(SIGNED_URL_LIFETIME).await?;
+    assert_vm_requests(&http, &[VM_TOKEN_PATH]);
+
+    let before = request();
+    let mut parts = before.clone();
+    let err = signer
+        .sign_with_credential(&mut parts, &credential, SIGNED_URL_LIFETIME)
+        .await
+        .expect_err("invalid signing clock must fail before resolving the VM email");
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("clock skew"));
+    assert_vm_requests(&http, &[VM_TOKEN_PATH]);
+    assert_unchanged(&parts, &before);
+    Ok(())
+}
+
+#[tokio::test]
 async fn vm_email_failure_keeps_request_intact_and_explicit_email_bypasses_lookup() -> Result<()> {
     let token = json_response(json!({"access_token": "vm-access", "expires_in": 3600}));
     let missing = Response::builder()

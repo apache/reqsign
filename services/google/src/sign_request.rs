@@ -274,9 +274,14 @@ impl RequestSigner {
 
     /// Set the additional headers to omit from GCS V4 canonical headers and `X-Goog-SignedHeaders`.
     ///
-    /// Names match case-insensitively. `Authorization` is always excluded and
-    /// `Host` is always signed. Excluded headers remain on the outgoing request.
-    /// A supplied `x-goog-content-sha256` still determines the canonical payload hash.
+    /// `Authorization` is always excluded. `Host` and all present `x-goog-*` and
+    /// `x-amz-*` headers take precedence over exclusions, except for
+    /// `x-goog-content-sha256` and `x-amz-content-sha256`, which may be omitted
+    /// from the signed header list. A supplied `x-goog-content-sha256` still
+    /// determines the canonical payload hash. Names match case-insensitively,
+    /// and excluded headers remain on the outgoing request.
+    ///
+    /// [GCS required headers](https://cloud.google.com/storage/docs/authentication/canonical-requests#required-headers)
     pub fn with_excluded_headers(
         mut self,
         names: impl IntoIterator<Item = impl AsRef<str>>,
@@ -291,8 +296,9 @@ impl RequestSigner {
     /// Use a fixed base timestamp for GCS V4 query signing.
     ///
     /// The signer otherwise reads the current time for each signing operation.
-    /// [`Self::with_clock_skew`] adjusts either base in whole seconds. OAuth
-    /// exchanges and credential lifetimes use the current time independently.
+    /// [`Self::with_clock_skew`] adjusts either base in whole seconds. The
+    /// resulting timestamp must have a four-digit UTC year. OAuth exchanges
+    /// and credential lifetimes use the current time independently.
     pub fn with_time(mut self, time: Timestamp) -> Self {
         self.time = Some(time);
         self
@@ -302,7 +308,9 @@ impl RequestSigner {
     ///
     /// Positive values advance the time and negative values move it back. The
     /// adjusted time sets `X-Goog-Date` and the date in the credential scope.
-    /// An out-of-range adjustment fails signing with a configuration error.
+    /// Signing returns [`reqsign_core::ErrorKind::ConfigInvalid`] before
+    /// signing-time HTTP requests if the adjustment overflows or the result
+    /// cannot be represented as a GCS timestamp.
     pub fn with_clock_skew(mut self, seconds: i64) -> Self {
         self.clock_skew_seconds = seconds;
         self
@@ -310,8 +318,9 @@ impl RequestSigner {
 
     /// Set the trusted OAuth token URI for the signer's service-account exchange.
     ///
-    /// This URI selects both the request destination and the JWT audience.
-    /// It defaults to `https://oauth2.googleapis.com/token`. A service-account
+    /// The signer's JWT audience and request use the same serialization of
+    /// the validated URI, including a `/` path when the URI has no path.
+    /// The default is `https://oauth2.googleapis.com/token`. A service-account
     /// file's [`ServiceAccount::token_uri`] is metadata. A caller can explicitly
     /// pass a trusted value from that field here. A usable supplied access token
     /// takes precedence over the exchange.
@@ -320,9 +329,7 @@ impl RequestSigner {
     /// fragment. Use HTTPS for production credentials. The caller must trust the
     /// destination and set the transport's TLS and redirect policy.
     pub fn with_token_uri(mut self, token_uri: impl Into<String>) -> Result<Self> {
-        let token_uri = token_uri.into();
-        validate_token_uri(&token_uri)?;
-        self.token_uri = token_uri;
+        self.token_uri = validate_token_uri(&token_uri.into())?.to_string();
         Ok(self)
     }
 
@@ -342,22 +349,28 @@ impl RequestSigner {
     }
 
     fn query_signing_time(&self) -> Result<Timestamp> {
-        let time = self.time.unwrap_or_else(Timestamp::now);
-        if self.clock_skew_seconds == 0 {
-            return Ok(time);
+        let mut time = self.time.unwrap_or_else(Timestamp::now);
+        if self.clock_skew_seconds != 0 {
+            // The wire timestamp uses whole UTC seconds, including before the Unix epoch.
+            let seconds = time.as_second() - i64::from(time.subsec_nanosecond() < 0);
+            let out_of_range = || {
+                Error::config_invalid(
+                    "Google query signing time is out of range after applying clock skew",
+                )
+            };
+            let adjusted = seconds
+                .checked_add(self.clock_skew_seconds)
+                .ok_or_else(out_of_range)?;
+            time = Timestamp::from_second(adjusted).map_err(|_| out_of_range())?;
         }
 
-        // The wire timestamp uses whole UTC seconds, including before the Unix epoch.
-        let seconds = time.as_second() - i64::from(time.subsec_nanosecond() < 0);
-        let out_of_range = || {
-            Error::config_invalid(
-                "Google query signing time is out of range after applying clock skew",
-            )
-        };
-        let adjusted = seconds
-            .checked_add(self.clock_skew_seconds)
-            .ok_or_else(out_of_range)?;
-        Timestamp::from_second(adjusted).map_err(|_| out_of_range())
+        let date = time.format_date();
+        if date.len() != 8 || !date.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(Error::config_invalid(
+                "Google query signing time must have a four-digit UTC year",
+            ));
+        }
+        Ok(time)
     }
 
     fn token_required_until(&self) -> Timestamp {
@@ -531,14 +544,14 @@ impl RequestSigner {
         provider: &dyn crypto::CryptoProvider,
         req: &mut SigningRequest,
         client_email: &str,
+        now: Timestamp,
         expires_seconds: u64,
     ) -> Result<(String, Vec<(String, String)>)> {
-        let now = self.query_signing_time()?;
         ensure_host_header(req)?;
 
         let mut signed_headers = req.header_name_to_vec_sorted();
         signed_headers.retain(|&name| {
-            name == header::HOST.as_str()
+            required_query_header(name)
                 || (name != header::AUTHORIZATION.as_str()
                     && !self
                         .excluded_headers
@@ -598,6 +611,7 @@ impl RequestSigner {
         provider: &dyn crypto::CryptoProvider,
         parts: &mut http::request::Parts,
         service_account: &ServiceAccount,
+        now: Timestamp,
         expires_seconds: u64,
     ) -> Result<(SigningRequest, Uri)> {
         let original_uri = parts.uri.clone();
@@ -607,6 +621,7 @@ impl RequestSigner {
             provider,
             &mut req,
             service_account.client_email(),
+            now,
             expires_seconds,
         )?;
         let signature = Self::sign_with_service_account(
@@ -700,6 +715,7 @@ impl RequestSigner {
         parts: &mut http::request::Parts,
         token: &Token,
         signer_email: &str,
+        now: Timestamp,
         expires_seconds: u64,
     ) -> Result<(SigningRequest, Uri)> {
         let original_uri = parts.uri.clone();
@@ -709,6 +725,7 @@ impl RequestSigner {
             ctx.crypto_provider()?,
             &mut req,
             signer_email,
+            now,
             expires_seconds,
         )?;
         let signature = self
@@ -773,10 +790,12 @@ impl SignRequest for RequestSigner {
             credential.service_account().filter(|key| key.is_valid())
         {
             let expires_seconds = query_expiration_seconds(expires)?;
+            let now = self.query_signing_time()?;
             self.build_signed_query_with_service_account(
                 ctx.crypto_provider()?,
                 req,
                 key,
+                now,
                 expires_seconds,
             )?
         } else {
@@ -790,20 +809,27 @@ impl SignRequest for RequestSigner {
                 .signer_email
                 .as_deref()
                 .or_else(|| credential.signer_email());
-            let (signer_email, expires_seconds) = match (signer_email, credential.metadata_source())
-            {
-                (Some(email), _) => (Cow::Borrowed(email), query_expiration_seconds(expires)?),
-                (None, Some(source)) => {
-                    let expires_seconds = query_expiration_seconds(expires)?;
-                    (Cow::Owned(source.signer_email().await?), expires_seconds)
-                }
-                (None, None) => return Err(missing_credential()),
+            let time_for_signing = || -> Result<_> {
+                Ok((
+                    query_expiration_seconds(expires)?,
+                    self.query_signing_time()?,
+                ))
             };
+            let (signer_email, (expires_seconds, now)) =
+                match (signer_email, credential.metadata_source()) {
+                    (Some(email), _) => (Cow::Borrowed(email), time_for_signing()?),
+                    (None, Some(source)) => {
+                        let time = time_for_signing()?;
+                        (Cow::Owned(source.signer_email().await?), time)
+                    }
+                    (None, None) => return Err(missing_credential()),
+                };
             self.build_signed_query_via_iamcredentials(
                 ctx,
                 req,
                 token,
                 &signer_email,
+                now,
                 expires_seconds,
             )
             .await?
@@ -811,6 +837,14 @@ impl SignRequest for RequestSigner {
         signing_req.apply(req)?;
         req.uri = uri;
         Ok(())
+    }
+}
+
+fn required_query_header(name: &str) -> bool {
+    match name {
+        "host" => true,
+        PAYLOAD_HASH_HEADER | "x-amz-content-sha256" => false,
+        _ => name.starts_with("x-goog-") || name.starts_with("x-amz-"),
     }
 }
 
@@ -1262,6 +1296,10 @@ mod tests {
             .header(header::AUTHORIZATION, "Bearer stale")
             .header("x-proxy", "  alpha  ")
             .header("x-proxy", proxy_value)
+            .header("x-amz-meta-name", " compat ")
+            .header("x-goog-meta-name", " alpha   beta ")
+            .header("x-goog-meta-name", " gamma ")
+            .header("x-amz-content-sha256", "UNSIGNED-PAYLOAD")
             .header(PAYLOAD_HASH_HEADER, format!(" {PAYLOAD_HASH} "))
             .body(())?
             .into_parts()
@@ -1273,8 +1311,14 @@ mod tests {
         let ctx = crate::test_context().with_http_send(http.clone());
         // This future timestamp must not affect the OAuth token's RPC lifetime.
         let base = RequestSigner::new("storage")
-            .with_time("2099-01-02T00:00:00Z".parse()?)
-            .with_excluded_headers(["X-PrOxY", "HoSt", "X-Goog-Content-Sha256"])
+            .with_excluded_headers([
+                "X-PrOxY",
+                "HoSt",
+                "X-AmZ-MeTa-NaMe",
+                "X-GoOg-MeTa-NaMe",
+                "X-AmZ-Content-Sha256",
+                "X-Goog-Content-Sha256",
+            ])
             .with_signer_email(OVERRIDE_EMAIL)
             .with_iam_credentials_endpoint(ENDPOINT)?;
 
@@ -1285,16 +1329,26 @@ mod tests {
             } else {
                 "alternate%2Bsigner%40example.com"
             };
-            for (skew, date, timestamp) in [
-                (-1, "20990101", "20990101T235959Z"),
-                (0, "20990102", "20990102T000000Z"),
-                (2, "20990102", "20990102T000002Z"),
+            // The future timestamp must not affect the OAuth token's RPC lifetime.
+            for (base_time, skew, timestamp) in [
+                ("2099-01-02T00:00:00Z", -1, "20990101T235959Z"),
+                ("2099-01-02T00:00:00Z", 0, "20990102T000000Z"),
+                ("2099-01-02T00:00:00Z", 2, "20990102T000002Z"),
+                ("1969-12-31T23:59:59.500Z", 1, "19700101T000000Z"),
+                ("-000001-12-31T23:59:59Z", 1, "00000101T000000Z"),
             ] {
+                let date = &timestamp[..8];
                 let provider = RepeatingProvider {
                     credential: credential.clone(),
                     calls: Arc::default(),
                 };
-                let signer = Signer::new(ctx.clone(), provider, base.clone().with_clock_skew(skew));
+                let signer = Signer::new(
+                    ctx.clone(),
+                    provider,
+                    base.clone()
+                        .with_time(base_time.parse()?)
+                        .with_clock_skew(skew),
+                );
                 let mut parts = request.clone();
                 signer
                     .sign(&mut parts, Some(Duration::from_secs(10)))
@@ -1311,10 +1365,10 @@ mod tests {
                 );
 
                 let auth_query = format!(
-                    "X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential={email}%2F{date}%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date={timestamp}&X-Goog-Expires=10&X-Goog-SignedHeaders=host"
+                    "X-Goog-Algorithm=GOOG4-RSA-SHA256&X-Goog-Credential={email}%2F{date}%2Fauto%2Fstorage%2Fgoog4_request&X-Goog-Date={timestamp}&X-Goog-Expires=10&X-Goog-SignedHeaders=host%3Bx-amz-meta-name%3Bx-goog-meta-name"
                 );
                 let canonical = format!(
-                    "PUT\n/bucket/object\n{auth_query}&flag=&upload=%2F\nhost:Storage.Example:443\n\nhost\n{PAYLOAD_HASH}"
+                    "PUT\n/bucket/object\n{auth_query}&flag=&upload=%2F\nhost:Storage.Example:443\nx-amz-meta-name:compat\nx-goog-meta-name:alpha beta,gamma\n\nhost;x-amz-meta-name;x-goog-meta-name\n{PAYLOAD_HASH}"
                 );
                 let hash = hex_sha256(ctx.crypto_provider()?, canonical.as_bytes())?;
                 let expected = format!(
@@ -1383,10 +1437,37 @@ mod tests {
         let signer = RequestSigner::new("storage")
             .with_iam_credentials_endpoint("https://iam.example.test?key=uri-secret")?;
         assert!(!format!("{signer:?}").contains("uri-secret"));
-        for (skew, kind, message, sent) in [
-            (i64::MAX, ErrorKind::ConfigInvalid, "clock skew", false),
-            (i64::MIN, ErrorKind::ConfigInvalid, "clock skew", false),
+        for (time, skew, kind, message, sent) in [
             (
+                "-000001-12-31T00:00:00Z",
+                0,
+                ErrorKind::ConfigInvalid,
+                "four-digit UTC year",
+                false,
+            ),
+            (
+                "0000-01-01T00:00:00Z",
+                -1,
+                ErrorKind::ConfigInvalid,
+                "four-digit UTC year",
+                false,
+            ),
+            (
+                "2099-01-02T00:00:00Z",
+                i64::MAX,
+                ErrorKind::ConfigInvalid,
+                "clock skew",
+                false,
+            ),
+            (
+                "2099-01-02T00:00:00Z",
+                i64::MIN,
+                ErrorKind::ConfigInvalid,
+                "clock skew",
+                false,
+            ),
+            (
+                "2099-01-02T00:00:00Z",
                 0,
                 ErrorKind::Unexpected,
                 "IAM Credentials signBlob failed",
@@ -1396,6 +1477,7 @@ mod tests {
             let mut parts = request.clone();
             let err = signer
                 .clone()
+                .with_time(time.parse()?)
                 .with_clock_skew(skew)
                 .sign_request(
                     &ctx,
@@ -1556,8 +1638,9 @@ mod tests {
             ),
         ] {
             let mut parts = original.clone();
-            // Exercise the service entry point directly, including its staged Host header.
+            // A past signing time does not make the expired OAuth token usable.
             let err = RequestSigner::new("storage")
+                .with_time("2000-01-01T00:00:00Z".parse()?)
                 .sign_request(&ctx, &mut parts, Some(&credential), Some(duration))
                 .await
                 .expect_err("invalid request must fail");

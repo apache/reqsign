@@ -65,8 +65,8 @@ pub(crate) async fn exchange_jwt_bearer(
     Ok(response.into_body())
 }
 
-pub(crate) fn validate_token_uri(value: &str) -> Result<()> {
-    parse_http_endpoint(value, "OAuth token URI").map(|_| ())
+pub(crate) fn validate_token_uri(value: &str) -> Result<http::Uri> {
+    parse_http_endpoint(value, "OAuth token URI")
 }
 
 pub(crate) fn parse_http_endpoint(value: &str, name: &str) -> Result<http::Uri> {

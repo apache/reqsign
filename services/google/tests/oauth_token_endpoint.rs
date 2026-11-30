@@ -251,9 +251,12 @@ async fn signer_selects_explicit_oauth_uri_and_partitions_its_token_cache() -> R
         .with_time("2000-01-01T00:00:00Z".parse()?)
         .with_clock_skew(300);
     let signers = [
-        Signer::new(ctx.clone(), provider.clone(), base.clone()),
-        Signer::new(ctx, provider, base.with_token_uri(CUSTOM_URI)?),
-    ];
+        base.clone(),
+        base.clone().with_token_uri(CUSTOM_URI)?,
+        base.clone().with_token_uri("https://root.example")?,
+        base.with_token_uri("https://root.example/")?,
+    ]
+    .map(|signer| Signer::new(ctx.clone(), provider.clone(), signer));
     let before = Timestamp::now().as_second();
     for _ in 0..2 {
         for signer in &signers {
@@ -267,9 +270,13 @@ async fn signer_selects_explicit_oauth_uri_and_partitions_its_token_cache() -> R
     }
     let after = Timestamp::now().as_second();
     let requests = http.requests.lock().unwrap();
-    assert_eq!(requests.len(), 2);
-    for (request, endpoint) in requests.iter().zip([DEFAULT_URI, CUSTOM_URI]) {
-        assert_eq!(request.uri(), endpoint);
+    assert_eq!(requests.len(), 3);
+    for (request, endpoint) in
+        requests
+            .iter()
+            .zip([DEFAULT_URI, CUSTOM_URI, "https://root.example/"])
+    {
+        assert_eq!(request.uri().to_string(), endpoint);
         let claims = jwt_claims(request);
         assert_eq!(claims["aud"], endpoint);
         assert_eq!(claims["iss"], key.client_email());

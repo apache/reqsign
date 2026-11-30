@@ -68,17 +68,22 @@ rustdoc.
 
 ## GCS V4 signed URLs
 
-Query signing keeps `Host` signed and omits `Authorization` from the signature.
-Use `RequestSigner::with_excluded_headers` for additional case-insensitive
-exclusions. The signer preserves the outgoing header values, including excluded
-headers. A supplied `x-goog-content-sha256` still sets the canonical payload
-hash.
+Query signing always signs `Host` and any `x-goog-*` or `x-amz-*` headers
+that the request carries, with two exceptions. `x-goog-content-sha256` and
+`x-amz-content-sha256` are optional in the signed header list.
+`Authorization` is always excluded. Use `RequestSigner::with_excluded_headers`
+to omit other headers by name, matching case-insensitively. The signer preserves
+all caller-supplied header values. A supplied `x-goog-content-sha256` still
+sets the canonical payload hash.
+[Required canonical headers](https://cloud.google.com/storage/docs/authentication/canonical-requests#required-headers)
 
 The current time is used for each signature. Use `RequestSigner::with_time` for
 a fixed timestamp or `RequestSigner::with_clock_skew` to add a signed number of
 seconds to the current or fixed time. The resulting time sets `X-Goog-Date` and
-the date in the credential scope. OAuth token validity is measured against the
-current time.
+the date in the credential scope. A result outside the supported timestamp range
+or without a four-digit UTC year fails with `ConfigInvalid` before any
+signing-time HTTP request. OAuth token validity is measured against the current
+time.
 
 For remote GCS V4 URL signing via IAM Credentials `signBlob`, an email set
 with `RequestSigner::with_signer_email` takes precedence over the credential's
@@ -136,7 +141,9 @@ a service-account key for header authentication. A usable supplied access token
 takes precedence over this exchange. All three default to
 `https://oauth2.googleapis.com/token` and apply independently. A service-account
 exchange uses its selected URI for both the HTTP request and JWT `aud`. The
-authorized-user provider sends its refresh-token request to its selected URI.
+signer uses the validated URI's serialization for both, with `/` as the path
+if the configured URI has no path. The authorized-user provider sends its
+refresh-token request to its selected URI.
 
 The file, static, and default providers use Google's canonical OAuth endpoint
 for authorized-user exchanges. `ServiceAccount::token_uri` exposes the optional
