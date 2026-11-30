@@ -317,6 +317,11 @@ async fn resolves_explicit_role_profile_through_named_sso_in_order() {
         requests[2].headers()["x-amz-security-token"],
         "intermediate-token"
     );
+    for request in &requests[1..] {
+        assert!(request.headers()["x-amz-security-token"].is_sensitive());
+        let authorization = request.headers()["authorization"].to_str().unwrap();
+        assert!(authorization.contains("x-amz-security-token, Signature="));
+    }
 }
 
 #[tokio::test]

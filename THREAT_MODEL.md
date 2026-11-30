@@ -463,6 +463,11 @@ Examples:
   Normalization applies before percent-encoding the canonical path. Header
   signing preserves the wire URI, and presigning preserves the wire path and
   existing query bytes when appending authentication parameters.
+- SigV4 and SigV4a include temporary credential tokens in the canonical request
+  by default. When the caller selects `SessionTokenMode::Exclude`, the token
+  remains a sensitive header or a presigned query parameter and the signature
+  does not cover it. Re-signing refreshes it along with the other AWS
+  authentication fields.
 - S3 `aws-chunked` signing must use the initial request's signature, time,
   credential scope, and signing key for each signed chunk and trailer. The
   signing state keeps the derived key private. The caller owns the upload

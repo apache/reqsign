@@ -22,10 +22,12 @@ use http::request::Parts;
 use http::{HeaderValue, header};
 use log::debug;
 use reqsign_aws_core::Credential;
+use reqsign_aws_core::constants::X_AMZ_SECURITY_TOKEN;
 use reqsign_aws_core::signing::{
-    SIGV4A_ALGORITHM as ALGORITHM, X_AMZ_REGION_SET, append_query_fragment, append_query_pairs,
-    canonical_request_string_with_signed_headers, canonicalize_headers_with_standard_session_token,
-    canonicalize_query, signed_header_names, validate_presign_lifetime, with_unsigned_uri,
+    SIGV4A_ALGORITHM as ALGORITHM, X_AMZ_REGION_SET, X_AMZ_SECURITY_TOKEN_QUERY,
+    append_query_fragment, append_query_pairs, canonical_request_string_with_signed_headers,
+    canonicalize_headers_with_standard_session_token, canonicalize_signing_query,
+    signed_header_names, validate_presign_lifetime, with_unsigned_uri,
 };
 use reqsign_core::crypto;
 use reqsign_core::hash::{hex_sha256, hmac_sha256};
@@ -33,7 +35,7 @@ use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, Result, SignRequest, SigningCredential, SigningRequest};
 use zeroize::Zeroizing;
 
-use crate::{PercentEncodingMode, SigningRegionSet, UriPathNormalizationMode};
+use crate::{PercentEncodingMode, SessionTokenMode, SigningRegionSet, UriPathNormalizationMode};
 
 // P-256 group order minus two: the largest KDF output k0 for which k0 + 1
 // remains a valid private scalar (k0 + 1 <= n - 1).
@@ -74,6 +76,7 @@ pub struct RequestSigner {
     region_set: SigningRegionSet,
     percent_encoding_mode: PercentEncodingMode,
     uri_path_normalization_mode: UriPathNormalizationMode,
+    session_token_mode: SessionTokenMode,
     excluded_headers: Vec<String>,
     time: Option<Timestamp>,
 }
@@ -86,9 +89,23 @@ impl RequestSigner {
             region_set,
             percent_encoding_mode: PercentEncodingMode::default(),
             uri_path_normalization_mode: UriPathNormalizationMode::default(),
+            session_token_mode: SessionTokenMode::default(),
             excluded_headers: Vec::new(),
             time: None,
         }
+    }
+
+    /// Set whether the session token is included in the signature.
+    ///
+    /// [`SessionTokenMode::Include`] is the default. Select [`SessionTokenMode::Exclude`]
+    /// for services that require the token outside the canonical request. SigV4a
+    /// still sends it as the standard AWS session-token header or query parameter.
+    /// In Exclude mode, presigning with a session credential returns
+    /// `RequestInvalid` if the input query already contains that token parameter
+    /// outside prior AWS authentication.
+    pub fn with_session_token_mode(mut self, mode: SessionTokenMode) -> Self {
+        self.session_token_mode = mode;
+        self
     }
 
     /// Set the canonical URI percent-encoding mode for header and query signing.
@@ -238,7 +255,12 @@ impl RequestSigner {
             signing_request.headers.insert(X_AMZ_REGION_SET, region_set);
         }
 
-        let signed_headers = signed_header_names(&signing_request, &self.excluded_headers);
+        let exclude_session_token = self.session_token_mode == SessionTokenMode::Exclude;
+        let signed_headers = signed_header_names(
+            &signing_request,
+            &self.excluded_headers,
+            exclude_session_token.then_some(X_AMZ_SECURITY_TOKEN),
+        );
         let authentication_query = authentication_query(
             &signed_headers,
             credential,
@@ -247,7 +269,11 @@ impl RequestSigner {
             &self.service,
             &self.region_set,
         );
-        let canonical_query = canonicalize_query(&signing_request, &authentication_query);
+        let canonical_query = canonicalize_signing_query(
+            &signing_request,
+            &authentication_query,
+            exclude_session_token.then_some(X_AMZ_SECURITY_TOKEN_QUERY),
+        )?;
         let canonical_request = canonical_request_string_with_signed_headers(
             &signing_request,
             &canonical_query,
@@ -336,7 +362,7 @@ fn authentication_query(
     ];
 
     if let Some(token) = &credential.session_token {
-        query.push(("X-Amz-Security-Token".to_string(), token.clone()));
+        query.push((X_AMZ_SECURITY_TOKEN_QUERY.to_string(), token.clone()));
     }
     query
 }
@@ -417,9 +443,9 @@ mod tests {
     use anyhow::Result as AnyResult;
     use aws_credential_types::Credentials;
     use aws_sigv4::http_request::{
-        PayloadChecksumKind, PercentEncodingMode as AwsPercentEncodingMode, SessionTokenMode,
-        SignableBody, SignableRequest, SignatureLocation, SigningSettings,
-        UriPathNormalizationMode as AwsUriPathNormalizationMode,
+        PayloadChecksumKind, PercentEncodingMode as AwsPercentEncodingMode,
+        SessionTokenMode as AwsSessionTokenMode, SignableBody, SignableRequest, SignatureLocation,
+        SigningSettings, UriPathNormalizationMode as AwsUriPathNormalizationMode,
     };
     use aws_sigv4::sign::v4a;
     use http::Request;
@@ -621,10 +647,12 @@ mod tests {
             .sigv4a_signing_region_set()
             .expect("the configured region set must be present");
         let request_signer = RequestSigner::new("service", SigningRegionSet::new(value)?)
-            .with_time("2015-08-30T12:36:00Z".parse()?);
+            .with_time("2015-08-30T12:36:00Z".parse()?)
+            .with_session_token_mode(SessionTokenMode::Exclude);
         let signer = Signer::new(
             ctx,
-            StaticCredentialProvider::new(ACCESS_KEY_ID, SECRET_ACCESS_KEY),
+            StaticCredentialProvider::new(ACCESS_KEY_ID, SECRET_ACCESS_KEY)
+                .with_session_token("fixture-session-token"),
             request_signer,
         );
         let mut parts = Request::get("https://example.amazonaws.com/")
@@ -635,6 +663,8 @@ mod tests {
 
         assert_eq!(parts.headers[X_AMZ_REGION_SET], "eu-west-1,us-west-2");
         assert_eq!(parts.headers["x-amz-date"], "20150830T123600Z");
+        assert_eq!(parts.headers[X_AMZ_SECURITY_TOKEN], "fixture-session-token");
+        assert!(parts.headers[X_AMZ_SECURITY_TOKEN].is_sensitive());
         let authorization = parts.headers[header::AUTHORIZATION].to_str()?;
         assert!(authorization.starts_with(
             "AWS4-ECDSA-P256-SHA256 Credential=AKIDEXAMPLE/20150830/service/aws4_request"
@@ -644,6 +674,7 @@ mod tests {
                 .contains("SignedHeaders=host;x-amz-content-sha256;x-amz-date;x-amz-region-set")
         );
         assert!(!authorization.contains("/eu-west-1/service/"));
+        assert!(!authorization.contains(X_AMZ_SECURITY_TOKEN));
         Ok(())
     }
 
@@ -876,13 +907,16 @@ mod tests {
         normalization_mode: AwsUriPathNormalizationMode,
         expires_in: Option<Duration>,
         excluded_headers: &[&'static str],
+        session_token: Option<(&str, AwsSessionTokenMode)>,
     ) -> AnyResult<Request<()>> {
         let now: Timestamp = "2015-08-30T12:36:00Z".parse()?;
         let mut settings = SigningSettings::default();
         settings.percent_encoding_mode = mode;
         settings.uri_path_normalization_mode = normalization_mode;
         settings.payload_checksum_kind = PayloadChecksumKind::XAmzSha256;
-        settings.session_token_mode = SessionTokenMode::Include;
+        if let Some((_, token_mode)) = session_token {
+            settings.session_token_mode = token_mode;
+        }
         settings.excluded_headers = Some(
             std::iter::once("authorization")
                 .chain(excluded_headers.iter().copied())
@@ -899,7 +933,7 @@ mod tests {
         let identity = Credentials::new(
             ACCESS_KEY_ID,
             SECRET_ACCESS_KEY,
-            None,
+            session_token.map(|(token, _)| token.to_owned()),
             None,
             "hardcoded-credentials",
         )
@@ -927,6 +961,70 @@ mod tests {
         )?;
         output.into_parts().0.apply_to_request_http1x(&mut request);
         Ok(request)
+    }
+
+    #[tokio::test]
+    async fn session_token_modes_match_aws_sdk() -> AnyResult<()> {
+        let token = "fixture-token+/=";
+        let credential = Credential {
+            session_token: Some(token.to_owned()),
+            ..credential()
+        };
+        let context = crate::test_context();
+        let request = Request::get("https://example.com/object?X-Amz-S3session-Token=caller-query")
+            .header("x-amz-s3session-token", "caller-header")
+            .body(())?;
+
+        for (mode, sdk_mode) in [
+            (None, AwsSessionTokenMode::Include),
+            (
+                Some(SessionTokenMode::Include),
+                AwsSessionTokenMode::Include,
+            ),
+            (
+                Some(SessionTokenMode::Exclude),
+                AwsSessionTokenMode::Exclude,
+            ),
+        ] {
+            let mut request_signer = signer();
+            if let Some(mode) = mode {
+                request_signer = request_signer.with_session_token_mode(mode);
+            }
+            for expires_in in [None, Some(Duration::from_secs(60))] {
+                let expected = sign_with_aws_sdk(
+                    request.clone(),
+                    AwsPercentEncodingMode::Single,
+                    AwsUriPathNormalizationMode::Disabled,
+                    expires_in,
+                    &[],
+                    Some((token, sdk_mode)),
+                )?;
+                let (mut parts, body) = request.clone().into_parts();
+                request_signer
+                    .sign_request(&context, &mut parts, Some(&credential), expires_in)
+                    .await?;
+                let actual = Request::from_parts(parts, body);
+
+                assert_eq!(comparable_headers(&actual), comparable_headers(&expected));
+                assert_eq!(comparable_query(&actual), comparable_query(&expected));
+                assert_eq!(request_signature(&actual)?, request_signature(&expected)?);
+                if expires_in.is_some() {
+                    let tokens = form_urlencoded::parse(actual.uri().query().unwrap().as_bytes())
+                        .filter_map(|(name, value)| {
+                            (name == X_AMZ_SECURITY_TOKEN_QUERY).then_some(value.into_owned())
+                        })
+                        .collect::<Vec<_>>();
+                    assert_eq!(tokens, [token]);
+                    assert!(!actual.headers().contains_key(X_AMZ_SECURITY_TOKEN));
+                } else {
+                    let tokens = actual.headers().get_all(X_AMZ_SECURITY_TOKEN);
+                    assert_eq!(tokens.iter().count(), 1);
+                    assert_eq!(actual.headers()[X_AMZ_SECURITY_TOKEN], token);
+                    assert!(actual.headers()[X_AMZ_SECURITY_TOKEN].is_sensitive());
+                }
+            }
+        }
+        Ok(())
     }
 
     #[tokio::test]
@@ -964,6 +1062,7 @@ mod tests {
                         AwsUriPathNormalizationMode::Disabled,
                         expires_in,
                         &[],
+                        None,
                     )?;
                     let (mut parts, body) = request.into_parts();
                     let provider = RecordingProvider::new();
@@ -1046,6 +1145,7 @@ mod tests {
                         sdk_normalization,
                         expires_in,
                         &[],
+                        None,
                     )?;
                     let (mut parts, body) = request.clone().into_parts();
                     signer
@@ -1224,6 +1324,7 @@ mod tests {
                 AwsUriPathNormalizationMode::Disabled,
                 expires_in,
                 &["user-agent", "x-amzn-trace-id"],
+                None,
             )?;
             let (mut parts, body) = request.clone().into_parts();
             signer
@@ -1278,6 +1379,7 @@ mod tests {
                     AwsUriPathNormalizationMode::Disabled,
                     expires_in,
                     &[],
+                    None,
                 )?;
                 // The SDK synthesizes Host internally and only returns authentication fields.
                 expected

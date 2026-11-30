@@ -24,7 +24,7 @@ use http::{HeaderValue, Request, header, request::Parts};
 use reqsign::aws::{v4, v4a};
 use reqsign::time::Timestamp;
 use reqsign::{Context, ErrorKind, RustCryptoProvider, SignRequest, Signer};
-use v4::{Credential, UriPathNormalizationMode};
+use v4::{Credential, SessionTokenMode, UriPathNormalizationMode};
 
 const REGION: &str = "us-east-1";
 const OBJECT_URI: &str = "https://example.com/object%2fkey";
@@ -99,22 +99,43 @@ fn signers(time: &str) -> Result<[Signer<Credential>; 2]> {
 
 #[tokio::test]
 async fn sigv4_replaces_prior_authentication() -> Result<()> {
-    assert_resigning(v4_signer).await
+    assert_resigning(|time, mode| v4_signer(time).with_session_token_mode(mode)).await
 }
 
 #[tokio::test]
 async fn sigv4a_replaces_prior_authentication() -> Result<()> {
-    assert_resigning(v4a_signer).await
+    assert_resigning(|time, mode| v4a_signer(time).with_session_token_mode(mode)).await
 }
 
 async fn assert_resigning<S: SignRequest<Credential = Credential>>(
-    new_signer: impl Fn(Timestamp) -> S,
+    new_signer: impl Fn(Timestamp, SessionTokenMode) -> S,
+) -> Result<()> {
+    use SessionTokenMode::{Exclude, Include};
+
+    for (first_mode, retry_mode) in [
+        (Include, Include),
+        (Include, Exclude),
+        (Exclude, Include),
+        (Exclude, Exclude),
+    ] {
+        assert_resigning_modes(
+            |time| new_signer(time, first_mode),
+            |time| new_signer(time, retry_mode),
+        )
+        .await?;
+    }
+    Ok(())
+}
+
+async fn assert_resigning_modes<S: SignRequest<Credential = Credential>>(
+    first_signer: impl Fn(Timestamp) -> S,
+    retry_signer: impl Fn(Timestamp) -> S,
 ) -> Result<()> {
     let context = Context::new().with_crypto(RustCryptoProvider::new());
     let first_time = "2024-12-31T23:59:59Z".parse()?;
     let retry_time = "2025-01-01T00:00:01Z".parse()?;
-    let first = new_signer(first_time);
-    let retry = new_signer(retry_time);
+    let first = first_signer(first_time);
+    let retry = retry_signer(retry_time);
     let first_credential = Credential {
         expires_in: Some(first_time + Duration::from_secs(900)),
         ..credential("first-access-key", Some("first-token+/="))
@@ -155,7 +176,7 @@ async fn assert_resigning<S: SignRequest<Credential = Credential>>(
         assert!(err.to_string().contains("invalid signed header value"));
         assert_request_unchanged(&invalid, &original);
 
-        let signer = static_signer(&context, new_signer(retry_time), &long_term);
+        let signer = static_signer(&context, retry_signer(retry_time), &long_term);
         for lifetime in [None, PRESIGN] {
             let err = signer
                 .sign_with_credential(&mut invalid, &long_term, lifetime)
@@ -168,7 +189,7 @@ async fn assert_resigning<S: SignRequest<Credential = Credential>>(
 
         let replacement = credential("replacement-access-key", Some("new-token+=/"));
         for current_credential in [&long_term, &replacement] {
-            let signer = static_signer(&context, new_signer(retry_time), current_credential);
+            let signer = static_signer(&context, retry_signer(retry_time), current_credential);
             for retry_lifetime in [None, Some(Duration::from_secs(120))] {
                 let mut fresh = business_request();
                 signer.sign(&mut fresh, retry_lifetime).await?;
@@ -217,6 +238,39 @@ fn assert_request_unchanged(actual: &Parts, original: &Parts) {
         actual.extensions.get::<&str>(),
         original.extensions.get::<&str>()
     );
+}
+
+#[tokio::test]
+async fn exclude_mode_rejects_a_conflicting_query_token() -> Result<()> {
+    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let time = "2025-01-01T00:00:01Z".parse()?;
+    let credential = credential("fixture-access-key", Some("fixture-token"));
+    let v4_express = v4::RequestSigner::new("s3express", REGION)
+        .with_time(time)
+        .with_session_token_mode(SessionTokenMode::Exclude);
+    let v4a = v4a_signer(time).with_session_token_mode(SessionTokenMode::Exclude);
+    for (signer, token_name) in [
+        (
+            static_signer(&context, v4_express, &credential),
+            "X-Amz-%533session-Token",
+        ),
+        (
+            static_signer(&context, v4a, &credential),
+            "X-Amz-%53ecurity-Token",
+        ),
+    ] {
+        let input = request(&format!("{OBJECT_URI}?{token_name}=caller-token&op=read"));
+        let mut parts = input.clone();
+        let error = signer.sign(&mut parts, PRESIGN).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::RequestInvalid);
+        assert!(
+            error
+                .to_string()
+                .contains("already contains the AWS session token parameter")
+        );
+        assert_request_unchanged(&parts, &input);
+    }
+    Ok(())
 }
 
 #[tokio::test]
