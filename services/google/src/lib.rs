@@ -50,7 +50,7 @@ pub use service_account_impersonation::{
 };
 
 mod sign_request;
-pub use sign_request::RequestSigner;
+pub use sign_request::{RequestSigner, SignedPostPolicy};
 
 mod provide_credential;
 pub use provide_credential::{
