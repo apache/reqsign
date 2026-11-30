@@ -200,9 +200,22 @@ pub fn canonicalize_headers(
         credential,
         expires_in,
         now,
-        PayloadChecksumMode::default(),
+        PayloadChecksumMode::XAmzSha256,
         None,
     )
+}
+
+/// Add shared signing headers using the standard session token and default checksum mode.
+///
+/// SigV4a 4.0.0 calls this entry point through its aws-core dependency.
+#[doc(hidden)]
+pub fn canonicalize_headers_with_standard_session_token(
+    request: &mut SigningRequest,
+    credential: &Credential,
+    expires_in: Option<Duration>,
+    now: Timestamp,
+) -> Result<()> {
+    canonicalize_headers(request, credential, expires_in, now)
 }
 
 /// Add shared AWS signing headers with the selected payload checksum mode.
@@ -658,6 +671,9 @@ fn previous_query_authentication_fields(query: &str) -> Result<Vec<usize>> {
 }
 
 /// Service-selected options for the shared SigV4 request implementation.
+///
+/// SigV4 4.0.0 constructs this type with a struct literal. Additional options
+/// belong in [`SigV4RequestOptions`].
 #[doc(hidden)]
 #[derive(Clone, Copy, Debug)]
 pub struct SigV4SigningOptions<'a> {
@@ -667,16 +683,37 @@ pub struct SigV4SigningOptions<'a> {
     pub region: &'a str,
     /// Canonical URI percent-encoding mode.
     pub percent_encoding_mode: PercentEncodingMode,
+    /// Whether the signing service selected the S3 Express CreateSession token.
+    pub uses_s3_express_session_token: bool,
+}
+
+/// Options for header signing, presigning, and streaming request heads.
+#[doc(hidden)]
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug)]
+pub struct SigV4RequestOptions<'a> {
+    signing: SigV4SigningOptions<'a>,
     /// Canonical URI path normalization mode.
     pub uri_path_normalization_mode: UriPathNormalizationMode,
     /// Whether header signing generates a missing payload checksum header.
     pub payload_checksum_mode: PayloadChecksumMode,
-    /// Whether the signing service selected the S3 Express CreateSession token.
-    pub uses_s3_express_session_token: bool,
     /// Whether the session token participates in the canonical request.
     pub session_token_mode: SessionTokenMode,
     /// Additional header names to exclude from canonicalization.
     pub excluded_headers: &'a [String],
+}
+
+impl<'a> SigV4RequestOptions<'a> {
+    /// Create request options with the SigV4 4.0.0 defaults.
+    pub fn new(signing: SigV4SigningOptions<'a>) -> Self {
+        Self {
+            signing,
+            uri_path_normalization_mode: UriPathNormalizationMode::Disabled,
+            payload_checksum_mode: PayloadChecksumMode::XAmzSha256,
+            session_token_mode: SessionTokenMode::Include,
+            excluded_headers: &[],
+        }
+    }
 }
 
 /// Validate a caller-supplied AWS presigned URL lifetime.
@@ -701,19 +738,38 @@ pub fn validate_presign_lifetime(expires_in: Option<Duration>) -> Result<()> {
 
 /// Sign a wire-ready request with AWS Signature Version 4.
 ///
-/// This is the shared implementation used by the public SigV4 signer and by
-/// reqsign's internal STS operations. `expires_in` selects query-string
-/// authentication and the signature deadline; `None` selects header
-/// authentication for a request that must complete within the standard
-/// operation headroom.
+/// This entry point uses the request signing defaults from SigV4 4.0.0.
 #[doc(hidden)]
 pub fn sign_request_parts(
     provider: &dyn CryptoProvider,
-    req: &mut http::request::Parts,
+    req: &mut Parts,
     credential: &Credential,
     expires_in: Option<Duration>,
     now: Timestamp,
     options: SigV4SigningOptions<'_>,
+) -> Result<()> {
+    sign_request_parts_with_options(
+        provider,
+        req,
+        credential,
+        expires_in,
+        now,
+        SigV4RequestOptions::new(options),
+    )
+}
+
+/// Sign a wire-ready request with the selected SigV4 request options.
+///
+/// `expires_in` selects query-string authentication and the signature deadline.
+/// `None` selects header authentication with the standard operation headroom.
+#[doc(hidden)]
+pub fn sign_request_parts_with_options(
+    provider: &dyn CryptoProvider,
+    req: &mut Parts,
+    credential: &Credential,
+    expires_in: Option<Duration>,
+    now: Timestamp,
+    options: SigV4RequestOptions<'_>,
 ) -> Result<()> {
     validate_sigv4_request(credential, expires_in, now)?;
     with_unsigned_uri(req, expires_in.is_some(), |candidate| {
@@ -750,23 +806,24 @@ fn sign_sigv4(
     credential: &Credential,
     expires_in: Option<Duration>,
     now: Timestamp,
-    options: SigV4SigningOptions<'_>,
+    options: SigV4RequestOptions<'_>,
 ) -> Result<SigV4RequestSignature> {
+    let signing = options.signing;
     let original_uri = req.uri.clone();
     let mut signed_req = SigningRequest::build(req)?;
     let payload_hash = req.extensions.get::<PayloadHash>();
 
-    canonicalize_signing_headers(
+    canonicalize_signing_headers_with_payload(
         &mut signed_req,
         credential,
         expires_in,
         now,
-        options.uses_s3_express_session_token,
+        signing.uses_s3_express_session_token,
         options.payload_checksum_mode,
         payload_hash,
     )?;
     let exclude_session_token = options.session_token_mode == SessionTokenMode::Exclude;
-    let token_header_name = if options.uses_s3_express_session_token {
+    let token_header_name = if signing.uses_s3_express_session_token {
         X_AMZ_S3_SESSION_TOKEN
     } else {
         X_AMZ_SECURITY_TOKEN
@@ -776,16 +833,16 @@ fn sign_sigv4(
         options.excluded_headers,
         exclude_session_token.then_some(token_header_name),
     );
-    let authentication_query = sigv4_authentication_query(
+    let authentication_query = sigv4_authentication_query_with_signed_headers(
         &signed_headers,
         credential,
         expires_in,
         now,
-        options.service,
-        options.region,
-        options.uses_s3_express_session_token,
+        signing.service,
+        signing.region,
+        signing.uses_s3_express_session_token,
     );
-    let token_query_name = sigv4_session_token_query_name(options.uses_s3_express_session_token);
+    let token_query_name = sigv4_session_token_query_name(signing.uses_s3_express_session_token);
     let canonical_query = canonicalize_signing_query(
         &signed_req,
         &authentication_query,
@@ -796,7 +853,7 @@ fn sign_sigv4(
     let creq = canonical_request_string_with_signed_headers(
         &signed_req,
         &canonical_query,
-        options.percent_encoding_mode,
+        signing.percent_encoding_mode,
         options.uri_path_normalization_mode,
         &signed_headers,
         payload_hash,
@@ -807,8 +864,8 @@ fn sign_sigv4(
     let scope = format!(
         "{}/{}/{}/aws4_request",
         now.format_date(),
-        options.region,
-        options.service
+        signing.region,
+        signing.service
     );
     debug!("calculated scope: {scope}");
 
@@ -840,8 +897,8 @@ fn sign_sigv4(
         provider,
         &credential.secret_access_key,
         now,
-        options.region,
-        options.service,
+        signing.region,
+        signing.service,
     )?;
     let signature =
         reqsign_core::hash::hex_hmac_sha256(provider, &signing_key, string_to_sign.as_bytes())?;
@@ -891,6 +948,24 @@ pub fn canonicalize_signing_headers(
     expires_in: Option<Duration>,
     now: Timestamp,
     uses_s3_express_session_token: bool,
+) -> Result<()> {
+    canonicalize_signing_headers_with_payload(
+        request,
+        credential,
+        expires_in,
+        now,
+        uses_s3_express_session_token,
+        PayloadChecksumMode::XAmzSha256,
+        None,
+    )
+}
+
+fn canonicalize_signing_headers_with_payload(
+    request: &mut SigningRequest,
+    credential: &Credential,
+    expires_in: Option<Duration>,
+    now: Timestamp,
+    uses_s3_express_session_token: bool,
     payload_checksum_mode: PayloadChecksumMode,
     payload_hash: Option<&PayloadHash>,
 ) -> Result<()> {
@@ -918,8 +993,29 @@ pub fn canonicalize_signing_headers(
     Ok(())
 }
 
+/// Build the SigV4 presigning query using the default signed headers.
 #[doc(hidden)]
 pub fn sigv4_authentication_query(
+    request: &SigningRequest,
+    cred: &Credential,
+    expires_in: Option<Duration>,
+    now: Timestamp,
+    service: &str,
+    region: &str,
+    uses_s3_express_session_token: bool,
+) -> Vec<(String, String)> {
+    sigv4_authentication_query_with_signed_headers(
+        &signed_header_names(request, &[], None),
+        cred,
+        expires_in,
+        now,
+        service,
+        region,
+        uses_s3_express_session_token,
+    )
+}
+
+fn sigv4_authentication_query_with_signed_headers(
     signed_headers: &[&str],
     cred: &Credential,
     expires_in: Option<Duration>,

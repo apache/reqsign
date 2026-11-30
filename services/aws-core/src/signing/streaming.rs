@@ -27,7 +27,7 @@ use reqsign_core::{Context, Error, Result};
 use crate::constants::{X_AMZ_CONTENT_SHA_256, X_AMZ_DATE};
 use crate::{Credential, EMPTY_STRING_SHA256};
 
-use super::{SigV4RequestSignature, SigV4SigningOptions, sign_sigv4, validate_sigv4_request};
+use super::{SigV4RequestOptions, SigV4RequestSignature, sign_sigv4, validate_sigv4_request};
 
 #[derive(Debug, PartialEq, Eq)]
 enum StreamingMode {
@@ -180,7 +180,7 @@ pub fn sign_streaming_request_parts(
     req: &mut Parts,
     credential: &Credential,
     now: Timestamp,
-    options: SigV4SigningOptions<'_>,
+    options: SigV4RequestOptions<'_>,
 ) -> Result<StreamingSigner> {
     let provider = ctx.crypto_provider()?;
     validate_sigv4_request(credential, None, now)?;

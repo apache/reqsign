@@ -21,7 +21,8 @@ use crate::{
 };
 use http::request::Parts;
 use reqsign_aws_core::signing::{
-    SigV4SigningOptions, sign_request_parts, sign_streaming_request_parts,
+    SigV4RequestOptions, SigV4SigningOptions, sign_request_parts_with_options,
+    sign_streaming_request_parts,
 };
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Result, SignRequest};
@@ -327,17 +328,18 @@ impl RequestSigner {
         )
     }
 
-    fn signing_options(&self) -> SigV4SigningOptions<'_> {
-        SigV4SigningOptions {
+    fn signing_options(&self) -> SigV4RequestOptions<'_> {
+        let mut options = SigV4RequestOptions::new(SigV4SigningOptions {
             service: &self.service,
             region: &self.region,
             percent_encoding_mode: self.percent_encoding_mode,
-            uri_path_normalization_mode: self.uri_path_normalization_mode,
-            payload_checksum_mode: self.payload_checksum_mode,
             uses_s3_express_session_token: self.uses_s3_express_session_token(),
-            session_token_mode: self.session_token_mode,
-            excluded_headers: &self.excluded_headers,
-        }
+        });
+        options.uri_path_normalization_mode = self.uri_path_normalization_mode;
+        options.payload_checksum_mode = self.payload_checksum_mode;
+        options.session_token_mode = self.session_token_mode;
+        options.excluded_headers = &self.excluded_headers;
+        options
     }
 
     fn get_time(&self) -> Timestamp {
@@ -375,7 +377,7 @@ impl SignRequest for RequestSigner {
         };
         let crypto = ctx.crypto_provider()?;
 
-        sign_request_parts(
+        sign_request_parts_with_options(
             crypto,
             req,
             credential,
@@ -409,7 +411,7 @@ mod tests {
     };
     use reqsign_aws_core::signing::{
         canonical_request_string, canonical_uri, canonicalize_query, canonicalize_signing_headers,
-        signed_header_names, sigv4_authentication_query,
+        sigv4_authentication_query,
     };
     use reqsign_core::hash::hex_sha256;
     use reqsign_core::{ErrorKind, ProvideCredential, Signer, SigningRequest};
@@ -503,11 +505,9 @@ mod tests {
             expires_in,
             now,
             !use_standard_session_token,
-            PayloadChecksumMode::default(),
-            None,
         )?;
         let authentication_query = sigv4_authentication_query(
-            &signed_header_names(&signing_request, &[], None),
+            &signing_request,
             &credential,
             expires_in,
             now,
@@ -2020,11 +2020,9 @@ mod tests {
             Some(Duration::from_secs(60)),
             now,
             false,
-            PayloadChecksumMode::default(),
-            None,
         )?;
         let auth_query = sigv4_authentication_query(
-            &signed_header_names(&signing_req, &[], None),
+            &signing_req,
             &credential,
             Some(Duration::from_secs(60)),
             now,
