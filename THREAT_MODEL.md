@@ -482,6 +482,10 @@ Examples:
   query parameters, headers, payload hash rules, expiry, date, service, region,
   account, and provider-specific fields as required by their implemented
   contract.
+- AWS SigV4 and SigV4a support a canonical payload hash supplied by the caller
+  for each request. An explicit hash must agree with any existing
+  `x-amz-content-sha256` header. The caller owns the body and selects whether
+  header authentication generates a missing checksum header.
 - SigV4 and SigV4a normalize URI paths only when the caller enables it.
   Normalization applies before percent-encoding the canonical path. Header
   signing preserves the wire URI, and presigning preserves the wire path and

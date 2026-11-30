@@ -68,20 +68,22 @@
 //!
 //! ## Payload Signing
 //!
-//! `RequestSigner` receives request parts, not the request body. The caller
-//! owns the body and may stream it, so the signer cannot hash it without
-//! buffering or implementing a streaming signature. When
-//! `x-amz-content-sha256` is absent, header authentication adds
-//! `x-amz-content-sha256: UNSIGNED-PAYLOAD` (including for an empty body), while
-//! presigning uses that value in the canonical request without adding the
-//! header.
+//! The signer receives request parts and the caller owns the body. Set
+//! [`PayloadHash`] in the request extensions to supply a per-request canonical
+//! payload hash. With no explicit hash, an existing `x-amz-content-sha256`
+//! header supplies the hash, or the signer uses `UNSIGNED-PAYLOAD`.
+//!
+//! By default, header authentication generates a missing checksum header
+//! from the canonical payload hash. Choose [`PayloadChecksumMode::NoHeader`]
+//! to skip generation. For presigning, the caller supplies any required
+//! checksum header.
 //!
 //! `UNSIGNED-PAYLOAD` is an Amazon S3 payload mode. Other AWS services define
 //! their own payload requirements, and some require the actual payload hash;
 //! check the service's SigV4 documentation.
 //!
-//! To sign the actual payload, set `x-amz-content-sha256` before signing to the
-//! lowercase hex SHA-256 of the exact transmitted bytes. Use
+//! To sign the actual payload, supply the lowercase hex SHA-256 of the
+//! exact transmitted bytes as a [`PayloadHash`] or `x-amz-content-sha256`. Use
 //! [`EMPTY_STRING_SHA256`] for an empty body (SHA-256 of the empty string:
 //! `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`) and
 //! [`reqsign_core::hash::hex_sha256`] for non-empty bytes. Hash after any
@@ -213,7 +215,10 @@ pub use reqsign_aws_core::{
     IMDSv2CredentialProvider, ProfileCredentialProvider, StaticCredentialProvider,
 };
 pub use reqsign_aws_core::{IMDSv2RegionProvider, Profile, SharedConfig};
-pub use reqsign_aws_core::{PercentEncodingMode, SessionTokenMode, UriPathNormalizationMode};
+pub use reqsign_aws_core::{
+    PayloadChecksumMode, PayloadHash, PercentEncodingMode, SessionTokenMode,
+    UriPathNormalizationMode,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use reqsign_aws_core::{ProcessCredentialProvider, SSOCredentialProvider};
 

@@ -54,3 +54,17 @@ Double encodes the path without decoding its escapes. In the canonical request,
 becomes `%2540`. Literal `/` separators are preserved. Single retains Reqsign's
 per-segment decode/re-encode behavior, including normalization of escape spelling
 and rejection of percent-encoded invalid UTF-8.
+
+## Payload signing
+
+Set `PayloadHash` in the request extensions to supply the canonical hash for
+that request. For example, use `PayloadHash::new(EMPTY_STRING_SHA256)?` to sign
+an empty body. The caller owns the body and computes any hash over the exact
+bytes to be sent. Without an explicit hash, the signer uses an existing
+`x-amz-content-sha256` header or `UNSIGNED-PAYLOAD`.
+
+`with_payload_checksum_mode(PayloadChecksumMode::NoHeader)` skips generating a
+checksum header during header signing. The default `XAmzSha256` generates one
+when absent. For presigning, supply any required checksum header on the request.
+Existing checksum headers are preserved, and an explicit payload hash must
+match their values.
