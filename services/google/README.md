@@ -68,17 +68,29 @@ rustdoc.
 
 For remote GCS V4 URL signing via IAM Credentials `signBlob`, an email set
 with `RequestSigner::with_signer_email` takes precedence over the credential's
-known identity. When neither is available, a VM metadata credential fetches its
-email on the first remote signing request and caches a successful lookup for
-that metadata source. OAuth bearer authentication needs only the token endpoint.
+known identity. When neither is available, remote signing uses the credential's
+issuing metadata source to fetch the email and caches a successful lookup on
+that credential. A refreshed credential resolves the email on its first remote
+signing request. OAuth bearer authentication makes no email lookup.
 
 ## Select a header credential
 
 Use `IdTokenCredentialProvider` to acquire an ID token for a fixed audience and
-set the same audience with `RequestSigner::with_id_token_audience`. Use
-`SelfSignedJwtCredentialProvider` for APIs that accept a direct RS256 JWT with
-an audience or scope. `ApiKeyCredentialProvider` takes an explicit key or the
-name of an environment variable read through `Context`.
+set the same audience with `RequestSigner::with_id_token_audience`.
+
+| ID-token source | Default | Issuance options |
+| --- | --- | --- |
+| IAM Credentials impersonation | Omit `includeEmail` | `with_include_email(true)` requests `email` and `email_verified`. [IAM contract](https://docs.cloud.google.com/iam/docs/reference/credentials/rest/v1/projects.serviceAccounts/generateIdToken) |
+| VM metadata | Omit `format`, which selects the metadata default `standard` | `with_vm_format(VmIdTokenFormat::Full)` requests project and instance details. Google's documented Compute Engine full payload includes the service-account email. [Compute Engine contract](https://docs.cloud.google.com/compute/docs/instances/verifying-instance-identity#token_format) |
+| Local service-account key | Exchange a JWT with `target_audience` at Google's OAuth endpoint | Google issues the service-account email for this source. The assertion specifies the service account as issuer and subject. [Google OAuth example](https://docs.cloud.google.com/iap/docs/authentication-howto#obtain_an_oidc_token_from_a_local_service_account_key_file) |
+
+For Identity-Aware Proxy, set the audience to the IAP OAuth client ID. The
+ID token must carry an email claim. When issuing through IAM Credentials,
+call `with_include_email(true)`. [IAP authentication](https://docs.cloud.google.com/iap/docs/authentication-howto#authenticate_with_a_service_account_oidc_token)
+
+Use `SelfSignedJwtCredentialProvider` for APIs that accept a direct RS256 JWT
+with an audience or scope. `ApiKeyCredentialProvider` takes an explicit key or
+the name of an environment variable read through `Context`.
 
 Header authentication preserves an existing `x-goog-user-project`. The signer
 otherwise checks its explicit quota project, `GOOGLE_CLOUD_QUOTA_PROJECT` in

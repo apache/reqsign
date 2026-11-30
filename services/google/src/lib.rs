@@ -58,8 +58,8 @@ pub use provide_credential::{
     DefaultCredentialProviderBuilder, EnvCredentialProvider, ExternalAccountConfig,
     ExternalAccountCredentialProvider, FileCredentialProvider, IdTokenCredentialProvider,
     SelfSignedJwtCredentialProvider, ServiceAccountTokenCredentialProvider,
-    StaticCredentialProvider, TokenCredentialProvider, VmMetadataCredentialProvider,
-    WellKnownCredentialProvider,
+    StaticCredentialProvider, TokenCredentialProvider, VmIdTokenFormat,
+    VmMetadataCredentialProvider, WellKnownCredentialProvider,
 };
 
 #[cfg(test)]

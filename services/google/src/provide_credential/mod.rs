@@ -34,7 +34,7 @@ mod api_key;
 pub use api_key::ApiKeyCredentialProvider;
 
 mod id_token;
-pub use id_token::IdTokenCredentialProvider;
+pub use id_token::{IdTokenCredentialProvider, VmIdTokenFormat};
 
 mod self_signed_jwt;
 pub use self_signed_jwt::SelfSignedJwtCredentialProvider;

@@ -676,7 +676,7 @@ impl SignRequest for RequestSigner {
                 (Some(email), _) => (Cow::Borrowed(email), query_expiration_seconds(expires)?),
                 (None, Some(source)) => {
                     let expires_seconds = query_expiration_seconds(expires)?;
-                    (Cow::Owned(source.signer_email(ctx).await?), expires_seconds)
+                    (Cow::Owned(source.signer_email().await?), expires_seconds)
                 }
                 (None, None) => return Err(missing_credential()),
             };

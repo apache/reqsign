@@ -34,7 +34,7 @@ use reqsign_google::{
     SelfSignedJwtCredentialProvider, ServerSideCredentialAccessBoundaryGranter, ServiceAccount,
     ServiceAccountImpersonationCredentialProvider, ServiceAccountImpersonationGrant,
     ServiceAccountImpersonationGranter, StaticCredentialProvider, Token, TokenCredentialProvider,
-    VmMetadataCredentialProvider,
+    VmIdTokenFormat, VmMetadataCredentialProvider,
 };
 use serde_json::{Value, json};
 
@@ -326,7 +326,11 @@ async fn id_token_sources_issue_and_sign_for_the_bound_audience() -> Result<()> 
     assert_eq!(claims["iss"], SERVICE_ACCOUNT_EMAIL);
     assert_eq!(claims["aud"], OAUTH_URI);
     assert_eq!(claims["target_audience"], AUDIENCE);
-    assert!(claims.get("scope").is_none());
+    assert_eq!(claims["sub"], SERVICE_ACCOUNT_EMAIL);
+    for unsupported in ["scope", "includeEmail", "format"] {
+        assert!(claims.get(unsupported).is_none());
+        assert!(!form.contains_key(unsupported));
+    }
 
     let iam_requests = iam_http.requests.lock().unwrap();
     let [iam] = iam_requests.as_slice() else {
@@ -347,6 +351,119 @@ async fn id_token_sources_issue_and_sign_for_the_bound_audience() -> Result<()> 
         json!({"audience": AUDIENCE})
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn iam_id_token_omits_email_flag_when_explicitly_disabled() -> Result<()> {
+    let expiration = Timestamp::now() + Duration::from_secs(3600);
+    let id_token = issued_id_token(AUDIENCE, expiration);
+    let http = MockHttp::new([json_response(json!({"token": id_token}))]);
+    let provider = IdTokenCredentialProvider::from_impersonation(
+        TokenCredentialProvider::new("synthetic-oauth"),
+        SERVICE_ACCOUNT_EMAIL,
+        AUDIENCE,
+    )
+    .with_include_email(true)
+    .with_include_email(false);
+    let signer = Signer::new(
+        Context::new().with_http_send(http.clone()),
+        provider,
+        RequestSigner::new("service").with_id_token_audience(AUDIENCE),
+    );
+    let mut parts = request();
+    signer.sign(&mut parts, None).await?;
+    assert_eq!(
+        parts.headers[header::AUTHORIZATION],
+        format!("Bearer {id_token}")
+    );
+    let requests = http.requests.lock().unwrap();
+    let [request] = requests.as_slice() else {
+        panic!("expected one IAM request")
+    };
+    assert_eq!(
+        serde_json::from_slice::<Value>(request.body()).unwrap(),
+        json!({"audience": AUDIENCE})
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn vm_id_token_formats_are_sent_only_to_the_vm_identity_endpoint() -> Result<()> {
+    let expiration = Timestamp::now() + Duration::from_secs(3600);
+    let id_token = issued_id_token(AUDIENCE, expiration);
+    for (format, wire) in [
+        (VmIdTokenFormat::Standard, "standard"),
+        (VmIdTokenFormat::Full, "full"),
+    ] {
+        let http = MockHttp::new([Response::new(Bytes::from(id_token.clone()))]);
+        let provider =
+            IdTokenCredentialProvider::from_vm(VmMetadataCredentialProvider::new(), AUDIENCE)
+                .with_vm_format(format);
+        let signer = Signer::new(
+            Context::new().with_http_send(http.clone()),
+            provider,
+            RequestSigner::new("service").with_id_token_audience(AUDIENCE),
+        );
+        let mut parts = request();
+        signer.sign(&mut parts, None).await?;
+        assert_eq!(
+            parts.headers[header::AUTHORIZATION],
+            format!("Bearer {id_token}")
+        );
+        let requests = http.requests.lock().unwrap();
+        let [request] = requests.as_slice() else {
+            panic!("expected one VM identity request")
+        };
+        assert_eq!(request.method(), Method::GET);
+        assert_eq!(request.headers()["metadata-flavor"], "Google");
+        assert!(request.uri().path().ends_with("/identity"));
+        let query: HashMap<_, _> =
+            form_urlencoded::parse(request.uri().query().unwrap().as_bytes()).collect();
+        assert_eq!(
+            query,
+            HashMap::from([
+                ("audience".into(), AUDIENCE.into()),
+                ("format".into(), wire.into())
+            ])
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn id_token_issuance_options_reject_incompatible_sources_before_io() {
+    let ctx = common::test_context().with_http_send(MockHttp::default());
+    let vm = IdTokenCredentialProvider::from_vm(VmMetadataCredentialProvider::new(), AUDIENCE);
+    let local = IdTokenCredentialProvider::from_service_account(test_account(), AUDIENCE);
+    let iam = IdTokenCredentialProvider::from_impersonation(
+        TokenCredentialProvider::new("synthetic-oauth"),
+        SERVICE_ACCOUNT_EMAIL,
+        AUDIENCE,
+    );
+    for (provider, message) in [
+        (vm.with_include_email(true), "impersonation source"),
+        (
+            local.clone().with_include_email(true),
+            "impersonation source",
+        ),
+        (
+            local.with_vm_format(VmIdTokenFormat::Full),
+            "VM metadata source",
+        ),
+        (
+            iam.with_vm_format(VmIdTokenFormat::Standard),
+            "VM metadata source",
+        ),
+    ] {
+        let signer = Signer::new(
+            ctx.clone(),
+            provider,
+            RequestSigner::new("service").with_id_token_audience(AUDIENCE),
+        );
+        let err = signer.sign(&mut request(), None).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains(message));
+    }
 }
 
 #[tokio::test]
@@ -648,73 +765,236 @@ async fn adc_metadata_survives_discovery_and_oauth_exchange() -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn vm_email_is_lazy_and_success_is_scoped_to_the_metadata_source() -> Result<()> {
-    let token = || json_response(json!({"access_token": "vm-access", "expires_in": 3600}));
-    let sign_blob = || json_response(json!({"signedBlob": "c2lnbmF0dXJl"}));
-    let http = MockHttp::new([
-        token(),
-        Response::new(Bytes::from_static(
-            b"vm-a@example.test
-",
-        )),
-        sign_blob(),
-        token(),
-        sign_blob(),
-        token(),
-        Response::new(Bytes::from_static(b"vm-b@example.test")),
-        sign_blob(),
-    ]);
-    let provider = VmMetadataCredentialProvider::new();
-    for host in [
-        "metadata-a.example.test",
-        "metadata-a.example.test",
-        "metadata-b.example.test",
-    ] {
-        let ctx = common::test_context()
-            .with_http_send(http.clone())
-            .with_env(StaticEnv {
-                home_dir: None,
-                envs: HashMap::from([("GCE_METADATA_HOST".to_string(), host.to_string())]),
-            });
-        let signer = Signer::new(ctx, provider.clone(), RequestSigner::new("storage"));
-        let mut headers = request();
-        signer.sign(&mut headers, None).await?;
-        assert_eq!(headers.headers[header::AUTHORIZATION], "Bearer vm-access");
-        assert_eq!(
-            http.requests.lock().unwrap().last().unwrap().uri().path(),
-            "/computeMetadata/v1/instance/service-accounts/default/token"
-        );
-        let mut query = request();
-        signer
-            .sign(&mut query, Some(Duration::from_secs(3600)))
-            .await?;
-        let params: HashMap<_, _> =
-            form_urlencoded::parse(query.uri.query().unwrap().as_bytes()).collect();
-        let email = if host.starts_with("metadata-a") {
-            "vm-a@example.test"
-        } else {
-            "vm-b@example.test"
-        };
-        assert!(params["X-Goog-Credential"].starts_with(&format!("{email}/")));
-    }
+const VM_TOKEN_PATH: &str = "/computeMetadata/v1/instance/service-accounts/default/token";
+const VM_EMAIL_PATH: &str = "/computeMetadata/v1/instance/service-accounts/default/email";
+const SIGNED_URL_LIFETIME: Option<Duration> = Some(Duration::from_secs(3600));
+
+fn vm_token_response(access_token: &str, expires_in: u64) -> Response<Bytes> {
+    json_response(json!({"access_token": access_token, "expires_in": expires_in}))
+}
+
+fn vm_email_response(email: &str) -> Response<Bytes> {
+    Response::new(Bytes::copy_from_slice(email.as_bytes()))
+}
+
+fn sign_blob_response() -> Response<Bytes> {
+    json_response(json!({"signedBlob": "aW52ZW50ZWQtc2lnbmF0dXJl"}))
+}
+
+fn sign_blob_path(email: &str) -> String {
+    format!("/v1/projects/-/serviceAccounts/{email}:signBlob")
+}
+
+fn assert_v4_signer(parts: &Parts, email: &str) {
+    let query = parts
+        .uri
+        .query()
+        .expect("GCS V4 signing must produce a query");
+    assert!(
+        form_urlencoded::parse(query.as_bytes()).any(|(name, value)| {
+            name == "X-Goog-Credential" && value.starts_with(&format!("{email}/"))
+        })
+    );
+}
+
+fn assert_vm_requests(http: &MockHttp, paths: &[&str]) {
     let requests = http.requests.lock().unwrap();
-    let emails: Vec<_> = requests
+    assert_eq!(
+        requests
+            .iter()
+            .map(|req| req.uri().path())
+            .collect::<Vec<_>>(),
+        paths
+    );
+    for request in requests
         .iter()
-        .filter(|r| r.uri().path().ends_with("/email"))
-        .collect();
-    assert_eq!(emails.len(), 2);
-    for (request, host) in emails
-        .into_iter()
-        .zip(["metadata-a.example.test", "metadata-b.example.test"])
+        .filter(|req| req.uri().path().starts_with("/computeMetadata/"))
     {
-        assert_eq!(request.uri().authority().unwrap(), host);
-        assert_eq!(
-            request.uri().path(),
-            "/computeMetadata/v1/instance/service-accounts/default/email"
-        );
+        assert_eq!(request.uri().host(), Some("metadata.google.internal"));
+        assert_eq!(request.method(), Method::GET);
         assert_eq!(request.headers()["metadata-flavor"], "Google");
     }
+}
+
+#[tokio::test]
+async fn vm_signer_email_follows_new_context_with_the_same_metadata_address() -> Result<()> {
+    let first_email = "vm-one@example.test";
+    let second_email = "vm-two@example.test";
+    let first = MockHttp::new([
+        vm_token_response("vm-one-token", 3600),
+        vm_email_response(first_email),
+        sign_blob_response(),
+        sign_blob_response(),
+    ]);
+    let second = MockHttp::new([
+        vm_token_response("vm-two-token", 3600),
+        vm_email_response(second_email),
+        sign_blob_response(),
+        sign_blob_response(),
+    ]);
+    let signer = Signer::new(
+        common::test_context().with_http_send(first.clone()),
+        VmMetadataCredentialProvider::new(),
+        RequestSigner::new("storage"),
+    );
+
+    let mut query = request();
+    signer.sign(&mut query, SIGNED_URL_LIFETIME).await?;
+    assert_v4_signer(&query, first_email);
+    signer
+        .clone()
+        .sign(&mut request(), SIGNED_URL_LIFETIME)
+        .await?;
+    let first_blob = sign_blob_path(first_email);
+    assert_vm_requests(
+        &first,
+        &[VM_TOKEN_PATH, VM_EMAIL_PATH, &first_blob, &first_blob],
+    );
+
+    let signer = signer.with_context(common::test_context().with_http_send(second.clone()));
+    let mut bearer = request();
+    signer.sign(&mut bearer, None).await?;
+    assert_eq!(bearer.headers[header::AUTHORIZATION], "Bearer vm-two-token");
+    assert_vm_requests(&second, &[VM_TOKEN_PATH]);
+
+    let mut query = request();
+    signer.sign(&mut query, SIGNED_URL_LIFETIME).await?;
+    assert_v4_signer(&query, second_email);
+    signer.sign(&mut request(), SIGNED_URL_LIFETIME).await?;
+    let second_blob = sign_blob_path(second_email);
+    assert_vm_requests(
+        &second,
+        &[VM_TOKEN_PATH, VM_EMAIL_PATH, &second_blob, &second_blob],
+    );
+    let requests = second.requests.lock().unwrap();
+    assert_eq!(
+        requests[2].headers()[header::AUTHORIZATION],
+        "Bearer vm-two-token"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn vm_oauth_refresh_defers_new_email_lookup_until_remote_signing() -> Result<()> {
+    let old_email = "before-refresh@example.test";
+    let new_email = "after-refresh@example.test";
+    let http = MockHttp::new([
+        vm_token_response("vm-near-expiration", 60),
+        vm_email_response(old_email),
+        sign_blob_response(),
+        vm_token_response("vm-refreshed", 3600),
+        vm_email_response(new_email),
+        sign_blob_response(),
+        sign_blob_response(),
+    ]);
+    let signer = Signer::new(
+        common::test_context().with_http_send(http.clone()),
+        VmMetadataCredentialProvider::new(),
+        RequestSigner::new("storage"),
+    );
+    let mut query = request();
+    signer.sign(&mut query, SIGNED_URL_LIFETIME).await?;
+    assert_v4_signer(&query, old_email);
+
+    let mut bearer = request();
+    signer.sign(&mut bearer, None).await?;
+    assert_eq!(bearer.headers[header::AUTHORIZATION], "Bearer vm-refreshed");
+    let old_blob = sign_blob_path(old_email);
+    assert_vm_requests(
+        &http,
+        &[VM_TOKEN_PATH, VM_EMAIL_PATH, &old_blob, VM_TOKEN_PATH],
+    );
+
+    let mut query = request();
+    signer.sign(&mut query, SIGNED_URL_LIFETIME).await?;
+    assert_v4_signer(&query, new_email);
+    signer
+        .clone()
+        .sign(&mut request(), SIGNED_URL_LIFETIME)
+        .await?;
+    let new_blob = sign_blob_path(new_email);
+    assert_vm_requests(
+        &http,
+        &[
+            VM_TOKEN_PATH,
+            VM_EMAIL_PATH,
+            &old_blob,
+            VM_TOKEN_PATH,
+            VM_EMAIL_PATH,
+            &new_blob,
+            &new_blob,
+        ],
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn supplied_vm_credential_looks_up_email_through_its_issuing_transport() -> Result<()> {
+    let email = "issuing-account@example.test";
+    let issued = MockHttp::new([
+        vm_token_response("vm-issued", 3600),
+        vm_email_response(email),
+    ]);
+    let signing = MockHttp::new([sign_blob_response(), sign_blob_response()]);
+    let signer = Signer::new(
+        common::test_context().with_http_send(issued.clone()),
+        VmMetadataCredentialProvider::new(),
+        RequestSigner::new("storage"),
+    );
+    let credential = signer.credential_for(SIGNED_URL_LIFETIME).await?;
+    assert_vm_requests(&issued, &[VM_TOKEN_PATH]);
+
+    let signer = signer.with_context(common::test_context().with_http_send(signing.clone()));
+    let mut query = request();
+    signer
+        .sign_with_credential(&mut query, &credential, SIGNED_URL_LIFETIME)
+        .await?;
+    assert_v4_signer(&query, email);
+    signer
+        .sign_with_credential(&mut request(), &credential.clone(), SIGNED_URL_LIFETIME)
+        .await?;
+    assert_vm_requests(&issued, &[VM_TOKEN_PATH, VM_EMAIL_PATH]);
+    let blob = sign_blob_path(email);
+    assert_vm_requests(&signing, &[&blob, &blob]);
+    let request = signing.requests.lock().unwrap();
+    assert_eq!(
+        request[0].headers()[header::AUTHORIZATION],
+        "Bearer vm-issued"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn vm_known_email_and_explicit_override_bypass_lazy_lookup() -> Result<()> {
+    let email = "known-account@example.test";
+    let override_email = "override-account@example.test";
+    let http = MockHttp::new([
+        vm_token_response("vm-known", 3600),
+        sign_blob_response(),
+        sign_blob_response(),
+    ]);
+    let signer = Signer::new(
+        common::test_context().with_http_send(http.clone()),
+        VmMetadataCredentialProvider::new().with_service_account(email),
+        RequestSigner::new("storage"),
+    );
+    let mut query = request();
+    signer.sign(&mut query, SIGNED_URL_LIFETIME).await?;
+    assert_v4_signer(&query, email);
+    let signer =
+        signer.with_request_signer(RequestSigner::new("storage").with_signer_email(override_email));
+    let mut query = request();
+    signer.sign(&mut query, SIGNED_URL_LIFETIME).await?;
+    assert_v4_signer(&query, override_email);
+    let token_path = format!("/computeMetadata/v1/instance/service-accounts/{email}/token");
+    assert_vm_requests(
+        &http,
+        &[
+            &token_path,
+            &sign_blob_path(email),
+            &sign_blob_path(override_email),
+        ],
+    );
     Ok(())
 }
 

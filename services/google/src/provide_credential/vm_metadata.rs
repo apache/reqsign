@@ -21,7 +21,6 @@ use http::{Response, StatusCode, Uri, uri::Authority};
 use log::debug;
 use percent_encoding::utf8_percent_encode;
 use serde::Deserialize;
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -37,36 +36,27 @@ const METADATA_ROOT: &str = "/computeMetadata/v1";
 const SCOPE_ENCODE_SET: &percent_encoding::AsciiSet =
     &GOOG_URI_ENCODE_SET.remove(b':').remove(b'/').remove(b',');
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct SourceKey {
+/// The issuing metadata source and lazy signer identity of a VM credential.
+pub(crate) struct MetadataSource {
+    context: Context,
     host: Authority,
     account: String,
-}
-
-/// The resolved VM metadata identity source of an OAuth credential.
-pub(crate) struct MetadataSource {
-    key: SourceKey,
-    signer_emails: Arc<Mutex<HashMap<SourceKey, String>>>,
+    signer_email: Mutex<Option<String>>,
 }
 
 impl MetadataSource {
-    pub(super) async fn account_request(
-        &self,
-        ctx: &Context,
-        suffix: &str,
-    ) -> Result<Response<Bytes>> {
-        let account = utf8_percent_encode(&self.key.account, ACCOUNT_PATH_ENCODE_SET);
-        self.request(
-            ctx,
-            format!("{METADATA_ROOT}/instance/service-accounts/{account}/{suffix}"),
-        )
+    pub(super) async fn account_request(&self, suffix: &str) -> Result<Response<Bytes>> {
+        let account = utf8_percent_encode(&self.account, ACCOUNT_PATH_ENCODE_SET);
+        self.request(format!(
+            "{METADATA_ROOT}/instance/service-accounts/{account}/{suffix}"
+        ))
         .await
     }
 
-    async fn request(&self, ctx: &Context, path_and_query: String) -> Result<Response<Bytes>> {
+    async fn request(&self, path_and_query: String) -> Result<Response<Bytes>> {
         let uri = Uri::builder()
             .scheme("http")
-            .authority(self.key.host.clone())
+            .authority(self.host.clone())
             .path_and_query(path_and_query)
             .build()
             .map_err(|_| Error::config_invalid("invalid Google VM metadata request URI"))?;
@@ -75,19 +65,19 @@ impl MetadataSource {
             .header("Metadata-Flavor", "Google")
             .body(Bytes::new())
             .map_err(|_| Error::unexpected("failed to build Google VM metadata request"))?;
-        ctx.http_send(request).await.map_err(|err| {
+        self.context.http_send(request).await.map_err(|err| {
             Error::new(err.kind(), "Google VM metadata request failed")
                 .set_retryable(err.is_retryable())
         })
     }
 
-    /// Look up the signer email only when remote GCS signing needs it.
-    pub(crate) async fn signer_email(&self, ctx: &Context) -> Result<String> {
-        let mut emails = self.signer_emails.lock().await;
-        if let Some(email) = emails.get(&self.key) {
+    /// Resolve the signer email through the same transport that issued the token.
+    pub(crate) async fn signer_email(&self) -> Result<String> {
+        let mut signer_email = self.signer_email.lock().await;
+        if let Some(email) = signer_email.as_ref() {
             return Ok(email.clone());
         }
-        let response = self.account_request(ctx, "email").await.map_err(|err| {
+        let response = self.account_request("email").await.map_err(|err| {
             Error::new(
                 err.kind(),
                 "failed to resolve Google VM metadata signer email",
@@ -109,37 +99,9 @@ impl MetadataSource {
                 "Google VM metadata returned an invalid signer email",
             ));
         }
-        emails.insert(self.key.clone(), resolved.to_owned());
+        *signer_email = Some(resolved.to_owned());
         Ok(resolved.to_owned())
     }
-}
-
-fn resolve_source_key(
-    ctx: &Context,
-    endpoint: Option<&str>,
-    account: Option<&str>,
-) -> Result<SourceKey> {
-    let host = endpoint
-        .map(str::to_owned)
-        .or_else(|| ctx.env_var("GCE_METADATA_HOST"))
-        .unwrap_or_else(|| "metadata.google.internal".to_string());
-    let invalid_host = || Error::config_invalid("invalid Google VM metadata host");
-    let host = host.parse::<Authority>().map_err(|_| invalid_host())?;
-    if host.host().is_empty()
-        || host.as_str().contains('@')
-        || (host.as_str().len() != host.host().len() && host.port_u16().is_none())
-    {
-        return Err(invalid_host());
-    }
-    let account = account.unwrap_or("default");
-    if matches!(account, "" | "." | "..") {
-        return Err(Error::config_invalid("invalid Google VM metadata account"));
-    }
-
-    Ok(SourceKey {
-        host,
-        account: account.to_owned(),
-    })
 }
 
 fn metadata_text<'a>(response: &'a Response<Bytes>, resource: &str) -> Result<&'a str> {
@@ -171,7 +133,6 @@ pub struct VmMetadataCredentialProvider {
     endpoint: Option<String>,
     service_account: Option<String>,
     discover_universe_domain: bool,
-    signer_emails: Arc<Mutex<HashMap<SourceKey, String>>>,
 }
 
 impl fmt::Debug for VmMetadataCredentialProvider {
@@ -205,7 +166,8 @@ impl VmMetadataCredentialProvider {
     /// Set the service-account email or alias used in the metadata path.
     ///
     /// The default is `default`. A configured email is also used for remote
-    /// GCS signing. An alias is resolved to an email on first remote signing.
+    /// GCS signing. For an alias, remote signing resolves the email on demand
+    /// and caches each successful lookup on the issued credential.
     pub fn with_service_account(mut self, service_account: impl Into<String>) -> Self {
         self.service_account = Some(service_account.into());
         self
@@ -221,19 +183,35 @@ impl VmMetadataCredentialProvider {
     }
 
     pub(super) fn metadata_source(&self, ctx: &Context) -> Result<MetadataSource> {
+        let host = self
+            .endpoint
+            .as_deref()
+            .map(str::to_owned)
+            .or_else(|| ctx.env_var("GCE_METADATA_HOST"))
+            .unwrap_or_else(|| "metadata.google.internal".to_string());
+        let invalid_host = || Error::config_invalid("invalid Google VM metadata host");
+        let host = host.parse::<Authority>().map_err(|_| invalid_host())?;
+        if host.host().is_empty()
+            || host.as_str().contains('@')
+            || (host.as_str().len() != host.host().len() && host.port_u16().is_none())
+        {
+            return Err(invalid_host());
+        }
+        let account = self.service_account.as_deref().unwrap_or("default");
+        if matches!(account, "" | "." | "..") {
+            return Err(Error::config_invalid("invalid Google VM metadata account"));
+        }
+
         Ok(MetadataSource {
-            key: resolve_source_key(
-                ctx,
-                self.endpoint.as_deref(),
-                self.service_account.as_deref(),
-            )?,
-            signer_emails: self.signer_emails.clone(),
+            context: ctx.clone(),
+            host,
+            account: account.to_owned(),
+            signer_email: Mutex::new(None),
         })
     }
 
     pub(super) async fn with_universe_metadata(
         &self,
-        ctx: &Context,
         source: &MetadataSource,
         credential: Credential,
     ) -> Result<Credential> {
@@ -241,7 +219,7 @@ impl VmMetadataCredentialProvider {
             return Ok(credential);
         }
         let response = source
-            .request(ctx, format!("{METADATA_ROOT}/universe/universe-domain"))
+            .request(format!("{METADATA_ROOT}/universe/universe-domain"))
             .await?;
         if response.status() == StatusCode::NOT_FOUND {
             return Ok(credential);
@@ -260,7 +238,7 @@ impl ProvideCredential for VmMetadataCredentialProvider {
         let source = self.metadata_source(ctx)?;
 
         let response = source
-            .account_request(ctx, &format!("token?scopes={scope}"))
+            .account_request(&format!("token?scopes={scope}"))
             .await?;
         if response.status() != StatusCode::OK {
             debug!("VM metadata service not available or returned error");
@@ -279,9 +257,7 @@ impl ProvideCredential for VmMetadataCredentialProvider {
         {
             credential = credential.with_signer_email(email);
         }
-        let credential = self
-            .with_universe_metadata(ctx, &source, credential)
-            .await?;
+        let credential = self.with_universe_metadata(&source, credential).await?;
         Ok(Some(credential.with_metadata_source(Arc::new(source))))
     }
 }

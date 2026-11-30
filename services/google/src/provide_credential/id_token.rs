@@ -50,6 +50,26 @@ enum Source {
     },
 }
 
+/// Selects the claims requested from the Compute Engine identity endpoint.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VmIdTokenFormat {
+    /// Omit project and instance details. This is the metadata server default.
+    #[default]
+    Standard,
+    /// Include project and instance details in the token.
+    Full,
+}
+
+impl VmIdTokenFormat {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Standard => "standard",
+            Self::Full => "full",
+        }
+    }
+}
+
 /// Acquires Google OIDC ID tokens bound to one target audience.
 ///
 /// Configure the same audience on `RequestSigner::with_id_token_audience`.
@@ -59,6 +79,8 @@ enum Source {
 pub struct IdTokenCredentialProvider {
     source: Source,
     audience: String,
+    include_email: Option<bool>,
+    vm_format: Option<VmIdTokenFormat>,
 }
 
 impl fmt::Debug for IdTokenCredentialProvider {
@@ -72,33 +94,128 @@ impl fmt::Debug for IdTokenCredentialProvider {
 impl IdTokenCredentialProvider {
     /// Obtain an ID token for the configured metadata account via its identity endpoint.
     pub fn from_vm(source: VmMetadataCredentialProvider, audience: impl Into<String>) -> Self {
-        Self {
-            source: Source::Vm(source),
-            audience: audience.into(),
-        }
+        Self::new(Source::Vm(source), audience.into())
     }
 
     /// Exchange a service-account assertion for an ID token at Google's OAuth endpoint.
+    ///
+    /// The assertion specifies the target audience and the service account as issuer
+    /// and subject. Google issues the email claim for this source without an option.
     pub fn from_service_account(sa: ServiceAccount, audience: impl Into<String>) -> Self {
-        Self {
-            source: Source::ServiceAccount(sa),
-            audience: audience.into(),
-        }
+        Self::new(Source::ServiceAccount(sa), audience.into())
     }
 
     /// Call IAM Credentials `generateIdToken` with an OAuth-only source.
+    ///
+    /// IAM omits the email claims by default. Use [`Self::with_include_email`]
+    /// when the target requires an email claim, such as Identity-Aware Proxy.
     pub fn from_impersonation(
         source: impl ProvideCredential<Credential = Credential>,
         target_email: impl Into<String>,
         audience: impl Into<String>,
     ) -> Self {
-        Self {
-            source: Source::Impersonation {
+        Self::new(
+            Source::Impersonation {
                 source: Arc::new(source),
                 target_email: target_email.into(),
             },
-            audience: audience.into(),
+            audience.into(),
+        )
+    }
+
+    fn new(source: Source, audience: String) -> Self {
+        Self {
+            source,
+            audience,
+            include_email: None,
+            vm_format: None,
         }
+    }
+
+    /// Request the impersonated service account's `email` and `email_verified` claims.
+    ///
+    /// The default is `false`, which omits `includeEmail` from the IAM request.
+    /// Set `true` for Identity-Aware Proxy. This option applies only to providers
+    /// created with [`Self::from_impersonation`]. Other sources return
+    /// `ConfigInvalid` when this option is set.
+    ///
+    /// # IAP example
+    ///
+    /// This example uses a mock IAM transport. In an application, use an OAuth
+    /// source authorized to issue ID tokens for the target service account and
+    /// the OAuth client ID of the IAP-protected resource as the audience.
+    ///
+    /// ```
+    /// # use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    /// # use bytes::Bytes;
+    /// # use reqsign_core::{HttpSend, Result, time::Timestamp};
+    /// # use std::time::Duration;
+    /// use reqsign_core::{Context, Signer};
+    /// use reqsign_google::{IdTokenCredentialProvider, RequestSigner, TokenCredentialProvider};
+    ///
+    /// # #[derive(Debug)]
+    /// # struct MockIam;
+    /// # impl HttpSend for MockIam {
+    /// #     async fn http_send(&self, request: http::Request<Bytes>) -> Result<http::Response<Bytes>> {
+    /// #         assert!(request.uri().path().ends_with(":generateIdToken"));
+    /// #         let options: serde_json::Value = serde_json::from_slice(request.body()).unwrap();
+    /// #         assert_eq!(options["includeEmail"], true);
+    /// #         assert_eq!(options["audience"], "example.apps.googleusercontent.com");
+    /// #         let expires = Timestamp::now() + Duration::from_secs(3600);
+    /// #         let claims = serde_json::json!({
+    /// #             "aud": options["audience"],
+    /// #             "exp": expires.as_second(),
+    /// #             "email": "iap-caller@example.iam.gserviceaccount.com",
+    /// #             "email_verified": true,
+    /// #         });
+    /// #         let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+    /// #         let token = serde_json::json!({"token": format!("e30.{payload}.c2ln")});
+    /// #         Ok(http::Response::new(Bytes::from(token.to_string())))
+    /// #     }
+    /// # }
+    /// # #[tokio::main(flavor = "current_thread")]
+    /// # async fn main() -> Result<()> {
+    /// let audience = "example.apps.googleusercontent.com";
+    /// let source = TokenCredentialProvider::new("example-oauth-access-token");
+    /// let provider = IdTokenCredentialProvider::from_impersonation(
+    ///     source,
+    ///     "iap-caller@example.iam.gserviceaccount.com",
+    ///     audience,
+    /// )
+    /// .with_include_email(true);
+    /// let ctx = Context::new().with_http_send(MockIam);
+    /// let signer = Signer::new(
+    ///     ctx,
+    ///     provider,
+    ///     RequestSigner::new("iap").with_id_token_audience(audience),
+    /// );
+    /// let (mut parts, _) = http::Request::get("https://iap.example.test/")
+    ///     .body(())?
+    ///     .into_parts();
+    /// signer.sign(&mut parts, None).await?;
+    /// # let authorization = &parts.headers[http::header::AUTHORIZATION];
+    /// # assert!(authorization.is_sensitive());
+    /// # let payload = authorization.to_str()?.split('.').nth(1).unwrap();
+    /// # let claims: serde_json::Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+    /// # assert_eq!(claims["email"], "iap-caller@example.iam.gserviceaccount.com");
+    /// # assert_eq!(claims["email_verified"], true);
+    /// # Ok(())
+    /// # }
+    /// ```
+    pub fn with_include_email(mut self, include_email: bool) -> Self {
+        self.include_email = Some(include_email);
+        self
+    }
+
+    /// Request an explicit format from the VM identity endpoint.
+    ///
+    /// By default the request omits `format` and the metadata server uses
+    /// [`VmIdTokenFormat::Standard`]. This option applies only to providers
+    /// created with [`Self::from_vm`]. Other sources return `ConfigInvalid`
+    /// when this option is set.
+    pub fn with_vm_format(mut self, format: VmIdTokenFormat) -> Self {
+        self.vm_format = Some(format);
+        self
     }
 
     fn credential(&self, token: String) -> Result<Credential> {
@@ -156,15 +273,28 @@ impl ProvideCredential for IdTokenCredentialProvider {
                 "a Google ID-token audience is required",
             ));
         }
+        if self.include_email.is_some() && !matches!(self.source, Source::Impersonation { .. }) {
+            return Err(Error::config_invalid(
+                "including email in a Google ID token requires an impersonation source",
+            ));
+        }
+        if self.vm_format.is_some() && !matches!(self.source, Source::Vm(_)) {
+            return Err(Error::config_invalid(
+                "Google ID-token format requires a VM metadata source",
+            ));
+        }
         let credential = match &self.source {
             Source::Vm(provider) => {
                 let source = provider.metadata_source(ctx)?;
-                let query = Serializer::new(String::new())
-                    .append_pair("audience", &self.audience)
-                    .finish();
-                let response = source
-                    .account_request(ctx, &format!("identity?{query}"))
-                    .await?;
+                let query = {
+                    let mut query = Serializer::new(String::new());
+                    query.append_pair("audience", &self.audience);
+                    if let Some(format) = self.vm_format {
+                        query.append_pair("format", format.as_str());
+                    }
+                    query.finish()
+                };
+                let response = source.account_request(&format!("identity?{query}")).await?;
                 if response.status() != StatusCode::OK {
                     return Err(
                         Error::unexpected("Google VM metadata identity request failed")
@@ -176,9 +306,7 @@ impl ProvideCredential for IdTokenCredentialProvider {
                     Error::credential_invalid("Google VM metadata ID-token response is not UTF-8")
                 })?;
                 let credential = self.credential(token.trim().to_owned())?;
-                provider
-                    .with_universe_metadata(ctx, &source, credential)
-                    .await?
+                provider.with_universe_metadata(&source, credential).await?
             }
             Source::ServiceAccount(sa) => {
                 #[derive(Deserialize)]
@@ -192,6 +320,7 @@ impl ProvideCredential for IdTokenCredentialProvider {
                     Purpose::IdToken {
                         aud: OAUTH_TOKEN_ENDPOINT,
                         target_audience: &self.audience,
+                        sub: sa.client_email(),
                     },
                     Timestamp::now(),
                 )?;
@@ -218,9 +347,14 @@ impl ProvideCredential for IdTokenCredentialProvider {
                         "IAM Credentials generateIdToken requires an OAuth token valid for the RPC",
                     ));
                 }
-                let id_token =
-                    generate_id_token(ctx, token.access_token(), target_email, &self.audience)
-                        .await?;
+                let id_token = generate_id_token(
+                    ctx,
+                    token.access_token(),
+                    target_email,
+                    &self.audience,
+                    self.include_email.unwrap_or_default(),
+                )
+                .await?;
                 if !token.is_valid_at(Timestamp::now()) {
                     return Err(Error::credential_invalid(
                         "source OAuth access token expired during IAM Credentials generateIdToken",
@@ -238,10 +372,14 @@ async fn generate_id_token(
     access_token: &str,
     target_email: &str,
     audience: &str,
+    include_email: bool,
 ) -> Result<String> {
     #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
     struct GenerateIdTokenRequest<'a> {
         audience: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        include_email: Option<bool>,
     }
 
     #[derive(Deserialize)]
@@ -258,7 +396,11 @@ async fn generate_id_token(
     let endpoint = format!(
         "{IAM_CREDENTIALS_ENDPOINT}/v1/projects/-/serviceAccounts/{target}:generateIdToken"
     );
-    let body = serde_json::to_vec(&GenerateIdTokenRequest { audience }).map_err(|_| {
+    let body = serde_json::to_vec(&GenerateIdTokenRequest {
+        audience,
+        include_email: include_email.then_some(true),
+    })
+    .map_err(|_| {
         Error::unexpected("failed to serialize IAM Credentials generateIdToken request")
     })?;
     let request = Request::post(endpoint)

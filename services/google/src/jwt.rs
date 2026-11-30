@@ -50,6 +50,7 @@ pub(crate) enum Purpose<'a> {
     IdToken {
         aud: &'a str,
         target_audience: &'a str,
+        sub: &'a str,
     },
     Audience {
         aud: &'a str,

@@ -69,8 +69,15 @@ keep their signatures. The facade continues to expose
 
 Use `IdTokenCredentialProvider` for VM metadata, service-account assertion
 exchange, or IAM `generateIdToken`. Set the same audience with
-`RequestSigner::with_id_token_audience`. Use `ApiKeyCredentialProvider::new`
-for an explicit key or `from_env` for an application-selected variable. Use
+`RequestSigner::with_id_token_audience`. For IAM-issued IAP tokens, set the
+IAP OAuth client ID as the audience and call `with_include_email(true)`.
+VM identity tokens use the metadata server's standard format by default.
+Use `with_vm_format(VmIdTokenFormat::Full)` to request Compute Engine project
+and instance claims. Service-account assertion exchange uses Google's OAuth
+token endpoint and the service-account identity.
+
+Use `ApiKeyCredentialProvider::new` for an explicit key or `from_env` for an
+application-selected variable. Use
 `SelfSignedJwtCredentialProvider::for_audience` or `for_scope` for direct JWT
 authentication. For an OAuth assertion with Workspace delegation, use
 `ServiceAccountTokenCredentialProvider::with_subject`.
