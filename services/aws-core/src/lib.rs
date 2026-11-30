@@ -34,6 +34,8 @@ pub use assume_role::AssumeRoleGrant;
 
 mod percent_encoding_mode;
 pub use percent_encoding_mode::PercentEncodingMode;
+mod session_token_mode;
+pub use session_token_mode::SessionTokenMode;
 mod uri_path_normalization_mode;
 pub use uri_path_normalization_mode::UriPathNormalizationMode;
 

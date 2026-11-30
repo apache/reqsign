@@ -28,7 +28,7 @@ use aws_sigv4::http_request::{
 use aws_sigv4::sign::v4;
 use http::request::Parts;
 use http::{HeaderMap, Request, header};
-use reqsign_aws_v4::{Credential, RequestSigner};
+use reqsign_aws_v4::{Credential, RequestSigner, SessionTokenMode};
 use reqsign_core::crypto::CryptoProvider;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, ErrorKind, SignRequest};
@@ -145,9 +145,13 @@ fn published_s3_streaming_signatures() -> Result<()> {
 #[tokio::test]
 async fn streaming_seed_uses_the_same_signing_options_as_header_retry() -> Result<()> {
     let ctx = Context::new().with_crypto(RustCryptoProvider::new());
-    let credential = example_credentials();
+    let credential = Credential {
+        session_token: Some("fixture-session-token".to_owned()),
+        ..example_credentials()
+    };
     let signer = RequestSigner::new("s3", "us-east-1")
         .with_time(example_time()?)
+        .with_session_token_mode(SessionTokenMode::Exclude)
         .with_uri_path_normalization_mode(reqsign_aws_v4::UriPathNormalizationMode::Enabled)
         .with_excluded_headers(["X-PrOxY"]);
     let mut head = example_head(SIGNED)?;
@@ -157,7 +161,7 @@ async fn streaming_seed_uses_the_same_signing_options_as_header_retry() -> Resul
     head.headers.insert("x-proxy", proxy.clone());
     let original_uri = head.uri.clone();
 
-    // The configured normalization and exclusion recover the published signing input.
+    // The signing options recover the published seed, including with a session token.
     let mut stream = signer.sign_streaming_request(&ctx, &mut head, &credential)?;
     let (_, authentication) = head.headers[header::AUTHORIZATION]
         .to_str()?
@@ -182,6 +186,11 @@ async fn streaming_seed_uses_the_same_signing_options_as_header_retry() -> Resul
     assert_eq!(head.uri, original_uri);
     assert_eq!(head.headers["x-proxy"].as_bytes(), proxy.as_bytes());
     assert!(head.headers["x-proxy"].is_sensitive());
+    assert_eq!(
+        head.headers["x-amz-security-token"],
+        "fixture-session-token"
+    );
+    assert!(head.headers["x-amz-security-token"].is_sensitive());
 
     let mut retried = head.clone();
     signer

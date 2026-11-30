@@ -29,7 +29,7 @@ use crate::constants::{
     AWS_QUERY_ENCODE_SET, AWS_URI_ENCODE_SET, X_AMZ_CONTENT_SHA_256, X_AMZ_DATE,
     X_AMZ_S3_SESSION_TOKEN, X_AMZ_SECURITY_TOKEN,
 };
-use crate::{Credential, PercentEncodingMode, UriPathNormalizationMode};
+use crate::{Credential, PercentEncodingMode, SessionTokenMode, UriPathNormalizationMode};
 
 mod streaming;
 
@@ -43,6 +43,9 @@ const SIGV4_ALGORITHM: &str = "AWS4-HMAC-SHA256";
 pub const SIGV4A_ALGORITHM: &str = "AWS4-ECDSA-P256-SHA256";
 #[doc(hidden)]
 pub const X_AMZ_REGION_SET: &str = "x-amz-region-set";
+#[doc(hidden)]
+pub const X_AMZ_SECURITY_TOKEN_QUERY: &str = "X-Amz-Security-Token";
+const X_AMZ_S3_SESSION_TOKEN_QUERY: &str = "X-Amz-S3session-Token";
 
 /// Build the canonical request shared by AWS SigV4-family algorithms.
 pub fn canonical_request_string(
@@ -78,7 +81,7 @@ pub fn canonical_request_string_with_uri_options(
     percent_encoding_mode: PercentEncodingMode,
     uri_path_normalization_mode: UriPathNormalizationMode,
 ) -> Result<String> {
-    let signed_headers = signed_header_names(request, &[]);
+    let signed_headers = signed_header_names(request, &[], None);
     canonical_request_string_with_signed_headers(
         request,
         canonical_query,
@@ -93,10 +96,12 @@ pub fn canonical_request_string_with_uri_options(
 pub fn signed_header_names<'a>(
     request: &'a SigningRequest,
     excluded_headers: &[String],
+    excluded_session_token: Option<&str>,
 ) -> Vec<&'a str> {
     let mut names = request.header_name_to_vec_sorted();
     names.retain(|name| {
         *name != header::AUTHORIZATION.as_str()
+            && Some(*name) != excluded_session_token
             && !excluded_headers
                 .iter()
                 .any(|excluded| excluded.eq_ignore_ascii_case(name))
@@ -380,10 +385,42 @@ pub fn canonicalize_query(
     request: &SigningRequest,
     authentication_query: &[(String, String)],
 ) -> Vec<(String, String)> {
-    let mut query = request
-        .query
+    canonicalize_query_pairs(request.query.iter().chain(authentication_query))
+}
+
+/// Canonicalize the query while keeping a deferred token in the wire fields.
+#[doc(hidden)]
+pub fn canonicalize_signing_query(
+    request: &SigningRequest,
+    authentication_query: &[(String, String)],
+    excluded_session_token: Option<&str>,
+) -> Result<Vec<(String, String)>> {
+    let Some(token_name) = excluded_session_token else {
+        return Ok(canonicalize_query(request, authentication_query));
+    };
+
+    if authentication_query
         .iter()
-        .chain(authentication_query)
+        .any(|(name, _)| name == token_name)
+        && request.query.iter().any(|(name, _)| name == token_name)
+    {
+        return Err(reqsign_core::Error::request_invalid(
+            "presigned query already contains the AWS session token parameter",
+        ));
+    }
+
+    let signed_authentication = authentication_query
+        .iter()
+        .filter(|(name, _)| name != token_name);
+    Ok(canonicalize_query_pairs(
+        request.query.iter().chain(signed_authentication),
+    ))
+}
+
+fn canonicalize_query_pairs<'a>(
+    pairs: impl Iterator<Item = &'a (String, String)>,
+) -> Vec<(String, String)> {
+    let mut query = pairs
         .map(|(key, value)| {
             (
                 utf8_percent_encode(key, &AWS_QUERY_ENCODE_SET).to_string(),
@@ -539,8 +576,8 @@ fn previous_query_authentication_fields(query: &str) -> Result<Vec<usize>> {
         "X-Amz-SignedHeaders",
         "X-Amz-Signature",
         "X-Amz-Region-Set",
-        "X-Amz-Security-Token",
-        "X-Amz-S3session-Token",
+        X_AMZ_SECURITY_TOKEN_QUERY,
+        X_AMZ_S3_SESSION_TOKEN_QUERY,
     ];
     let mut fields = [None; NAMES.len()];
     let mut repeated = [false; NAMES.len()];
@@ -656,6 +693,8 @@ pub struct SigV4SigningOptions<'a> {
     pub uri_path_normalization_mode: UriPathNormalizationMode,
     /// Whether the signing service selected the S3 Express CreateSession token.
     pub uses_s3_express_session_token: bool,
+    /// Whether the session token participates in the canonical request.
+    pub session_token_mode: SessionTokenMode,
     /// Additional header names to exclude from canonicalization.
     pub excluded_headers: &'a [String],
 }
@@ -743,7 +782,17 @@ fn sign_sigv4(
         now,
         options.uses_s3_express_session_token,
     )?;
-    let signed_headers = signed_header_names(&signed_req, options.excluded_headers);
+    let exclude_session_token = options.session_token_mode == SessionTokenMode::Exclude;
+    let token_header_name = if options.uses_s3_express_session_token {
+        X_AMZ_S3_SESSION_TOKEN
+    } else {
+        X_AMZ_SECURITY_TOKEN
+    };
+    let signed_headers = signed_header_names(
+        &signed_req,
+        options.excluded_headers,
+        exclude_session_token.then_some(token_header_name),
+    );
     let authentication_query = sigv4_authentication_query(
         &signed_headers,
         credential,
@@ -753,7 +802,12 @@ fn sign_sigv4(
         options.region,
         options.uses_s3_express_session_token,
     );
-    let canonical_query = canonicalize_query(&signed_req, &authentication_query);
+    let token_query_name = sigv4_session_token_query_name(options.uses_s3_express_session_token);
+    let canonical_query = canonicalize_signing_query(
+        &signed_req,
+        &authentication_query,
+        exclude_session_token.then_some(token_query_name),
+    )?;
 
     // build canonical request and string to sign.
     let creq = canonical_request_string_with_signed_headers(
@@ -899,15 +953,19 @@ pub fn sigv4_authentication_query(
         query.push(("X-Amz-SignedHeaders".into(), signed_headers.join(";")));
 
         if let Some(token) = &cred.session_token {
-            let name = if uses_s3_express_session_token {
-                "X-Amz-S3session-Token"
-            } else {
-                "X-Amz-Security-Token"
-            };
+            let name = sigv4_session_token_query_name(uses_s3_express_session_token);
             query.push((name.into(), token.into()));
         }
     }
     query
+}
+
+fn sigv4_session_token_query_name(uses_s3_express_session_token: bool) -> &'static str {
+    if uses_s3_express_session_token {
+        X_AMZ_S3_SESSION_TOKEN_QUERY
+    } else {
+        X_AMZ_SECURITY_TOKEN_QUERY
+    }
 }
 
 fn generate_signing_key(

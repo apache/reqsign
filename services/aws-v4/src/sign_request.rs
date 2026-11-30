@@ -15,7 +15,9 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::{Credential, PercentEncodingMode, StreamingSigner, UriPathNormalizationMode};
+use crate::{
+    Credential, PercentEncodingMode, SessionTokenMode, StreamingSigner, UriPathNormalizationMode,
+};
 use http::request::Parts;
 use reqsign_aws_core::signing::{
     SigV4SigningOptions, sign_request_parts, sign_streaming_request_parts,
@@ -124,6 +126,7 @@ pub struct RequestSigner {
     percent_encoding_mode: PercentEncodingMode,
     uri_path_normalization_mode: UriPathNormalizationMode,
     use_standard_session_token: bool,
+    session_token_mode: SessionTokenMode,
     excluded_headers: Vec<String>,
 
     time: Option<Timestamp>,
@@ -138,6 +141,7 @@ impl RequestSigner {
             percent_encoding_mode: PercentEncodingMode::default(),
             uri_path_normalization_mode: UriPathNormalizationMode::default(),
             use_standard_session_token: false,
+            session_token_mode: SessionTokenMode::default(),
             excluded_headers: Vec::new(),
 
             time: None,
@@ -184,6 +188,20 @@ impl RequestSigner {
     /// [`UploadPartCopy`]: https://docs.aws.amazon.com/AmazonS3/latest/API/API_UploadPartCopy.html
     pub fn with_standard_session_token(mut self) -> Self {
         self.use_standard_session_token = true;
+        self
+    }
+
+    /// Set whether the session token is included in the signature.
+    ///
+    /// [`SessionTokenMode::Include`] is the default. Select [`SessionTokenMode::Exclude`]
+    /// for services that require the token outside the canonical request, such as
+    /// AWS IoT Core WebSocket presigning. The request still carries the token in
+    /// the selected authentication location, using the standard or S3 Express
+    /// name as configured by [`Self::with_standard_session_token`]. In Exclude mode,
+    /// presigning with a session credential returns `RequestInvalid` if the input
+    /// query already contains that token parameter outside prior AWS authentication.
+    pub fn with_session_token_mode(mut self, mode: SessionTokenMode) -> Self {
+        self.session_token_mode = mode;
         self
     }
 
@@ -301,6 +319,7 @@ impl RequestSigner {
             percent_encoding_mode: self.percent_encoding_mode,
             uri_path_normalization_mode: self.uri_path_normalization_mode,
             uses_s3_express_session_token: self.uses_s3_express_session_token(),
+            session_token_mode: self.session_token_mode,
             excluded_headers: &self.excluded_headers,
         }
     }
@@ -359,7 +378,7 @@ mod tests {
     use aws_credential_types::Credentials;
     use aws_sigv4::http_request::PayloadChecksumKind;
     use aws_sigv4::http_request::PercentEncodingMode as AwsPercentEncodingMode;
-    use aws_sigv4::http_request::SessionTokenMode;
+    use aws_sigv4::http_request::SessionTokenMode as AwsSessionTokenMode;
     use aws_sigv4::http_request::SignableBody;
     use aws_sigv4::http_request::SignableRequest;
     use aws_sigv4::http_request::SignatureLocation;
@@ -407,11 +426,13 @@ mod tests {
         now: Timestamp,
         presigned: bool,
         session_token_name_override: Option<&'static str>,
+        session_token_mode: AwsSessionTokenMode,
     ) -> Result<Request<&'static str>> {
         let mut settings = SigningSettings::default();
         settings.percent_encoding_mode = AwsPercentEncodingMode::Double;
         settings.payload_checksum_kind = PayloadChecksumKind::XAmzSha256;
         settings.session_token_name_override = session_token_name_override;
+        settings.session_token_mode = session_token_mode;
         if presigned {
             settings.signature_location = SignatureLocation::QueryParams;
             settings.expires_in = Some(Duration::from_secs(60));
@@ -468,7 +489,7 @@ mod tests {
             !use_standard_session_token,
         )?;
         let authentication_query = sigv4_authentication_query(
-            &signed_header_names(&signing_request, &[]),
+            &signed_header_names(&signing_request, &[], None),
             &credential,
             expires_in,
             now,
@@ -648,6 +669,7 @@ mod tests {
             now,
             false,
             Some("x-amz-s3session-token"),
+            AwsSessionTokenMode::Include,
         )?;
         let (mut session_parts, body) = Request::get(S3_EXPRESS_URI).body("")?.into_parts();
         RequestSigner::new("s3express", S3_EXPRESS_REGION)
@@ -681,6 +703,7 @@ mod tests {
             now,
             false,
             None,
+            AwsSessionTokenMode::Include,
         )?;
         let (mut iam_parts, body) = Request::get(S3_EXPRESS_URI).body("")?.into_parts();
         RequestSigner::new("s3express", S3_EXPRESS_REGION)
@@ -742,6 +765,7 @@ mod tests {
             now,
             true,
             Some("X-Amz-S3session-Token"),
+            AwsSessionTokenMode::Include,
         )?;
         let (mut session_parts, body) = Request::get(S3_EXPRESS_URI).body("")?.into_parts();
         RequestSigner::new("s3express", S3_EXPRESS_REGION)
@@ -760,8 +784,13 @@ mod tests {
             &actual_session,
         );
 
-        let expected_iam =
-            aws_signed_s3_express_request(Request::get(S3_EXPRESS_URI).body("")?, now, true, None)?;
+        let expected_iam = aws_signed_s3_express_request(
+            Request::get(S3_EXPRESS_URI).body("")?,
+            now,
+            true,
+            None,
+            AwsSessionTokenMode::Include,
+        )?;
         let (mut iam_parts, body) = Request::get(S3_EXPRESS_URI).body("")?.into_parts();
         RequestSigner::new("s3express", S3_EXPRESS_REGION)
             .with_standard_session_token()
@@ -824,7 +853,9 @@ mod tests {
             ..credential.clone()
         };
         let ctx = crate::test_context();
-        let session_signer = RequestSigner::new("s3express", S3_EXPRESS_REGION).with_time(now);
+        let session_signer = RequestSigner::new("s3express", S3_EXPRESS_REGION)
+            .with_time(now)
+            .with_session_token_mode(SessionTokenMode::Exclude);
         let iam_signer = RequestSigner::new("s3express", S3_EXPRESS_REGION)
             .with_time(now)
             .with_standard_session_token();
@@ -848,87 +879,75 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn s3_express_custom_authority_selects_session_token_representation() -> Result<()> {
+    async fn s3_express_session_token_modes_match_aws_sdk_on_custom_authority() -> Result<()> {
         let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
         let credential = s3_express_credential(now);
+        let context = crate::test_context();
 
-        for presigned in [false, true] {
-            let expires_in = presigned.then_some(Duration::from_secs(60));
+        for (mode, sdk_mode) in [
+            (SessionTokenMode::Include, AwsSessionTokenMode::Include),
+            (SessionTokenMode::Exclude, AwsSessionTokenMode::Exclude),
+        ] {
+            for presigned in [false, true] {
+                let expires_in = presigned.then_some(Duration::from_secs(60));
+                for use_standard_token in [true, false] {
+                    let mut signer = RequestSigner::new("s3express", S3_EXPRESS_REGION)
+                        .with_time(now)
+                        .with_session_token_mode(mode);
+                    let (header_name, query_name) = if use_standard_token {
+                        signer = signer.with_standard_session_token();
+                        (X_AMZ_SECURITY_TOKEN, "X-Amz-Security-Token")
+                    } else {
+                        (X_AMZ_S3_SESSION_TOKEN, "X-Amz-S3session-Token")
+                    };
+                    let name_override = match (use_standard_token, presigned, mode) {
+                        (true, _, _) => None,
+                        (false, true, SessionTokenMode::Include) => Some(query_name),
+                        // The SDK also interprets the override as a header name in
+                        // Exclude mode, where its header parser requires lowercase.
+                        (false, _, _) => Some(header_name),
+                    };
+                    let mut expected = aws_signed_s3_express_request(
+                        Request::get(CUSTOM_AUTHORITY_URI).body("")?,
+                        now,
+                        presigned,
+                        name_override,
+                        sdk_mode,
+                    )?;
+                    if presigned && !use_standard_token && mode == SessionTokenMode::Exclude {
+                        // The excluded parameter name has no effect on the SDK's signature.
+                        let uri = expected.uri().to_string().replacen(
+                            &format!("{header_name}="),
+                            &format!("{query_name}="),
+                            1,
+                        );
+                        *expected.uri_mut() = uri.parse()?;
+                    }
+                    let (mut parts, body) =
+                        Request::get(CUSTOM_AUTHORITY_URI).body("")?.into_parts();
+                    signer
+                        .sign_request(&context, &mut parts, Some(&credential), expires_in)
+                        .await?;
+                    let actual = Request::from_parts(parts, body);
+                    compare_request(
+                        &format!("{mode:?}, presigned={presigned}, standard={use_standard_token}"),
+                        &expected,
+                        &actual,
+                    );
 
-            let session_token_name = if presigned {
-                "X-Amz-S3session-Token"
-            } else {
-                "x-amz-s3session-token"
-            };
-            let expected_session = aws_signed_s3_express_request(
-                Request::get(CUSTOM_AUTHORITY_URI).body("")?,
-                now,
-                presigned,
-                Some(session_token_name),
-            )?;
-            let (mut session_parts, body) =
-                Request::get(CUSTOM_AUTHORITY_URI).body("")?.into_parts();
-            RequestSigner::new("s3express", S3_EXPRESS_REGION)
-                .with_time(now)
-                .sign_request(
-                    &crate::test_context(),
-                    &mut session_parts,
-                    Some(&credential),
-                    expires_in,
-                )
-                .await?;
-            let actual_session = Request::from_parts(session_parts, body);
-            compare_request(
-                &format!("custom authority CreateSession mode (presigned={presigned})"),
-                &expected_session,
-                &actual_session,
-            );
-
-            let expected_iam = aws_signed_s3_express_request(
-                Request::get(CUSTOM_AUTHORITY_URI).body("")?,
-                now,
-                presigned,
-                None,
-            )?;
-            let (mut iam_parts, body) = Request::get(CUSTOM_AUTHORITY_URI).body("")?.into_parts();
-            RequestSigner::new("s3express", S3_EXPRESS_REGION)
-                .with_standard_session_token()
-                .with_time(now)
-                .sign_request(
-                    &crate::test_context(),
-                    &mut iam_parts,
-                    Some(&credential),
-                    expires_in,
-                )
-                .await?;
-            let actual_iam = Request::from_parts(iam_parts, body);
-            compare_request(
-                &format!("custom authority IAM mode (presigned={presigned})"),
-                &expected_iam,
-                &actual_iam,
-            );
-
-            if presigned {
-                let session_query = actual_session.uri().query().expect("query must exist");
-                let iam_query = actual_iam.uri().query().expect("query must exist");
-                assert!(session_query.contains("X-Amz-S3session-Token="));
-                assert!(!session_query.contains("X-Amz-Security-Token="));
-                assert!(iam_query.contains("X-Amz-Security-Token="));
-                assert!(!iam_query.contains("X-Amz-S3session-Token="));
-            } else {
-                assert_eq!(
-                    actual_session.headers()[X_AMZ_S3_SESSION_TOKEN],
-                    TEST_SESSION_TOKEN
-                );
-                assert!(actual_session.headers()[X_AMZ_S3_SESSION_TOKEN].is_sensitive());
-                assert!(!actual_session.headers().contains_key(X_AMZ_SECURITY_TOKEN));
-
-                assert_eq!(
-                    actual_iam.headers()[X_AMZ_SECURITY_TOKEN],
-                    TEST_SESSION_TOKEN
-                );
-                assert!(actual_iam.headers()[X_AMZ_SECURITY_TOKEN].is_sensitive());
-                assert!(!actual_iam.headers().contains_key(X_AMZ_S3_SESSION_TOKEN));
+                    if presigned {
+                        let tokens = sorted_query(actual.uri())
+                            .into_iter()
+                            .filter_map(|(name, value)| (name == query_name).then_some(value))
+                            .collect::<Vec<_>>();
+                        assert_eq!(tokens, [TEST_SESSION_TOKEN]);
+                        assert!(!actual.headers().contains_key(header_name));
+                    } else {
+                        assert_eq!(actual.headers().get_all(header_name).iter().count(), 1);
+                        assert_eq!(actual.headers()[header_name], TEST_SESSION_TOKEN);
+                        assert!(actual.headers()[header_name].is_sensitive());
+                    }
+                }
             }
         }
 
@@ -1324,7 +1343,7 @@ mod tests {
         // Match reqsign's signing settings for unsigned payloads and wire-ready paths.
         settings.uri_path_normalization_mode = normalization_mode;
         settings.payload_checksum_kind = PayloadChecksumKind::XAmzSha256;
-        settings.session_token_mode = SessionTokenMode::Include;
+        settings.session_token_mode = AwsSessionTokenMode::Include;
         settings.session_token_name_override = None;
         settings.excluded_headers = Some(
             std::iter::once("authorization")
@@ -1861,7 +1880,7 @@ mod tests {
             false,
         )?;
         let auth_query = sigv4_authentication_query(
-            &signed_header_names(&signing_req, &[]),
+            &signed_header_names(&signing_req, &[], None),
             &credential,
             Some(Duration::from_secs(60)),
             now,
