@@ -21,7 +21,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD, prelude::BASE64_STANDARD};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header, request::Parts};
 use reqsign_core::{
@@ -33,8 +33,8 @@ use reqsign_google::{
     CredentialAccessBoundaryPermissions, IdTokenCredentialProvider, RequestSigner,
     SelfSignedJwtCredentialProvider, ServerSideCredentialAccessBoundaryGranter, ServiceAccount,
     ServiceAccountImpersonationCredentialProvider, ServiceAccountImpersonationGrant,
-    ServiceAccountImpersonationGranter, StaticCredentialProvider, Token, TokenCredentialProvider,
-    VmIdTokenFormat, VmMetadataCredentialProvider,
+    ServiceAccountImpersonationGranter, SignedPostPolicy, StaticCredentialProvider, Token,
+    TokenCredentialProvider, VmIdTokenFormat, VmMetadataCredentialProvider,
 };
 use serde_json::{Value, json};
 
@@ -1094,6 +1094,231 @@ async fn vm_universe_discovery_is_explicit_and_falls_back_when_unavailable() -> 
             "/computeMetadata/v1/universe/universe-domain"
         );
         assert_eq!(requests[index].headers()["metadata-flavor"], "Google");
+    }
+    Ok(())
+}
+
+#[derive(serde::Deserialize)]
+struct PostPolicyVector {
+    timestamp: String,
+    policy_json: String,
+    fields: HashMap<String, String>,
+}
+
+impl PostPolicyVector {
+    fn official() -> Self {
+        // Google Cloud Storage's "POST Policy Simple" conformance vector and dummy RSA key.
+        // https://github.com/googleapis/conformance-tests/tree/bd81c3038308486dc1004e268fdab4391829ee78/storage/v1
+        serde_json::from_str(include_str!(
+            "../testdata/gcs_post_policy_v4_conformance.json"
+        ))
+        .unwrap()
+    }
+
+    fn email(&self) -> &str {
+        self.fields["x-goog-credential"].split_once('/').unwrap().0
+    }
+
+    fn assert_fields(&self, signed: SignedPostPolicy) {
+        let fields = signed.into_fields();
+        let actual: HashMap<_, _> = fields
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let expected: HashMap<_, _> = self
+            .fields
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(actual, expected);
+    }
+}
+
+#[tokio::test]
+async fn post_policy_local_signature_matches_google_conformance_vector() -> Result<()> {
+    let vector = PostPolicyVector::official();
+    let credential = Credential::with_service_account_and_token(
+        ServiceAccount::new(
+            vector.email(),
+            include_str!("../testdata/gcs_post_policy_v4_conformance.pem"),
+        ),
+        Token::new("unused-oauth-token", Some(Timestamp::from_second(0)?)),
+    );
+    let signed = RequestSigner::new("storage")
+        .with_signer_email("override@example.test")
+        .sign_post_policy(
+            &common::test_context(),
+            &credential,
+            vector.timestamp.parse()?,
+            vector.policy_json.as_bytes(),
+        )
+        .await?;
+    let debug = format!("{signed:?}");
+    assert!(!debug.contains(signed.policy()));
+    assert!(!debug.contains(signed.signature()));
+    vector.assert_fields(signed);
+    Ok(())
+}
+
+const POST_POLICY_TOKEN: &str = "invented-policy-oauth";
+
+fn assert_policy_sign_blob(http: &MockHttp, signer_email: &str, encoded_policy: &str) {
+    let requests = http.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let request = &requests[0];
+    assert_eq!(request.method(), Method::POST);
+    assert_eq!(request.uri().scheme_str(), Some("https"));
+    assert_eq!(request.uri().host(), Some("iamcredentials.googleapis.com"));
+    assert_eq!(request.uri().path(), sign_blob_path(signer_email));
+    assert_eq!(request.headers()[header::CONTENT_TYPE], "application/json");
+    let authorization = &request.headers()[header::AUTHORIZATION];
+    assert_eq!(authorization, &format!("Bearer {POST_POLICY_TOKEN}"));
+    assert!(authorization.is_sensitive());
+    assert_eq!(
+        serde_json::from_slice::<Value>(request.body()).unwrap(),
+        json!({"payload": BASE64_STANDARD.encode(encoded_policy)}),
+    );
+}
+
+#[tokio::test]
+async fn post_policy_iam_sign_blob_replays_google_conformance_signature() -> Result<()> {
+    let vector = PostPolicyVector::official();
+    // The official signature is replayed through an injected IAM response.
+    let signature = hex::decode(&vector.fields["x-goog-signature"]).unwrap();
+    let http = MockHttp::new([json_response(json!({
+        "signedBlob": BASE64_STANDARD.encode(signature),
+    }))]);
+    let context = Context::new().with_http_send(http.clone());
+    let credential = Credential::with_token(Token::new(POST_POLICY_TOKEN, None))
+        .with_signer_email("provider@example.test");
+    let signed = RequestSigner::new("storage")
+        .with_signer_email(vector.email())
+        .sign_post_policy(
+            &context,
+            &credential,
+            vector.timestamp.parse()?,
+            vector.policy_json.as_bytes(),
+        )
+        .await?;
+    assert_policy_sign_blob(&http, vector.email(), &vector.fields["policy"]);
+    vector.assert_fields(signed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn post_policy_uses_vm_issuer_and_preserves_policy_bytes() -> Result<()> {
+    const EMAIL: &str = "vm-signer@example.test";
+    const DATE: &str = "20300304T015958Z";
+    let scoped_email = format!("{EMAIL}/20300304/us-central1/storage/goog4_request");
+    let policy_json = format!(
+        r#"{{
+  "expiration": "2030-03-04T02:04:58Z",
+  "conditions": [
+    {{"bucket": "example-bucket"}},
+    ["starts-with", "$key", "uploads/🍿é/"],
+    {{"x-goog-algorithm": "GOOG4-RSA-SHA256"}},
+    {{"x-goog-credential": "{scoped_email}"}},
+    {{"x-goog-date": "{DATE}"}}
+  ]
+}}
+
+"#
+    );
+    // Constructed reference. OpenSSL signed the standard Base64 of policy_json
+    // with the synthetic fixtures/rsa_pkcs8.pem key, using dgst -sha256 -sign.
+    const SIGNED_BLOB: &str = concat!(
+        "SsltPC0xti81dAauP4e3sFEvE5hOcJq6/9rlRC/z0ENvBeZMNmZOnhHHqqzJk2KWpByBfOA0ftGJdXd9CrgfzT+YEjlrGu/",
+        "xXMRplTdDFy9anRmqMs0u6KNn3zpgy2rlWzKI9pASlAPYYXkWQsYEuNnELiMHgLgeRRAnOCSHmSF9yQLSWPTVntKkdefTIh7",
+        "trqmq+MxyR+tqZmZx9V8XZy5cLiapZApz2zibu+eVARqXPOVRPsFv12uo03Zh++XRRibhxVhR3/D39HxK1YqHeRKaPE1Kvx",
+        "DGycTlN/CrbHzvnyU+MHGyyy3EefqPmPrGVQtCpnFtXX47g7eo4Jshyw==",
+    );
+    let issuer = MockHttp::new([
+        vm_token_response(POST_POLICY_TOKEN, 60),
+        vm_email_response(EMAIL),
+    ]);
+    let issuer_context = Context::new().with_http_send(issuer.clone());
+    let credential = VmMetadataCredentialProvider::new()
+        .provide_credential(&issuer_context)
+        .await?
+        .unwrap();
+    assert_vm_requests(&issuer, &[VM_TOKEN_PATH]);
+
+    let signer = RequestSigner::new("storage").with_region("us-central1");
+    let time = "2030-03-03T23:59:58-02:00".parse()?;
+    assert_eq!(
+        signer.post_policy_signing_fields(&credential, time).await?,
+        [
+            ("x-goog-algorithm", "GOOG4-RSA-SHA256".to_owned()),
+            ("x-goog-credential", scoped_email.clone()),
+            ("x-goog-date", DATE.to_owned()),
+        ],
+    );
+    let http = MockHttp::new([json_response(json!({"signedBlob": SIGNED_BLOB}))]);
+    let context = Context::new().with_http_send(http.clone());
+    let signed = signer
+        .sign_post_policy(&context, &credential, time, policy_json.as_bytes())
+        .await?;
+    assert_vm_requests(&issuer, &[VM_TOKEN_PATH, VM_EMAIL_PATH]);
+
+    let encoded_policy = BASE64_STANDARD.encode(policy_json);
+    let signature = hex::encode(BASE64_STANDARD.decode(SIGNED_BLOB).unwrap());
+    assert_policy_sign_blob(&http, EMAIL, &encoded_policy);
+    assert_eq!(
+        signed.into_fields(),
+        [
+            ("policy", encoded_policy),
+            ("x-goog-algorithm", "GOOG4-RSA-SHA256".to_owned()),
+            ("x-goog-credential", scoped_email),
+            ("x-goog-date", DATE.to_owned()),
+            ("x-goog-signature", signature),
+        ],
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn post_policy_rejects_unusable_credentials_before_iam_signing() -> Result<()> {
+    let signer = RequestSigner::new("storage");
+    let context = common::test_context().with_http_send(MockHttp::default());
+    let time = "2020-01-23T04:35:30Z".parse()?;
+    let credentials = [
+        (Credential::default(), "signer identity"),
+        (
+            Credential::with_api_key("invented-api-key"),
+            "signer identity",
+        ),
+        (
+            Credential::with_token(Token::new(POST_POLICY_TOKEN, None)),
+            "signer identity",
+        ),
+        (
+            Credential::with_token(Token::new(POST_POLICY_TOKEN, None)).with_signer_email(""),
+            "signer identity",
+        ),
+        (
+            Credential::with_token(Token::new(
+                POST_POLICY_TOKEN,
+                Some(Timestamp::from_second(0)?),
+            ))
+            .with_signer_email(SERVICE_ACCOUNT_EMAIL),
+            "valid for the RPC",
+        ),
+        (
+            Credential::with_service_account_and_token(
+                ServiceAccount::new(SERVICE_ACCOUNT_EMAIL, "invalid PEM"),
+                Token::new(POST_POLICY_TOKEN, None),
+            )
+            .with_signer_email(SERVICE_ACCOUNT_EMAIL),
+            "RSA private key PEM",
+        ),
+    ];
+    for (credential, diagnostic) in credentials {
+        let error = signer
+            .sign_post_policy(&context, &credential, time, b"{}")
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::CredentialInvalid);
+        assert!(error.to_string().contains(diagnostic), "{error}");
     }
     Ok(())
 }

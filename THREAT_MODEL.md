@@ -537,6 +537,11 @@ uses `x-goog-content-sha256` if supplied and `UNSIGNED-PAYLOAD` otherwise. For
 IAM `signBlob`, the OAuth token must cover the signing RPC. The resulting URL
 has its own expiration.
 
+Cloud Storage V4 POST policies sign the standard Base64 representation of the
+UTF-8 JSON bytes supplied by the caller. The caller selects the policy
+conditions, expiration, and multipart upload target. Signed policy fields
+carry upload authority and are redacted from Reqsign's `Debug` output.
+
 Provider-side acceptance or rejection is not by itself the security boundary.
 A compatibility bug that causes a legitimate request to fail may be a normal
 bug. It becomes security-relevant when it grants unintended authority, signs a

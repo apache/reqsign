@@ -5,11 +5,12 @@ Google Cloud Platform signing implementation for reqsign.
 The default Application Default Credentials chain checks
 `GOOGLE_APPLICATION_CREDENTIALS`, the well-known gcloud credentials file, and
 the Compute Engine metadata service. `RequestSigner` supports OAuth access
-tokens, GCS V4 signed URLs, and opt-in credentials for ID token, direct JWT,
-and API key authentication.
+tokens, GCS V4 signed URLs and POST policies, and opt-in credentials for ID
+token, direct JWT, and API key authentication.
 
-> Service-account JWTs and GCS V4 signatures need a `CryptoProvider` from the
-> `Context`. Bind one with `Context::with_crypto`, install a process-wide default,
+> Service-account JWTs, GCS V4 signed URLs, and locally signed POST policies
+> need a `CryptoProvider` from the `Context`. Bind one with
+> `Context::with_crypto`, install a process-wide default,
 > or use a facade
 > `default_context()`, which binds RustCrypto when the global slot is empty. See
 > [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
@@ -66,12 +67,23 @@ For a complete runnable example that mocks the STS exchange and calls
 [`ClientSideCredentialAccessBoundaryGranter`](https://docs.rs/reqsign-google/latest/reqsign_google/struct.ClientSideCredentialAccessBoundaryGranter.html)
 rustdoc.
 
-For remote GCS V4 URL signing via IAM Credentials `signBlob`, an email set
+For remote GCS V4 signing via IAM Credentials `signBlob`, an email set
 with `RequestSigner::with_signer_email` takes precedence over the credential's
 known identity. When neither is available, remote signing uses the credential's
 issuing metadata source to fetch the email and caches a successful lookup on
 that credential. A refreshed credential resolves the email on its first remote
 signing request. OAuth bearer authentication makes no email lookup.
+
+## GCS V4 POST policies
+
+For browser uploads, use `RequestSigner::new("storage")` and choose a
+signing time. Use `post_policy_signing_fields` to obtain the values for the
+policy's `x-goog-algorithm`, `x-goog-credential`, and `x-goog-date` conditions.
+Pass the same credential and time to `sign_post_policy` with the serialized
+UTF-8 policy JSON. Use `SignedPostPolicy::into_fields` to add the five
+authentication fields to the form. The application chooses the upload URL,
+policy expiration and conditions, and constructs the multipart body.
+[Cloud Storage POST form fields](https://cloud.google.com/storage/docs/xml-api/post-object-forms#form_fields)
 
 ## Select a header credential
 
