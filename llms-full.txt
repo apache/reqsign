@@ -1867,6 +1867,64 @@ Per-service integration suites live under `services/<name>/tests/` and stay skip
 ---
 
 ---
+url: https://reqsign.apache.org/docs/guides/upgrading-google-credential-model/
+---
+# Upgrading the Google credential model | Apache Reqsign™
+
+# Upgrading the Google credential model
+
+The next major `reqsign-google` release makes `Credential`, `ServiceAccount`,`Token`, and `OAuth2Credentials` non-exhaustive with private fields. Use their constructors and accessors in Rust. Existing ADC JSON files continue to load through the static, file, and default providers.
+
+| Before                                                                             | After                                                              |
+| ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| ServiceAccount { client\_email, private\_key }                                     | ServiceAccount::new(client\_email, private\_key)                   |
+| Token { access\_token, expires\_at }                                               | Token::new(access\_token, expires\_at)                             |
+| OAuth2Credentials { client\_id, client\_secret, refresh\_token }                   | OAuth2Credentials::new(client\_id, client\_secret, refresh\_token) |
+| Credential { service\_account: Some(sa), ..Default::default() }                    | Credential::with\_service\_account(sa)                             |
+| Credential { token: Some(token), ..Default::default() }                            | Credential::with\_token(token)                                     |
+| Credential { service\_account: Some(sa), token: Some(token), signer\_email: None } | Credential::with\_service\_account\_and\_token(sa, token)          |
+| Credential { signer\_email: Some(email), ..cred }                                  | cred.with\_signer\_email(email)                                    |
+| Credential { ..Default::default() }                                                | Credential::default()                                              |
+| issued.token.expect("CAB token").access\_token                                     | issued.token().expect("CAB token").access\_token().to\_owned()     |
+
+`Credential::token()` borrows the OAuth access token. Keep the issued credential alive while using its token, or copy the access token when the application needs to store it independently.
+
+```
+
+let issued = granter.grant(None).await?;
+
+let token = issued.token().expect("CAB token");
+
+let expires_at = token.expires_at();
+
+let access_token = token.access_token().to_owned();
+
+
+```
+
+`Credential::with_service_account`, `with_token`, and `with_signer_email`keep their signatures. The facade continues to expose`reqsign::google::default_signer(ctx, service)` as a `Signer<Credential>`.
+
+## Choose credentials for the operation[​](#choose-credentials-for-the-operation "Direct link to Choose credentials for the operation")
+
+| Credential                                                     | Header authentication                                    | GCS V4 URL signing                                                              | IAM and CAB grant source                                           |
+| -------------------------------------------------------------- | -------------------------------------------------------- | ------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| Local service-account key, with an optional OAuth access token | Supplied OAuth token, cached token, or scoped exchange   | Local RSA signature. An incomplete key can use an OAuth token and signer email. | Exchange the key with ServiceAccountTokenCredentialProvider first. |
+| OAuth access token                                             | Bearer                                                   | IAM signBlob with a signer email                                                | OAuth token with a known expiration and enough time for the RPC.   |
+| ID token                                                       | Bearer for the exact audience set on RequestSigner       | Unsupported                                                                     | Unsupported                                                        |
+| Self-signed JWT                                                | Bearer for an API that accepts direct JWT authentication | Unsupported                                                                     | Unsupported                                                        |
+| API key                                                        | x-goog-api-key                                           | Unsupported                                                                     | Unsupported                                                        |
+
+Use `IdTokenCredentialProvider` for VM metadata, service-account assertion exchange, or IAM `generateIdToken`. Set the same audience with`RequestSigner::with_id_token_audience`. For IAM-issued IAP tokens, set the IAP OAuth client ID as the audience and call `with_include_email(true)`. VM identity tokens use the metadata server's standard format by default. Use `with_vm_format(VmIdTokenFormat::Full)` to request Compute Engine project and instance claims. Service-account assertion exchange uses Google's OAuth token endpoint and the service-account identity.
+
+Use `ApiKeyCredentialProvider::new` for an explicit key or `from_env` for an application-selected variable. Use`SelfSignedJwtCredentialProvider::for_audience` or `for_scope` for direct JWT authentication. For an OAuth assertion with Workspace delegation, use`ServiceAccountTokenCredentialProvider::with_subject`.
+
+For header authentication, quota project precedence is the caller's`x-goog-user-project` header, the signer's override,`GOOGLE_CLOUD_QUOTA_PROJECT` from the context, then credential metadata. GCS V4 URLs include a quota project header in the signature only when the caller supplies it. A credential's universe domain and a service-account file's`token_uri` are metadata. Select trusted token endpoint overrides through explicit provider configuration.
+
+[Accepted Google credential model](https://github.com/apache/reqsign/issues/1125)
+
+---
+
+---
 url: https://reqsign.apache.org/docs/guides/upgrading-to-0.21/
 ---
 # Upgrading to Reqsign 0.21 | Apache Reqsign™
@@ -2146,7 +2204,7 @@ async fn main() -> Result<()> {
 
 ```
 
-The same example is in the[ClientSideCredentialAccessBoundaryGranter](https://docs.rs/reqsign-google/latest/reqsign%5Fgoogle/struct.ClientSideCredentialAccessBoundaryGranter.html)rustdoc.
+For the next major `reqsign-google` API, see the[Google credential model migration](/docs/guides/upgrading-google-credential-model/).
 
 ## Default signers take an explicit `Context`[​](#default-signers-take-an-explicit-context "Direct link to default-signers-take-an-explicit-context")
 
