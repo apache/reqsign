@@ -40,7 +40,12 @@ use crate::provide_credential::oauth::{
     OAUTH_TOKEN_ENDPOINT, bearer_header, checked_expiration, exchange_jwt_bearer,
     parse_http_endpoint, resolve_scope, validate_token_uri,
 };
+use crate::provide_credential::vm_metadata::MetadataSource;
 
+mod post_policy;
+pub use post_policy::SignedPostPolicy;
+
+const GCS_V4_ALGORITHM: &str = "GOOG4-RSA-SHA256";
 const GOOGLE_CLOUD_QUOTA_PROJECT: &str = "GOOGLE_CLOUD_QUOTA_PROJECT";
 const USER_PROJECT_HEADER: &str = "x-goog-user-project";
 const API_KEY_HEADER: &str = "x-goog-api-key";
@@ -171,6 +176,28 @@ impl Drop for RefreshLockLease {
     }
 }
 
+enum GcsV4SigningKey<'a> {
+    Local(&'a ServiceAccount),
+    Remote {
+        token: &'a Token,
+        signer_email: SignerEmail<'a>,
+    },
+}
+
+enum SignerEmail<'a> {
+    Known(&'a str),
+    FromMetadata(&'a MetadataSource),
+}
+
+impl<'a> SignerEmail<'a> {
+    async fn resolve(&self) -> Result<Cow<'a, str>> {
+        match self {
+            Self::Known(email) => Ok(Cow::Borrowed(email)),
+            Self::FromMetadata(source) => Ok(Cow::Owned(source.signer_email().await?)),
+        }
+    }
+}
+
 /// RequestSigner for Google service requests.
 ///
 /// When signing requests for header authentication with a [`ServiceAccount`] credential,
@@ -239,11 +266,10 @@ impl RequestSigner {
         self
     }
 
-    /// Set the signer service account email used for query signing via IAMCredentials `signBlob`.
+    /// Set the service-account email for signing GCS V4 URLs and POST policies via IAM `signBlob`.
     ///
     /// This explicitly configured email takes precedence over a signer email discovered by the
-    /// credential provider. It is required when generating signed URLs from a token whose provider
-    /// cannot determine the signer identity.
+    /// credential provider. Set it when the token's provider cannot determine the signer identity.
     pub fn with_signer_email(mut self, signer_email: impl Into<String>) -> Self {
         self.signer_email = Some(signer_email.into());
         self
@@ -333,7 +359,7 @@ impl RequestSigner {
         Ok(self)
     }
 
-    /// Set the trusted IAM Credentials base URI for GCS V4 query signing via `signBlob`.
+    /// Set the trusted IAM Credentials base URI for signing GCS V4 URLs and POST policies.
     ///
     /// The default is `https://iamcredentials.googleapis.com`. The signer appends
     /// the `signBlob` resource path for the resolved account to the base path,
@@ -539,6 +565,31 @@ impl RequestSigner {
         Ok((header::AUTHORIZATION, bearer_header(token.access_token())?))
     }
 
+    fn gcs_v4_signing_key<'a>(&'a self, credential: &'a Credential) -> Option<GcsV4SigningKey<'a>> {
+        if let Some(key) = credential.service_account().filter(|key| key.is_valid()) {
+            return Some(GcsV4SigningKey::Local(key));
+        }
+
+        let token = credential.token()?;
+        let signer_email = match self.signer_email.as_deref().or(credential.signer_email()) {
+            Some(email) => SignerEmail::Known(email),
+            None => SignerEmail::FromMetadata(credential.metadata_source()?),
+        };
+        Some(GcsV4SigningKey::Remote {
+            token,
+            signer_email,
+        })
+    }
+
+    fn gcs_v4_scope(&self, time: Timestamp) -> String {
+        format!(
+            "{}/{}/{}/goog4_request",
+            time.format_date(),
+            self.region,
+            self.service
+        )
+    }
+
     fn build_string_to_sign(
         &self,
         provider: &dyn crypto::CryptoProvider,
@@ -558,30 +609,18 @@ impl RequestSigner {
                         .iter()
                         .any(|excluded| excluded == name))
         });
-        let authentication_query = authentication_query(
-            &signed_headers,
-            client_email,
-            now,
-            expires_seconds,
-            &self.service,
-            &self.region,
-        );
+        let scope = self.gcs_v4_scope(now);
+        let authentication_query =
+            authentication_query(&signed_headers, client_email, now, expires_seconds, &scope);
         let canonical_query = canonicalize_query(req, &authentication_query);
 
         let creq = canonical_request_string(req, &canonical_query, &signed_headers)?;
         let encoded_req = hex_sha256(provider, creq.as_bytes())?;
-
-        let scope = format!(
-            "{}/{}/{}/goog4_request",
-            now.format_date(),
-            self.region,
-            self.service
-        );
         debug!("calculated scope: {scope}");
 
         let string_to_sign = {
             let mut f = String::new();
-            f.push_str("GOOG4-RSA-SHA256");
+            f.push_str(GCS_V4_ALGORITHM);
             f.push('\n');
             f.push_str(&now.format_iso8601());
             f.push('\n');
@@ -598,10 +637,9 @@ impl RequestSigner {
     fn sign_with_service_account(
         provider: &dyn crypto::CryptoProvider,
         private_key_pem: &str,
-        string_to_sign: &str,
+        payload: &[u8],
     ) -> Result<String> {
-        let signature = provider
-            .rsa_pkcs1v15_sha256_sign(private_key_pem.as_bytes(), string_to_sign.as_bytes())?;
+        let signature = provider.rsa_pkcs1v15_sha256_sign(private_key_pem.as_bytes(), payload)?;
 
         Ok(hex::encode(signature))
     }
@@ -627,7 +665,7 @@ impl RequestSigner {
         let signature = Self::sign_with_service_account(
             provider,
             service_account.private_key(),
-            &string_to_sign,
+            string_to_sign.as_bytes(),
         )?;
 
         let unsigned_uri = append_query_pairs(&original_uri, &authentication_query)?;
@@ -635,6 +673,15 @@ impl RequestSigner {
             append_query_fragment(&unsigned_uri, &format!("X-Goog-Signature={signature}"))?;
 
         Ok((req, final_uri))
+    }
+
+    fn validate_sign_blob_token(&self, token: &Token) -> Result<()> {
+        if !token.is_valid_at(self.token_required_until()) {
+            return Err(Error::credential_invalid(
+                "IAM Credentials signBlob requires an OAuth token valid for the RPC",
+            ));
+        }
+        Ok(())
     }
 
     async fn sign_via_iamcredentials(
@@ -685,11 +732,7 @@ impl RequestSigner {
             .body(body.into())
             .map_err(|_| Error::unexpected("failed to build signBlob request"))?;
 
-        if !token.is_valid_at(self.token_required_until()) {
-            return Err(Error::credential_invalid(
-                "IAM Credentials signBlob requires an OAuth token valid for the RPC",
-            ));
-        }
+        self.validate_sign_blob_token(token)?;
         let resp = ctx.http_send(req).await.map_err(|err| {
             Error::new(err.kind(), "IAM Credentials signBlob request failed")
                 .set_retryable(err.is_retryable())
@@ -786,53 +829,36 @@ impl SignRequest for RequestSigner {
             return self.sign_headers(ctx, req, credential).await;
         };
 
-        let (signing_req, uri) = if let Some(key) =
-            credential.service_account().filter(|key| key.is_valid())
-        {
-            let expires_seconds = query_expiration_seconds(expires)?;
-            let now = self.query_signing_time()?;
-            self.build_signed_query_with_service_account(
+        let key = self.gcs_v4_signing_key(credential).ok_or_else(|| {
+            Error::credential_invalid(
+                "GCS V4 URL signing requires a local service-account key or an OAuth token with signer identity",
+            )
+        })?;
+        let expires_seconds = query_expiration_seconds(expires)?;
+        let now = self.query_signing_time()?;
+        let (signing_req, uri) = match key {
+            GcsV4SigningKey::Local(key) => self.build_signed_query_with_service_account(
                 ctx.crypto_provider()?,
                 req,
                 key,
                 now,
                 expires_seconds,
-            )?
-        } else {
-            let missing_credential = || {
-                Error::credential_invalid(
-                    "GCS V4 URL signing requires a local service-account key or an OAuth token with signer identity",
-                )
-            };
-            let token = credential.token().ok_or_else(missing_credential)?;
-            let signer_email = self
-                .signer_email
-                .as_deref()
-                .or_else(|| credential.signer_email());
-            let time_for_signing = || -> Result<_> {
-                Ok((
-                    query_expiration_seconds(expires)?,
-                    self.query_signing_time()?,
-                ))
-            };
-            let (signer_email, (expires_seconds, now)) =
-                match (signer_email, credential.metadata_source()) {
-                    (Some(email), _) => (Cow::Borrowed(email), time_for_signing()?),
-                    (None, Some(source)) => {
-                        let time = time_for_signing()?;
-                        (Cow::Owned(source.signer_email().await?), time)
-                    }
-                    (None, None) => return Err(missing_credential()),
-                };
-            self.build_signed_query_via_iamcredentials(
-                ctx,
-                req,
+            )?,
+            GcsV4SigningKey::Remote {
                 token,
-                &signer_email,
-                now,
-                expires_seconds,
-            )
-            .await?
+                signer_email,
+            } => {
+                let signer_email = signer_email.resolve().await?;
+                self.build_signed_query_via_iamcredentials(
+                    ctx,
+                    req,
+                    token,
+                    &signer_email,
+                    now,
+                    expires_seconds,
+                )
+                .await?
+            }
         };
         signing_req.apply(req)?;
         req.uri = uri;
@@ -954,20 +980,13 @@ fn authentication_query(
     client_email: &str,
     now: Timestamp,
     expires_seconds: u64,
-    service: &str,
-    region: &str,
+    scope: &str,
 ) -> Vec<(String, String)> {
     vec![
-        ("X-Goog-Algorithm".into(), "GOOG4-RSA-SHA256".into()),
+        ("X-Goog-Algorithm".into(), GCS_V4_ALGORITHM.into()),
         (
             "X-Goog-Credential".into(),
-            format!(
-                "{}/{}/{}/{}/goog4_request",
-                client_email,
-                now.format_date(),
-                region,
-                service
-            ),
+            format!("{client_email}/{scope}"),
         ),
         ("X-Goog-Date".into(), now.format_iso8601()),
         ("X-Goog-Expires".into(), expires_seconds.to_string()),

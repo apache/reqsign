@@ -30,7 +30,10 @@ pub use reqsign_aws_core::{
     StaticCredentialProvider,
 };
 pub use reqsign_aws_core::{IMDSv2RegionProvider, Profile, SharedConfig};
-pub use reqsign_aws_core::{PercentEncodingMode, SessionTokenMode, UriPathNormalizationMode};
+pub use reqsign_aws_core::{
+    PayloadChecksumMode, PayloadHash, PercentEncodingMode, SessionTokenMode,
+    UriPathNormalizationMode,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub use reqsign_aws_core::{ProcessCredentialProvider, SSOCredentialProvider};
 pub use sign_request::RequestSigner;

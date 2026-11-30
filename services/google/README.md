@@ -5,11 +5,12 @@ Google Cloud Platform signing implementation for reqsign.
 The default Application Default Credentials chain checks
 `GOOGLE_APPLICATION_CREDENTIALS`, the well-known gcloud credentials file, and
 the Compute Engine metadata service. `RequestSigner` supports OAuth access
-tokens, GCS V4 signed URLs, and opt-in credentials for ID token, direct JWT,
-and API key authentication.
+tokens, GCS V4 signed URLs and POST policies, and opt-in credentials for ID
+token, direct JWT, and API key authentication.
 
-> Service-account JWTs and GCS V4 signatures need a `CryptoProvider` from the
-> `Context`. Bind one with `Context::with_crypto`, install a process-wide default,
+> Service-account JWTs, GCS V4 signed URLs, and locally signed POST policies
+> need a `CryptoProvider` from the `Context`. Bind one with
+> `Context::with_crypto`, install a process-wide default,
 > or use a facade
 > `default_context()`, which binds RustCrypto when the global slot is empty. See
 > [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
@@ -85,12 +86,17 @@ or without a four-digit UTC year fails with `ConfigInvalid` before any
 signing-time HTTP request. OAuth token validity is measured against the current
 time.
 
-For remote GCS V4 URL signing via IAM Credentials `signBlob`, an email set
-with `RequestSigner::with_signer_email` takes precedence over the credential's
-known identity. When neither is available, remote signing uses the credential's
-issuing metadata source to fetch the email and caches a successful lookup on
-that credential. A refreshed credential resolves the email on its first remote
-signing request. OAuth bearer authentication makes no email lookup.
+## GCS V4 POST policies
+
+For browser uploads, use `RequestSigner::new("storage")` and choose a
+signing time. Use `post_policy_signing_fields` to obtain the values for the
+policy's `x-goog-algorithm`, `x-goog-credential`, and `x-goog-date` conditions.
+Pass the same credential and time to `sign_post_policy` with the serialized
+UTF-8 policy JSON. The explicit signing time sets the form date and credential
+scope date. Use `SignedPostPolicy::into_fields` to add the five
+authentication fields to the form. The application chooses the upload URL,
+policy expiration and conditions, and constructs the multipart body.
+[Cloud Storage POST form fields](https://cloud.google.com/storage/docs/xml-api/post-object-forms#form_fields)
 
 ## Select a header credential
 
@@ -117,12 +123,32 @@ the context, then the credential's quota project metadata. Credential files can
 also supply `universe_domain` metadata. VM universe discovery is opt-in through
 `VmMetadataCredentialProvider::with_universe_domain_discovery`.
 
+## ADC discovery and federation
+
+`WellKnownCredentialProvider` looks for `application_default_credentials.json`
+in the directory named by a nonempty `CLOUDSDK_CONFIG`. Otherwise it uses the
+`gcloud` subdirectory of the first directory set by `APPDATA`,
+`XDG_CONFIG_HOME`, or `HOME` (under `.config`). Direct calls return `Ok(None)`
+when the path is unavailable or the file reader reports `NotFound`. Other
+read, parsing, and exchange errors are returned to the caller. The default
+chain logs provider errors and continues to the next source.
+
+For a workforce pool `external_account` file, `workforce_pool_user_project`
+sets `userProject` in the STS `options` field. The workforce principal needs
+`serviceusage.services.use` on the project. When the file supplies an OAuth
+`client_id`, Reqsign uses HTTP Basic with that ID and the optional
+`client_secret`, and STS determines the project from the client ID. Use trusted
+external-account files, which select the STS endpoint and subject token source.
+[Google's workforce token exchange guide](https://cloud.google.com/iam/docs/workforce-obtaining-short-lived-credentials)
+
 ## ADC service-account impersonation
 
 An `impersonated_service_account` credential file accepts `authorized_user`,
 `service_account`, or `external_account` in `source_credentials`. Legacy
 `authorized_user` sources may omit `type`. List intermediate service accounts
-in order in `delegates`. A nested `impersonated_service_account` source is rejected.
+in order in `delegates`. An `external_account` file with its own
+`service_account_impersonation_url` can also set top-level `delegates` for that
+IAM request. A nested `impersonated_service_account` source is rejected.
 
 Service-account and external-account source tokens use the IAM scope.
 Authorized-user sources use their existing refresh grant. The configured OAuth
@@ -181,8 +207,15 @@ key, or wrap an existing credential source with `from_provider`. Call
 Both OAuth providers compose directly with the existing `Granter` APIs; adapters
 do not need to construct JWTs or implement OAuth exchanges.
 
-Use `RequestSigner::with_iam_credentials_endpoint` for remote `signBlob`
-requests. The signer trims trailing slashes from the base URI path and appends
+For GCS V4 URLs and POST policies signed via IAM Credentials `signBlob`,
+`RequestSigner::with_signer_email` takes precedence over the credential's
+known identity. When neither is available, the issuing VM metadata source
+resolves the email on first use and caches it on that credential. A refreshed
+credential resolves the email on its first remote signing request. OAuth
+bearer authentication makes no email lookup.
+
+Use `RequestSigner::with_iam_credentials_endpoint` to select the base URI for
+`signBlob` requests. The signer trims trailing slashes from the base path and appends
 `/v1/projects/-/serviceAccounts/{email}:signBlob`, preserving any query
 parameters. The default base URI is
 `https://iamcredentials.googleapis.com`.

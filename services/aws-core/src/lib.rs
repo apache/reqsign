@@ -32,6 +32,8 @@ pub use region::IMDSv2RegionProvider;
 pub mod assume_role;
 pub use assume_role::AssumeRoleGrant;
 
+mod payload;
+pub use payload::{PayloadChecksumMode, PayloadHash};
 mod percent_encoding_mode;
 pub use percent_encoding_mode::PercentEncodingMode;
 mod session_token_mode;

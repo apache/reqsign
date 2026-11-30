@@ -358,11 +358,17 @@ contact the network. IMDSv2 region fallback requires explicit opt-in and applies
 a deadline to the complete metadata-token and region exchange. Exposed endpoint
 settings remain the caller's responsibility to interpret.
 
+Google's well-known ADC provider honors the `CLOUDSDK_CONFIG` directory from
+`Context`. A missing file yields no credential. Other read or parsing errors
+are returned to direct callers. The Google default provider chain logs provider
+errors and proceeds to the next slot.
+
 Google ADC impersonation files use the canonical OAuth token endpoint for
 authorized-user and service-account source exchanges. The trusted credential
 file supplies the target IAM Credentials URL. An external-account source uses
-its configured endpoints and subject token source, including the requirement
-to set `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` in the `Context` environment
+its configured endpoints and subject token source. OAuth client authentication
+from the file is sent to its configured STS endpoint. Executable sources
+require `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` in the `Context` environment
 before reading an executable's cached output or running the command.
 
 GitHub credential discovery reads `GH_TOKEN` before `GITHUB_TOKEN`. When the
@@ -476,6 +482,10 @@ Examples:
   query parameters, headers, payload hash rules, expiry, date, service, region,
   account, and provider-specific fields as required by their implemented
   contract.
+- AWS SigV4 and SigV4a support a canonical payload hash supplied by the caller
+  for each request. An explicit hash must agree with any existing
+  `x-amz-content-sha256` header. The caller owns the body and selects whether
+  header authentication generates a missing checksum header.
 - SigV4 and SigV4a normalize URI paths only when the caller enables it.
   Normalization applies before percent-encoding the canonical path. Header
   signing preserves the wire URI, and presigning preserves the wire path and
@@ -536,6 +546,11 @@ missing and omits the default port for the URI's scheme. The canonical payload
 uses `x-goog-content-sha256` if supplied and `UNSIGNED-PAYLOAD` otherwise. For
 IAM `signBlob`, the OAuth token must cover the signing RPC. The resulting URL
 has its own expiration.
+
+Cloud Storage V4 POST policies sign the standard Base64 representation of the
+UTF-8 JSON bytes supplied by the caller. The caller selects the policy
+conditions, expiration, and multipart upload target. Signed policy fields
+carry upload authority and are redacted from Reqsign's `Debug` output.
 
 Provider-side acceptance or rejection is not by itself the security boundary.
 A compatibility bug that causes a legitimate request to fail may be a normal
