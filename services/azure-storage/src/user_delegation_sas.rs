@@ -16,14 +16,15 @@
 // under the License.
 
 use crate::Credential;
-use crate::constants::AZURE_QUERY_ENCODE_SET;
+use crate::sas_response_overrides::SasResponseOverrides;
+use crate::service_sas::encode_query_pairs;
 use crate::user_delegation::{
+    DEFAULT_USER_DELEGATION_KEY_API_VERSION, DEFAULT_USER_DELEGATION_SAS_VERSION,
     MAX_USER_DELEGATION_KEY_LIFETIME, UserDelegationKey, UserDelegationKeyCache,
     UserDelegationKeyRequest, UserDelegationSasResource, UserDelegationSharedAccessSignature,
     ceil_to_wire_second, floor_to_wire_second, get_user_delegation_key, user_delegation_key_covers,
 };
 use asyncband::singleflight::Group;
-use percent_encoding::percent_encode;
 use reqsign_core::crypto::CryptoProvider;
 use reqsign_core::hash::hex_sha256;
 use reqsign_core::time::Timestamp;
@@ -35,7 +36,6 @@ use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-const USER_DELEGATION_SERVICE_VERSION: &str = "2020-12-06";
 const MAX_USER_DELEGATION_LIFETIME: Duration = MAX_USER_DELEGATION_KEY_LIFETIME;
 const BEARER_TOKEN_OPERATION_HEADROOM: Duration = Duration::from_secs(20);
 
@@ -178,6 +178,7 @@ enum UserDelegationSasGrantResource {
 pub struct UserDelegationSasGrant {
     resource: UserDelegationSasGrantResource,
     permissions: UserDelegationSasPermissions,
+    response_overrides: SasResponseOverrides,
 }
 
 impl Debug for UserDelegationSasGrant {
@@ -198,6 +199,7 @@ impl UserDelegationSasGrant {
                 container: container.into(),
             },
             permissions,
+            response_overrides: SasResponseOverrides::default(),
         }
     }
 
@@ -216,6 +218,7 @@ impl UserDelegationSasGrant {
                 blob: blob.into(),
             },
             permissions,
+            response_overrides: SasResponseOverrides::default(),
         }
     }
 
@@ -236,10 +239,18 @@ impl UserDelegationSasGrant {
                 path_prefix: path_prefix.into(),
             },
             permissions,
+            response_overrides: SasResponseOverrides::default(),
         }
     }
 
+    /// Sign response header overrides for this Blob Storage grant.
+    pub fn with_response_overrides(mut self, overrides: SasResponseOverrides) -> Self {
+        self.response_overrides = overrides;
+        self
+    }
+
     fn validate(&self) -> Result<ValidatedGrant> {
+        self.response_overrides.validate()?;
         if self.permissions.is_empty() {
             return Err(Error::request_invalid(
                 "user delegation SAS permissions must not be empty",
@@ -422,7 +433,7 @@ struct UserDelegationKeyCacheKey {
     account: String,
     endpoint: String,
     source_authority: String,
-    service_version: &'static str,
+    key_api_version: &'static str,
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -430,13 +441,6 @@ struct UserDelegationKeyRequestKey {
     cache_key: UserDelegationKeyCacheKey,
     start: Timestamp,
     expiry: Timestamp,
-}
-
-#[derive(Clone)]
-struct ParsedEndpoint {
-    scheme: String,
-    authority: String,
-    identity: String,
 }
 
 struct OperationTimes {
@@ -452,8 +456,8 @@ struct OperationTimes {
 /// The source credential must be [`Credential::BearerToken`]. Clones and
 /// values produced with [`UserDelegationSasGranter::with_grant`] share a
 /// source-aware user delegation key cache. The cache is partitioned by account,
-/// endpoint, source bearer authority, and service version, and is bounded to a
-/// fixed number of live entries. Concurrent cache misses with the same cache
+/// endpoint, source bearer authority, and requested key API version, and is
+/// bounded to a fixed number of live entries. Concurrent cache misses with the same cache
 /// identity and requested key start and expiry share an in-flight key request.
 /// Failed or cancelled key requests allow a waiting caller to retry. Each grant
 /// checks that the shared key covers its own SAS interval after waiting.
@@ -573,7 +577,7 @@ impl UserDelegationSasGranter {
         Timestamp::now()
     }
 
-    fn parse_endpoint(&self) -> Result<ParsedEndpoint> {
+    fn parse_endpoint(&self) -> Result<String> {
         validate_account(&self.account)?;
         let uri: http::Uri = self.endpoint.parse().map_err(|e| {
             Error::config_invalid("invalid Azure Blob service endpoint").with_source(e)
@@ -600,11 +604,7 @@ impl UserDelegationSasGranter {
             ));
         }
 
-        Ok(ParsedEndpoint {
-            scheme: "https".to_string(),
-            authority: authority.as_str().to_string(),
-            identity: format!("https://{}", authority.as_str()),
-        })
+        Ok(format!("https://{authority}"))
     }
 
     fn operation_times(&self, expires_in: Option<Duration>) -> Result<OperationTimes> {
@@ -672,14 +672,14 @@ impl UserDelegationSasGranter {
     fn cache_key(
         &self,
         provider: &dyn CryptoProvider,
-        endpoint: &ParsedEndpoint,
+        account_endpoint: String,
         bearer_token: &str,
     ) -> Result<UserDelegationKeyCacheKey> {
         Ok(UserDelegationKeyCacheKey {
             account: self.account.clone(),
-            endpoint: endpoint.identity.clone(),
+            endpoint: account_endpoint,
             source_authority: hex_sha256(provider, bearer_token.as_bytes())?,
-            service_version: USER_DELEGATION_SERVICE_VERSION,
+            key_api_version: DEFAULT_USER_DELEGATION_KEY_API_VERSION,
         })
     }
 
@@ -689,13 +689,7 @@ impl UserDelegationSasGranter {
         current_time: Timestamp,
     ) -> bool {
         let effective_start = times.start.unwrap_or(times.now);
-        user_delegation_key_covers(
-            key,
-            effective_start,
-            times.expiry,
-            current_time,
-            USER_DELEGATION_SERVICE_VERSION,
-        )
+        user_delegation_key_covers(key, effective_start, times.expiry, current_time)
     }
 
     fn cached_key(
@@ -753,7 +747,7 @@ impl GrantCredential for UserDelegationSasGranter {
             ));
         }
 
-        let cache_key = self.cache_key(provider, &endpoint, token)?;
+        let cache_key = self.cache_key(provider, endpoint, token)?;
         let cached = self.cached_key(&cache_key, &times);
         let (key, fetched) = if let Some(key) = cached {
             (key, false)
@@ -778,12 +772,11 @@ impl GrantCredential for UserDelegationSasGranter {
                     get_user_delegation_key(
                         ctx,
                         UserDelegationKeyRequest {
-                            scheme: &endpoint.scheme,
-                            authority: &endpoint.authority,
+                            account_endpoint: &cache_key.endpoint,
                             bearer_token: token,
                             start: times.key_start,
                             expiry: times.key_expiry,
-                            service_version: USER_DELEGATION_SERVICE_VERSION,
+                            api_version: cache_key.key_api_version,
                             now: times.now,
                         },
                     )
@@ -815,8 +808,10 @@ impl GrantCredential for UserDelegationSasGranter {
             grant.resource,
             grant.permissions,
             times.expiry,
+            DEFAULT_USER_DELEGATION_SAS_VERSION,
         )
-        .with_protocol(self.protocol.as_str());
+        .with_protocol(self.protocol.as_str())
+        .with_response_overrides(self.grant.response_overrides.clone());
         if let Some(start) = times.start {
             signer = signer.with_start(start);
         }
@@ -842,20 +837,6 @@ impl GrantCredential for UserDelegationSasGranter {
 
         Ok(output)
     }
-}
-
-fn encode_query_pairs(pairs: &[(String, String)]) -> String {
-    pairs
-        .iter()
-        .map(|(key, value)| {
-            format!(
-                "{}={}",
-                percent_encode(key.as_bytes(), &AZURE_QUERY_ENCODE_SET),
-                percent_encode(value.as_bytes(), &AZURE_QUERY_ENCODE_SET)
-            )
-        })
-        .collect::<Vec<_>>()
-        .join("&")
 }
 
 #[cfg(test)]
@@ -1001,7 +982,7 @@ mod tests {
              <SignedStart>{}</SignedStart>\
              <SignedExpiry>{}</SignedExpiry>\
              <SignedService>b</SignedService>\
-             <SignedVersion>{USER_DELEGATION_SERVICE_VERSION}</SignedVersion>\
+             <SignedVersion>{DEFAULT_USER_DELEGATION_KEY_API_VERSION}</SignedVersion>\
              <Value>{value}</Value>\
              </UserDelegationKey>",
             signed_start.format_rfc3339_zulu(),
@@ -1082,6 +1063,10 @@ mod tests {
 
     #[tokio::test]
     async fn grants_real_user_delegation_protocol_shape() {
+        use crate::sas_response_overrides::{
+            TEST_RESPONSE_OVERRIDE_QUERY, test_response_overrides,
+        };
+
         let now = timestamp("2022-03-01T08:12:34Z");
         let key_expiry = now + MAX_USER_DELEGATION_LIFETIME;
         let http = MockUserDelegationHttpSend::new([delegation_key_response(
@@ -1093,7 +1078,8 @@ mod tests {
             blob_grant(
                 "path/to/blob name.txt",
                 UserDelegationSasPermissions::WRITE | UserDelegationSasPermissions::READ,
-            ),
+            )
+            .with_response_overrides(test_response_overrides()),
         )
         .with_time(now);
 
@@ -1132,17 +1118,11 @@ mod tests {
 
         let (token, expires_at) = output_parts(&output);
         assert_eq!(expires_at, timestamp("2022-03-01T08:17:34Z"));
-        assert_eq!(query_value(token, "sv").as_deref(), Some("2020-12-06"));
         assert_eq!(
-            query_value(token, "se").as_deref(),
-            Some("2022-03-01T08:17:34Z")
-        );
-        assert_eq!(query_value(token, "sp").as_deref(), Some("rw"));
-        assert_eq!(query_value(token, "sr").as_deref(), Some("b"));
-        assert_eq!(query_value(token, "spr").as_deref(), Some("https"));
-        assert_eq!(
-            query_value(token, "sig").as_deref(),
-            Some("aoHQpVbSMBC3EY94Aw7g2XFUZxtqh48MWBZLxq32Q6g=")
+            token,
+            format!(
+                "sv=2020-12-06&se=2022-03-01T08%3A17%3A34Z&sp=rw&sr=b&skoid=oid&sktid=tid&skt=2022-03-01T08%3A12%3A34Z&ske=2022-03-08T08%3A12%3A34Z&sks=b&skv=2020-12-06&spr=https&{TEST_RESPONSE_OVERRIDE_QUERY}&sig=IXziSIBh5PJcw%2BzXE1d2%2BrtyuSGSnT9lVv7y0VO%2Br2g%3D"
+            ),
         );
         assert!(!token.contains("source-bearer-secret"));
     }
@@ -1858,7 +1838,7 @@ mod tests {
             signed_start: Timestamp::now(),
             signed_expiry: Timestamp::now() + Duration::from_secs(60),
             signed_service: "b".to_string(),
-            signed_version: USER_DELEGATION_SERVICE_VERSION.to_string(),
+            signed_version: DEFAULT_USER_DELEGATION_KEY_API_VERSION.to_string(),
             value: "sensitive-signing-key".to_string(),
         };
 

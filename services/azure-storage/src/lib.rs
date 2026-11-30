@@ -93,14 +93,15 @@
 //!
 //! ### Managed Identity
 //!
-//! When running on Azure services (VMs, App Service, AKS), the crate
-//! automatically uses managed identity:
+//! The default chain includes [`ImdsCredentialProvider`] for Azure VM IMDS,
+//! App Service, Functions, and Container Apps. The provider requests a token
+//! for `https://storage.azure.com/` by default. To use managed identity directly
+//! with a different token resource, pass that resource URI to the provider.
 //!
 //! ```no_run
-//! use reqsign_azure_storage::DefaultCredentialProvider;
+//! use reqsign_azure_storage::ImdsCredentialProvider;
 //!
-//! // Create loader that will try managed identity
-//! let loader = DefaultCredentialProvider::new();
+//! let provider = ImdsCredentialProvider::new().with_resource("https://management.azure.com/");
 //! ```
 //!
 //! Customize the default chain with slot-based builder APIs:
@@ -148,12 +149,8 @@
 //!
 //! ### Account SAS Generation
 //!
-//! Generate SAS tokens for delegated access:
-//!
-//! ```text
-//! // Account SAS is not yet exposed in the public API
-//! // This is planned for future releases
-//! ```
+//! Use [`AccountSasGranter`] to issue a SAS for explicit services, resource
+//! types, and permissions within one storage account.
 //!
 //! ### Using Specific Credential Providers
 //!
@@ -174,21 +171,27 @@
 //!
 //! Check out the examples directory for more detailed usage:
 //! - [Blob storage operations](examples/blob_storage.rs)
-//! - [SAS token generation](examples/sas_token.rs)
 
 pub mod api_key;
 
+mod account_sas;
 mod constants;
+mod sas_response_overrides;
 mod service_sas;
 mod user_delegation;
 mod user_delegation_sas;
 
 mod credential;
+pub use account_sas::{
+    AccountSasConfig, AccountSasGrant, AccountSasGranter, AccountSasPermissions,
+    AccountSasResourceTypes, AccountSasServices, AccountSasVersion,
+};
 pub use credential::Credential;
-
+pub use sas_response_overrides::SasResponseOverrides;
 pub use service_sas::{
     SasIpRange, ServiceSasBlobPermissions, ServiceSasConfig, ServiceSasContainerPermissions,
-    ServiceSasGrant, ServiceSasGranter, ServiceSasResource, ServiceSasVersion,
+    ServiceSasFilePermissions, ServiceSasGrant, ServiceSasGranter, ServiceSasMode,
+    ServiceSasQueuePermissions, ServiceSasResource, ServiceSasTarget, ServiceSasVersion,
     ServiceSharedAccessSignature,
 };
 pub use user_delegation_sas::{
@@ -196,7 +199,7 @@ pub use user_delegation_sas::{
 };
 
 mod sign_request;
-pub use sign_request::RequestSigner;
+pub use sign_request::{AddressingStyle, RequestSigner, SasResourceKind, SharedKeyMode};
 
 mod provide_credential;
 pub use provide_credential::*;

@@ -341,6 +341,13 @@ contact the network. IMDSv2 region fallback requires explicit opt-in and applies
 a deadline to the complete metadata-token and region exchange. Exposed endpoint
 settings remain the caller's responsibility to interpret.
 
+Google ADC impersonation files use the canonical OAuth token endpoint for
+authorized-user and service-account source exchanges. The trusted credential
+file supplies the target IAM Credentials URL. An external-account source uses
+its configured endpoints and subject token source, including the requirement
+to set `GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1` in the `Context` environment
+before reading an executable's cached output or running the command.
+
 GitHub credential discovery reads `GH_TOKEN` before `GITHUB_TOKEN`. When the
 context has a command executor, it resolves the active stored account with
 `gh config get user --host github.com` and reads that account's token with
@@ -423,6 +430,16 @@ header with a sensitive value, preserves the URI, and rejects presigning.
 The caller selects the endpoint and header, and replaces the signer or its
 credential provider when the key rotates.
 
+For Azure Entra ID, the caller selects the token resource and API endpoint.
+The default credential builder applies an explicit scope to the enabled token
+providers and leaves the Storage environment slot under caller control. The
+HTTP-based Entra exchanges resolve the authority from the provider or context
+environment, falling back to Microsoft's public cloud. A client certificate
+assertion uses the selected token endpoint as its audience, and the Azure
+Pipelines exchange forwards the OIDC assertion as issued. The explicit Bearer
+signer requires a bearer credential and replaces only `Authorization` with a
+sensitive header.
+
 If a trusted caller configures a malicious file path, command, environment
 implementation, metadata endpoint, HTTP client, or custom provider, using that
 source is caller responsibility. If Reqsign ignores explicit source removal,
@@ -446,15 +463,43 @@ Examples:
   Normalization applies before percent-encoding the canonical path. Header
   signing preserves the wire URI, and presigning preserves the wire path and
   existing query bytes when appending authentication parameters.
+- SigV4 and SigV4a include temporary credential tokens in the canonical request
+  by default. When the caller selects `SessionTokenMode::Exclude`, the token
+  remains a sensitive header or a presigned query parameter and the signature
+  does not cover it. Re-signing refreshes it along with the other AWS
+  authentication fields.
 - S3 `aws-chunked` signing must use the initial request's signature, time,
   credential scope, and signing key for each signed chunk and trailer. The
   signing state keeps the derived key private. The caller owns the upload
   framing, checksum calculation, and retries.
+- Azure Storage Shared Key header signing for Blob, Queue, and File orders
+  `x-ms-*` names using Azure's character weights, normalizes their values, and
+  groups decoded query parameters in the signature input. Table mode signs
+  the generated `x-ms-date` in the date field and includes only the `comp`
+  selector from the query. Both formats use the complete encoded request path
+  and preserve the wire URI and caller headers other than `x-ms-date` and
+  `Authorization`. A signed header value that cannot be read as text returns
+  `RequestInvalid` before any request changes are committed.
+- Azure Blob SAS generation for path-style endpoints removes the first segment
+  only after it matches the selected account. The User Delegation key request
+  and key cache use the same account root on the caller's endpoint. The cache
+  retains the requested key API version in its identity. The key response's
+  valid `SignedVersion` can equal or be newer than the request version and is
+  signed as `skv`. The configured SAS version (`sv`) selects the signature format.
+- Azure Service SAS signs the selected storage resource and the version-specific
+  fields, including a stored access policy identifier when supplied. Expiring
+  grants use the signed expiry. Raw SAS generation can leave expiry to the
+  stored policy. Blob Storage and Azure Files response overrides are signed
+  from the decoded values and retain their original encoding on presigned URIs.
 - Header-based signing must apply authorization data to headers without
   unintentionally moving authority to query parameters.
 - Query-based signing and presigning must apply expiry and signed query
   parameters according to the provider's rules and must not leave stale
   signature material from a previous signing pass.
+- Azure Account SAS issuance takes a Shared Key for the configured account
+  and locally signs the caller-selected services, resource types, permissions,
+  and validity window. The signed protocol, IP range, and encryption scope
+  reflect the explicit grant configuration.
 - OpenStack Swift TempURL signing must use the configured account or container
   key, never the Keystone identity token, and must cover the method, expiry, and
   the object path after one percent-decoding step, matching Swift's decoded
@@ -464,6 +509,14 @@ Examples:
   headers selected by the trusted caller and signer implementation.
 - A service-specific signer must not send credentials to an unrelated endpoint
   during signing-time credential refresh or token exchange.
+
+Google Cloud Storage V4 signed URLs accept 1 through 604800 encoded whole
+seconds. The signer appends authentication parameters to the original URI and
+normalizes headers only in the canonical request. It synthesizes `Host` when
+missing and omits the default port for the URI's scheme. The canonical payload
+uses `x-goog-content-sha256` if supplied and `UNSIGNED-PAYLOAD` otherwise. For
+IAM `signBlob`, the OAuth token must cover the signing RPC. The resulting URL
+has its own expiration.
 
 Provider-side acceptance or rejection is not by itself the security boundary.
 A compatibility bug that causes a legitimate request to fail may be a normal
@@ -503,6 +556,11 @@ Out of scope by default:
 Reqsign can read local credential files and execute local credential-helper
 commands when the caller configures adapters and providers that require those
 features.
+
+The Azure Storage environment provider extracts Shared Key or SAS credentials
+from `AZURE_STORAGE_CONNECTION_STRING` after checking dedicated credential
+variables. The caller supplies the endpoint. The provider ignores endpoint
+settings and keeps connection string contents out of its diagnostics.
 
 Azure Storage providers use argument vectors for `az account get-access-token`
 and `azd auth token`. The context's `AZURE_TENANT_ID` supplies the Azure CLI

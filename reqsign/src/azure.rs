@@ -15,10 +15,33 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Azure Storage signing and explicit [API key authentication](api_key) for Azure APIs.
+//! Azure Storage signing, Microsoft Entra ID bearer tokens, and [API keys](api_key).
 //!
-//! This module provides Azure Storage signing functionality along with convenience
-//! functions for common use cases.
+//! ## Microsoft Entra ID for Azure APIs
+//!
+//! Select the API's `<resource>/.default` scope and use [`RequestSigner::bearer`]
+//! to sign with `Authorization: Bearer`. Remove the Storage environment slot
+//! with `no_env()` when using the default chain for a different resource.
+//!
+//! ```no_run
+//! use reqsign::{Context, Signer};
+//! use reqsign::azure::{DefaultCredentialProvider, RequestSigner};
+//!
+//! # async fn example(ctx: Context) -> reqsign::Result<()> {
+//! let provider = DefaultCredentialProvider::builder()
+//!     .no_env()
+//!     .with_scope("https://management.core.windows.net//.default")?
+//!     .build();
+//! let signer = Signer::new(ctx, provider, RequestSigner::bearer());
+//! let mut request = http::Request::get("https://management.azure.com/subscriptions?api-version=2022-12-01")
+//!     .body(())
+//!     .unwrap()
+//!     .into_parts()
+//!     .0;
+//! signer.sign(&mut request, None).await?;
+//! # Ok(())
+//! # }
+//! ```
 //!
 //! ## Azure API keys
 //!
@@ -47,9 +70,30 @@
 //! # }
 //! ```
 //!
-//! ## Blob Storage Service SAS
+//! ## Storage endpoints and Table Shared Key
 //!
-//! Shared Key credentials can grant a typed Blob Storage Service SAS.
+//! Use [`AddressingStyle::PathStyle`] for URIs such as
+//! `http://127.0.0.1:10000/devstoreaccount1/container/blob`. For User Delegation
+//! SAS on path-style endpoints and custom domains, set the account explicitly.
+//!
+//! ```no_run
+//! use reqsign::azure::{AddressingStyle, RequestSigner, SasResourceKind, SharedKeyMode};
+//!
+//! let blob_signer = RequestSigner::new()
+//!     .with_account_name("devstoreaccount1")
+//!     .with_addressing_style(AddressingStyle::PathStyle)
+//!     .with_user_delegation_presign(SasResourceKind::Blob, "r");
+//! let table_signer = RequestSigner::new().with_shared_key_mode(SharedKeyMode::Table);
+//! ```
+//!
+//! Pass the request signer to [`Signer::with_request_signer`] or [`Signer::new`].
+//! Table Shared Key uses the five-line format when signing with no expiry.
+//!
+//! ## Storage Service SAS
+//!
+//! Shared Key credentials can grant a typed Service SAS for Blob Storage,
+//! Azure Files, or Queue Storage. Set [`SasResponseOverrides`] on a Blob
+//! Storage or Azure Files grant to sign response header overrides.
 //!
 //! ```no_run
 //! use std::time::Duration;

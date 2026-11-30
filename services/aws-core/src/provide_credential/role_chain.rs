@@ -198,6 +198,8 @@ impl ProvideCredential for AssumeRoleChainCredentialProvider {
                     percent_encoding_mode: crate::PercentEncodingMode::Single,
                     uri_path_normalization_mode: crate::UriPathNormalizationMode::Disabled,
                     uses_s3_express_session_token: false,
+                    session_token_mode: crate::SessionTokenMode::Include,
+                    excluded_headers: &[],
                 },
             )?;
             credential = operation
