@@ -165,7 +165,7 @@ Record the workflow run URLs, ATR candidate revision, and SHA-512 in the trackin
 
 ## 5. Independent Candidate Verification
 
-Before starting the PMC vote, open the candidate in [ATR](https://releases.apache.org/projects/reqsign) to inspect automated checks (Apache RAT 0.18, lightweight headers, `LICENSE`/`NOTICE`, tag protection), then verify the pinned ATR revision on independent hardware outside GitHub Actions following the [verification guide](references/verification.md):
+Before starting the PMC vote, open the candidate in [ATR](https://releases.apache.org/projects/reqsign) to inspect automated checks (Apache RAT 0.18, lightweight headers, `LICENSE`/`NOTICE`, tag protection). Install Hawkeye on the verification host and ensure `hawkeye` is on `PATH`. Verify the pinned ATR revision on independent hardware outside GitHub Actions following the [verification guide](references/verification.md).
 
 ```bash
 curl -fsSL "https://raw.githubusercontent.com/apache/reqsign/<COMMIT_SHA>/scripts/verify.py" -o verify.py
