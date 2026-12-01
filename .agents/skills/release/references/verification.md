@@ -23,23 +23,23 @@ Use [`scripts/verify.py`](../../../../scripts/verify.py) (standalone Python 3.12
 
 ## Automated Verification with `verify.py`
 
-Download `verify.py` pinned to the candidate's commit SHA from the vote email and run verification against the pinned ATR revision:
+Install Hawkeye and ensure `hawkeye` is on your `PATH`. Download `verify.py` pinned to the candidate's commit SHA from the vote email and run it against the pinned ATR revision.
 
 ```bash
 curl -fsSL "https://raw.githubusercontent.com/apache/reqsign/<COMMIT_SHA>/scripts/verify.py" -o verify.py
 python3 verify.py X.Y.Z "<COMMIT_SHA>" --atr-revision "<REVISION>" --full
 ```
 
-To verify files already downloaded into a local directory without `--atr-revision` (or alongside `--atr-revision` to validate local files against the ATR manifest):
+To verify files you already downloaded, pass their directory and the RC tag from the vote email. The script still downloads the project `KEYS` and fetches the tag from the Git repository. Add `--atr-revision` to also validate the local files against the ATR manifest.
 
 ```bash
-python3 verify.py X.Y.Z "<COMMIT_SHA>" --dir /path/to/downloads --full
+python3 verify.py X.Y.Z "<COMMIT_SHA>" --dir /path/to/downloads --rc-tag "vX.Y.Z-rc.N" --full
 ```
 
 ### Supported Flags
 
-- `--atr-revision <REVISION>`: Queries `https://releases.apache.org/api/release/manifest/reqsign/<version>/<rev>`, downloads missing `.tar.gz`, `.sha512`, and `.asc` files from `https://releases.apache.org/download/path/reqsign/<version>/`, checks exact byte lengths and `sha3-256` digests against the ATR manifest, verifies the Git RC tag signature, and performs deterministic archive reproduction.
-- `--rc-tag <vX.Y.Z-rc.N>`: Explicitly specifies the RC tag to verify when multiple RC tags exist or when checking offline; otherwise `verify.py` discovers `refs/tags/v<version>-rc.*` dereferencing to `<COMMIT_SHA>` via `git ls-remote`.
+- `--atr-revision <REVISION>` queries `https://releases.apache.org/api/release/manifest/reqsign/<version>/<rev>`, downloads missing `.tar.gz`, `.sha512`, and `.asc` files from `https://releases.apache.org/download/path/reqsign/<version>/`, checks exact byte lengths and `sha3-256` digests against the ATR manifest, and verifies the Git RC tag signature. It enables deterministic archive reproduction by default.
+- `--rc-tag <vX.Y.Z-rc.N>` selects the annotated RC tag to fetch and verify. With `--atr-revision` and no explicit tag, the script uses `git ls-remote` to find the highest-numbered RC tag for that version that points to `<COMMIT_SHA>`.
 - `--reproduce`: Rebuilds `apache-reqsign-<version>.tar.gz` in an isolated temporary clone of `<COMMIT_SHA>` (automatically enabled when `--atr-revision` is passed, or selectable explicitly for local directory checks).
 - `--repo-url <URL>`: Overrides the Git remote URL used for tag discovery and `--reproduce` (defaults to `https://github.com/apache/reqsign.git`).
 - `--dir <PATH>`: Reads candidate artifacts from `<PATH>` instead of the current working directory.
@@ -49,12 +49,10 @@ python3 verify.py X.Y.Z "<COMMIT_SHA>" --dir /path/to/downloads --full
 
 1. **ATR manifest integrity (`--atr-revision`)**: Confirms `apache-reqsign-X.Y.Z.tar.gz`, `.sha512`, and `.asc` match the exact byte size and `sha3-256` digest recorded by ATR for that revision.
 2. **Checksum**: Verifies the candidate `.sha512` file matches `apache-reqsign-X.Y.Z.tar.gz` and carries the expected filename.
-3. **Dual-signer OpenPGP verification**: Imports `https://downloads.apache.org/reqsign/KEYS` into an isolated temporary `GNUPGHOME` and requires `[GNUPG:] VALIDSIG` + `GOODSIG` (rejecting expired or revoked signatures even when `gpg` exits zero) for both:
-   - The detached `.asc` signature on `apache-reqsign-X.Y.Z.tar.gz` (signed by the project's automated release signing key provisioned by ASF Infra).
-   - The annotated Git RC tag `vX.Y.Z-rc.N` (signed by the release manager's personal `<id>@apache.org` key), verifying that the tag dereferences to `<COMMIT_SHA>`.
+3. **OpenPGP signatures.** The script imports `https://downloads.apache.org/reqsign/KEYS` into an isolated temporary `GNUPGHOME` and requires `[GNUPG:] VALIDSIG` and `GOODSIG` for the archive's detached `.asc` signature, rejecting expired or revoked signatures. With `--atr-revision` or `--rc-tag`, it also applies those signature checks to the annotated Git RC tag and verifies that the tag points to `<COMMIT_SHA>`. The project's automated release key signs the archive, and the release manager's personal ASF key signs the RC tag.
 4. **Cross-OS deterministic archive reproduction (`--reproduce` / `--atr-revision`)**: Reconstructs the archive using `git -c core.attributesFile=/dev/null -c tar.umask=0022 archive --format=tar --prefix=apache-reqsign-X.Y.Z/ <COMMIT_SHA>` framed with fixed RFC 1952 `zlib` headers (`OS=0xff`, `mtime=0`, `XFL=2`, level 9, matching [`scripts/compose_source.py`](../../../../scripts/compose_source.py)) and requires a bit-for-bit SHA-512 match against the ATR archive. Because `zlib` framing is fixed, reviewers reproduce identical bytes on both macOS and Linux.
 5. **Archive layout, PAX commit, and binary scan**: Checks the global PAX `comment` header equals `<COMMIT_SHA>`, enforces single root directory `apache-reqsign-X.Y.Z/` with no `..` path traversal, scans regular files for valid UTF-8 and absence of unexpected binary control bytes, and verifies `reqsign/Cargo.toml` `[package].version` equals `X.Y.Z`.
-6. **Legal files and ASF headers**: Checks root `LICENSE` and `NOTICE` are present and non-empty, runs `hawkeye --output-format json check` when `hawkeye` is installed, and scans `.rs`, `.py`, `.sh`, `.js`, `.jsx`, `.mjs`, `.css`, and `.mdx` files outside Hawkeye's selection for the ASF header.
+6. **Legal files and ASF headers.** The script checks that root `LICENSE` and `NOTICE` are present and non-empty, runs `hawkeye --output-format json check`, and scans `.rs`, `.py`, `.sh`, `.js`, `.jsx`, `.mjs`, `.css`, and `.mdx` files outside Hawkeye's selection for the ASF header.
 7. **Build, tests, and packaging**: Runs `cargo build --workspace` and `cargo test --workspace --all-features --no-fail-fast`, plus `--full` packaging and BoringSSL checks when requested.
 
 ## Manual Verification Fallback
