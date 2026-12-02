@@ -68,6 +68,21 @@ prepend it with `DefaultCredentialProvider::push_front`, and use
 `DefaultCredentialProvider::builder().no_env()` to remove both environment
 sources together.
 
+## Upgrading: domain ID precedence
+
+Earlier releases ignored `OS_USER_DOMAIN_ID` and `OS_PROJECT_DOMAIN_ID`. The
+environment provider now gives a non-empty ID precedence over the corresponding
+`OS_USER_DOMAIN_NAME` or `OS_PROJECT_DOMAIN_NAME`. If an ID and its name identify
+different domains, upgrading can change the authenticated user domain or project
+scope, or cause authentication to fail. Deployments that set only names keep
+their existing behavior; empty IDs are ignored.
+
+Before upgrading, check any configured domain IDs. Remove them to retain
+name-based selection, or ensure they identify the intended domains. When neither
+project domain variable is set, the project inherits the selected user domain,
+including its ID. An explicitly configured `KeystoneCredentialProvider` uses its
+own domain settings and does not read domain IDs from the environment.
+
 ## Swift TempURL
 
 TempURL presigning is separate from `X-Auth-Token` request signing. It uses the

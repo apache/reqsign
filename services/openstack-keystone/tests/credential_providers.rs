@@ -237,6 +237,41 @@ async fn keystone_provider_authenticates_and_returns_catalog() {
 }
 
 #[tokio::test]
+async fn keystone_provider_ignores_environment_domain_ids() -> Result<()> {
+    let mock = MockKeystone::scoped();
+    let ctx = Context::new()
+        .with_env(StaticEnv {
+            home_dir: None,
+            envs: envs([
+                ("OS_USER_DOMAIN_ID", "conflicting-user-domain-id"),
+                ("OS_PROJECT_DOMAIN_ID", "conflicting-project-domain-id"),
+            ]),
+        })
+        .with_http_send(mock.clone());
+
+    let credential = scoped_provider(AUTH_URL)
+        .with_user_domain_name("explicit-user-domain")
+        .with_project_domain_name("explicit-project-domain")
+        .provide_credential(&ctx)
+        .await?
+        .expect("credential must be present");
+
+    let body: serde_json::Value =
+        serde_json::from_slice(mock.last_request().body()).expect("auth request must be JSON");
+    assert_eq!(
+        body["auth"]["identity"]["password"]["user"]["domain"],
+        serde_json::json!({"name": "explicit-user-domain"})
+    );
+    assert_eq!(
+        body["auth"]["scope"]["project"]["domain"],
+        serde_json::json!({"name": "explicit-project-domain"})
+    );
+    assert_eq!(credential.token, SUBJECT_TOKEN);
+    assert_eq!(mock.request_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn keystone_provider_resolves_endpoints_across_service_entries() {
     let mock = MockKeystone {
         catalog: r#"[
