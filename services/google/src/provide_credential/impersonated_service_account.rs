@@ -97,11 +97,17 @@ impl ProvideCredential for ImpersonatedServiceAccountCredentialProvider {
         let endpoint = &self
             .impersonated_service_account
             .service_account_impersonation_url;
+        // String configuration uses space-separated scopes; IAM requires one scope per entry.
+        let scopes = self
+            .target_scope
+            .split_ascii_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
         let access_token = generate_access_token(
             ctx,
             endpoint,
             source_token.access_token(),
-            std::slice::from_ref(&self.target_scope),
+            &scopes,
             Some(&self.impersonated_service_account.delegates),
             Some(MAX_LIFETIME),
         )
