@@ -270,6 +270,103 @@ async fn exchanges_tagged_and_legacy_authorized_users() -> Result<()> {
 }
 
 #[tokio::test]
+async fn impersonation_splits_explicit_multiple_scopes() -> Result<()> {
+    let io = MockIo::new(user_source());
+    load_target(
+        &io.context(),
+        FileCredentialProvider::new(ADC_PATH).with_scope("scope-b scope-a"),
+    )
+    .await?;
+
+    let calls = io.calls.lock().unwrap();
+    let [Call::Read(adc), Call::Http(refresh), Call::Http(target)] = calls.as_slice() else {
+        panic!("expected ADC read, OAuth refresh and target IAM call: {calls:?}");
+    };
+    assert_eq!(adc, ADC_PATH);
+    assert_eq!(refresh.uri(), OAUTH_URL);
+    assert_iam_request(
+        target,
+        TARGET_IAM_URL,
+        "oauth-token",
+        json!({"scope": ["scope-b", "scope-a"], "delegates": DELEGATES, "lifetime": "3600s"}),
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn impersonation_splits_multiple_scopes_from_environment() -> Result<()> {
+    let io = MockIo::new(user_source());
+    let context = io.context().with_env(StaticEnv {
+        home_dir: None,
+        envs: HashMap::from([("GOOGLE_SCOPE".into(), "env-scope-a env-scope-b".into())]),
+    });
+    load_target(&context, FileCredentialProvider::new(ADC_PATH)).await?;
+
+    let calls = io.calls.lock().unwrap();
+    let [Call::Read(_), Call::Http(refresh), Call::Http(target)] = calls.as_slice() else {
+        panic!("expected ADC read, OAuth refresh and target IAM call: {calls:?}");
+    };
+    assert_eq!(refresh.uri(), OAUTH_URL);
+    assert_iam_request(
+        target,
+        TARGET_IAM_URL,
+        "oauth-token",
+        json!({"scope": ["env-scope-a", "env-scope-b"], "delegates": DELEGATES, "lifetime": "3600s"}),
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn impersonation_ignores_extra_spaces_between_scopes() -> Result<()> {
+    for scope in ["  scope-a   scope-b  ", " scope-a    scope-b"] {
+        let io = MockIo::new(user_source());
+        load_target(
+            &io.context(),
+            FileCredentialProvider::new(ADC_PATH).with_scope(scope),
+        )
+        .await?;
+
+        let calls = io.calls.lock().unwrap();
+        let [Call::Read(_), Call::Http(_), Call::Http(target)] = calls.as_slice() else {
+            panic!("expected ADC read, OAuth refresh and target IAM call: {calls:?}");
+        };
+        assert_iam_request(
+            target,
+            TARGET_IAM_URL,
+            "oauth-token",
+            json!({"scope": ["scope-a", "scope-b"], "delegates": DELEGATES, "lifetime": "3600s"}),
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn impersonation_explicit_multiple_scopes_override_environment() -> Result<()> {
+    let io = MockIo::new(user_source());
+    let context = io.context().with_env(StaticEnv {
+        home_dir: None,
+        envs: HashMap::from([("GOOGLE_SCOPE".into(), "env-scope-a env-scope-b".into())]),
+    });
+    load_target(
+        &context,
+        FileCredentialProvider::new(ADC_PATH).with_scope("scope-a scope-b"),
+    )
+    .await?;
+
+    let calls = io.calls.lock().unwrap();
+    let [Call::Read(_), Call::Http(_), Call::Http(target)] = calls.as_slice() else {
+        panic!("expected ADC read, OAuth refresh and target IAM call: {calls:?}");
+    };
+    assert_iam_request(
+        target,
+        TARGET_IAM_URL,
+        "oauth-token",
+        json!({"scope": ["scope-a", "scope-b"], "delegates": DELEGATES, "lifetime": "3600s"}),
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn exchanges_service_account_assertion_with_iam_scope() -> Result<()> {
     let io = MockIo::new(json!({
         "type": "service_account",

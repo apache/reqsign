@@ -1035,11 +1035,16 @@ impl ExternalAccountCredentialProvider {
             lifetime.min(MAX_LIFETIME)
         };
 
+        // Split only at the IAM boundary; STS accepts the configured scope string directly.
+        let scopes = scope
+            .split_ascii_whitespace()
+            .map(str::to_string)
+            .collect::<Vec<_>>();
         generate_access_token(
             ctx,
             url,
             access_token,
-            &[scope],
+            &scopes,
             self.config.delegates.as_deref(),
             Some(lifetime),
         )
@@ -1824,6 +1829,113 @@ mod tests {
             Some([business_scope.to_string()].as_slice()),
             "generateAccessToken must request the caller's business scope"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_external_account_impersonation_splits_multiple_scopes() -> Result<()> {
+        let impersonation_url = "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/sa@example.com:generateAccessToken";
+        let cases = [
+            (Some("scope-b scope-a"), None, ["scope-b", "scope-a"]),
+            (
+                None,
+                Some("env-scope-a env-scope-b"),
+                ["env-scope-a", "env-scope-b"],
+            ),
+            (Some("  scope-a   scope-b  "), None, ["scope-a", "scope-b"]),
+            (
+                None,
+                Some("  env-scope-a   env-scope-b  "),
+                ["env-scope-a", "env-scope-b"],
+            ),
+            (
+                Some("scope-a scope-b"),
+                Some("env-scope-a env-scope-b"),
+                ["scope-a", "scope-b"],
+            ),
+        ];
+        for (explicit_scope, env_scope, expected_scopes) in cases {
+            let config = ExternalAccountConfig::new(
+                "aud",
+                "urn:ietf:params:oauth:token-type:jwt",
+                "https://sts.googleapis.com/v1/token",
+            )
+            .with_service_account_impersonation_url(impersonation_url);
+            let mut provider =
+                ExternalAccountCredentialProvider::from_subject_token(config, "test-oidc");
+            if let Some(scope) = explicit_scope {
+                provider = provider.with_scope(scope);
+            }
+            let mut env = MockEnv::default();
+            if let Some(scope) = env_scope {
+                env = env.with_var(crate::constants::GOOGLE_SCOPE, scope);
+            }
+            let http = CaptureStsAndImpersonateHttpSend::default();
+            let ctx = crate::test_context()
+                .with_env(env)
+                .with_http_send(http.clone());
+            let credential = provider
+                .provide_credential(&ctx)
+                .await?
+                .expect("credential must exist");
+            assert_eq!(credential.signer_email(), Some("sa@example.com"));
+            assert_eq!(
+                credential.token().expect("target token").access_token(),
+                "impersonated-token"
+            );
+            assert_eq!(
+                http.sts_scope.lock().expect("lock").as_deref(),
+                Some(IAM_SCOPE),
+                "STS must request only the IAM scope before impersonation"
+            );
+            let expected_scopes = expected_scopes.map(String::from);
+            assert_eq!(
+                http.impersonation_scopes.lock().expect("lock").as_deref(),
+                Some(expected_scopes.as_slice()),
+                "IAM must receive separate scopes for explicit={explicit_scope:?}, env={env_scope:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn test_external_account_without_impersonation_preserves_scope_string() -> Result<()> {
+        for scope in ["scope-b scope-a", "  scope-a   scope-b  "] {
+            for from_environment in [false, true] {
+                let config = ExternalAccountConfig::new(
+                    "aud",
+                    "urn:ietf:params:oauth:token-type:jwt",
+                    "https://sts.googleapis.com/v1/token",
+                );
+                let mut provider =
+                    ExternalAccountCredentialProvider::from_subject_token(config, "test-oidc");
+                let mut env = MockEnv::default();
+                if from_environment {
+                    env = env.with_var(crate::constants::GOOGLE_SCOPE, scope);
+                } else {
+                    provider = provider.with_scope(scope);
+                }
+                let http = CaptureStsAndImpersonateHttpSend::default();
+                let ctx = crate::test_context()
+                    .with_env(env)
+                    .with_http_send(http.clone());
+                let credential = provider
+                    .provide_credential(&ctx)
+                    .await?
+                    .expect("credential must exist");
+                assert_eq!(credential.signer_email(), None);
+                assert_eq!(
+                    credential.token().expect("STS token").access_token(),
+                    "sts-token"
+                );
+                assert_eq!(
+                    http.sts_scope.lock().expect("lock").as_deref(),
+                    Some(scope),
+                    "STS must preserve the configured scope string without impersonation"
+                );
+                assert!(http.impersonation_scopes.lock().expect("lock").is_none());
+            }
+        }
         Ok(())
     }
 
