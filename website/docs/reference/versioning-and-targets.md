@@ -86,7 +86,7 @@ providers. The shared
 `reqsign-oauth2` crate and the `oauth2` facade feature are checked in the same
 subset. Cloudflare and Vercel environment, static, and header signing work
 without a JavaScript clock. Baidu Netdisk static query signing needs no
-JavaScript clock. Its refresh provider uses the host clock to track expiration. Seafile signing also needs no JavaScript clock. Koofr signing
+JavaScript clock. Seafile signing also needs no JavaScript clock. Koofr signing
 needs no JavaScript clock. GitHub environment, static, and anonymous signing
 work without a JavaScript clock; GitHub CLI discovery needs a
 `CommandExecute` adapter and is unavailable in bare WASM runtimes. Yandex Disk

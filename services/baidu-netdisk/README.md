@@ -39,30 +39,10 @@ URLs and any logs that include the URI as secret-bearing material.
 
 ## Credentials
 
-Use `StaticCredentialProvider` for an access token obtained by the caller.
-For automatic renewal, supply the application's AppKey, SecretKey and a
-refresh token from Baidu's authorization flow.
-
-```rust
-use reqsign_baidu_netdisk::{RefreshCredentialProvider, RequestSigner};
-use reqsign_core::Signer;
-
-// ctx is a Context with an HttpSend transport.
-let provider = RefreshCredentialProvider::new(client_id, client_secret, refresh_token)?;
-let signer = Signer::new(ctx, provider, RequestSigner);
-```
-
-The first request exchanges the refresh token. Subsequent requests reuse the
-cached access token until it is within two minutes of expiration. Provider
-clones serialize exchanges and share the latest refresh token in memory.
-Keep one provider per grant. After rotation, restarting with the original
-token requires a new authorization. Applications that persist grants across
-restarts can manage the exchange themselves and supply a static access token.
-
-The [Baidu Netdisk refresh endpoint](https://github.com/baidu-netdisk/mcp/blob/main/src/baidu-netdisk/openapi_client/api/auth_api.py#L235-L289) carries secrets in its query string. Use an HTTP
-transport that keeps request URIs private and does not replay the exchange.
-If the exchange is cancelled or no replacement token can be recovered,
-obtain a new grant.
+Supply an access token with `StaticCredentialProvider`, or pass the AppKey,
+SecretKey, and refresh token to `RefreshCredentialProvider` for automatic
+renewal. The provider keeps the rotated refresh token only in memory.
+See the [Baidu Netdisk refresh example](https://reqsign.apache.org/docs/providers/baidu-netdisk/#credentials).
 
 ## Request ownership
 

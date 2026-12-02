@@ -71,17 +71,15 @@ let provider = baidu_netdisk::RefreshCredentialProvider::new(client_id, client_s
 let signer = Signer::new(default_context(), provider, baidu_netdisk::RequestSigner);
 ```
 
-The first request exchanges the refresh token. Subsequent requests reuse the
-cached access token until it is within two minutes of expiration. Provider
-clones serialize exchanges and share the latest refresh token in memory.
-Keep one provider per grant. After rotation, restarting with the original
-token requires a new authorization. Applications that persist grants across
-restarts can manage the exchange themselves and supply a static access token.
+The signer exchanges the refresh token on first use and renews the access token
+on demand within two minutes of expiry. Use one provider per grant. Its clones
+share the latest refresh token in memory. After rotation, a restart requires
+a new grant. Applications that persist grants can manage the exchange and
+supply the access token through `StaticCredentialProvider`.
 
-Baidu's refresh request carries secrets in its query string. Use an HTTP
-transport that keeps request URIs private and does not replay the exchange.
-If the exchange is cancelled or no replacement token can be recovered,
-obtain a new grant.
+The refresh request URI contains the client secret and single-use token.
+Keep the URI out of logs and disable transport retries for this request.
+If the response is lost, obtain a new grant.
 
 The caller owns the API host, method, path, other query parameters, headers
 (including `User-Agent`), and request body. Do not forward a signed request to

@@ -246,13 +246,8 @@ callback. After a successful exchange, restarting with the initially configured
 token may require a fresh authorized grant, or an application that manages and
 persists its own exchange and supplies an access token.
 
-Baidu Netdisk sends its explicit client credentials and single-use refresh
-token in the query of the first-party HTTPS token endpoint. HTTP transports
-must protect the request URI and avoid replaying the exchange. Provider
-clones serialize exchanges and retain the replacement only in memory.
-Dispatch consumes the previous token locally, including on cancellation or
-transport failure. A usable replacement in a successful response is retained
-even when the access token or expiry cannot be used.
+Baidu Netdisk sends the client secret and single-use refresh token in the query
+of its HTTPS token endpoint. The provider keeps the rotated token only in memory.
 
 OneDrive follows Microsoft's client types: a public-client exchange sends no
 client secret, while a confidential client sends its secret as an RFC 6749 form
