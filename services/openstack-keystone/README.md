@@ -17,8 +17,13 @@ authentication; it makes no Keystone request. When it is set, `OS_AUTH_URL`,
 ignored, so password authentication still works.
 
 Without `OS_AUTH_TOKEN`, the default chain reads `OS_AUTH_URL`, `OS_USERNAME`,
-and `OS_PASSWORD`, plus the optional `OS_USER_DOMAIN_NAME`, `OS_PROJECT_NAME`,
-and `OS_PROJECT_DOMAIN_NAME`.
+and `OS_PASSWORD`, plus the optional `OS_USER_DOMAIN_NAME`, `OS_USER_DOMAIN_ID`,
+`OS_PROJECT_NAME`, `OS_PROJECT_DOMAIN_NAME`, and `OS_PROJECT_DOMAIN_ID`.
+A non-empty domain ID takes precedence over its corresponding name. Without an
+explicit project domain, the project inherits the selected user domain; without
+a user domain, the name defaults to `Default`. Empty domain IDs are ignored.
+Explicit providers expose the same choices through `with_user_domain_id` and
+`with_project_domain_id`, alongside the existing name setters.
 
 A pre-issued token has no service catalog. When `OS_STORAGE_URL` is also set,
 the provider exposes it as the public `object-store` endpoint; otherwise the
@@ -80,7 +85,7 @@ signer.sign(&mut req, None).await?;
 
 The default chain reads `OS_AUTH_TOKEN` first, or `OS_AUTH_URL`, `OS_USERNAME`,
 and `OS_PASSWORD` for password authentication, plus the optional
-`OS_USER_DOMAIN_NAME`, `OS_PROJECT_NAME`, and `OS_PROJECT_DOMAIN_NAME`. Use
+domain and project settings described in [Credential Sources](#credential-sources). Use
 `KeystoneCredentialProvider` or `StaticCredentialProvider` directly with
 `Signer`, or prepend one with `DefaultCredentialProvider::push_front`, for
 explicit credentials. `Credential::endpoint_in_region` looks up a service
