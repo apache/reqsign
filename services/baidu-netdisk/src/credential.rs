@@ -47,13 +47,13 @@ impl Credential {
     }
 
     /// Set the absolute expiration of this access token.
-    pub(crate) fn with_expires_at(mut self, expires_at: Timestamp) -> Self {
+    pub fn with_expires_at(mut self, expires_at: Timestamp) -> Self {
         self.expires_at = Some(expires_at);
         self
     }
 
     /// Return the absolute expiration, if known.
-    pub(crate) fn expires_at(&self) -> Option<Timestamp> {
+    pub fn expires_at(&self) -> Option<Timestamp> {
         self.expires_at
     }
 }
