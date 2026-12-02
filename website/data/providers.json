@@ -1754,8 +1754,8 @@
       "id": "baidu-netdisk",
       "display_name": "Baidu Netdisk",
       "family": "Baidu",
-      "blurb": "Static access-token query signing for the Baidu Netdisk Open Platform.",
-      "service_scope": "Baidu Netdisk Open Platform xpan API requests authenticated with an access_token query parameter; OAuth refresh, paths, storage operations, headers, and business requests remain caller-owned.",
+      "blurb": "Access-token query signing and OAuth token refresh for the Baidu Netdisk Open Platform.",
+      "service_scope": "Baidu Netdisk Open Platform xpan API requests authenticated with an access_token query parameter; paths, storage operations, headers, and business requests remain caller-owned.",
       "signing_schemes": [
         "Baidu Netdisk access_token query parameter"
       ],
@@ -1776,7 +1776,7 @@
       "request_auth": {
         "header": false,
         "query": true,
-        "notes": "Removes existing access_token parameters and appends one form-encoded access_token query parameter while preserving unrelated wire query bytes and all headers. expires_in is rejected; OAuth refresh and persistence stay with the caller."
+        "notes": "Removes existing access_token parameters and appends one form-encoded access_token query parameter while preserving unrelated wire query bytes and all headers. expires_in is rejected."
       },
       "credential_granting": [],
       "wasm": {
@@ -1785,7 +1785,7 @@
       },
       "integration_tests": {
         "level": "mock",
-        "notes": "Static credential loading, query encoding and preservation, re-signing, atomic failures, and Debug redaction are asserted with synthetic credentials; no live Baidu API is used.",
+        "notes": "Refresh-token rotation, expiry, static credential loading, query encoding and preservation, re-signing, atomic failures, and Debug redaction are asserted with synthetic credentials; no live Baidu API is used.",
         "refs": [
           "services/baidu-netdisk/tests"
         ]
@@ -1793,12 +1793,17 @@
       "source_refs": [
         "services/baidu-netdisk"
       ],
-      "last_verified": "2026-11-22",
+      "last_verified": "2026-12-02",
       "explicit_sources": [
         {
           "id": "static",
           "label": "Static access token",
           "provider": "StaticCredentialProvider"
+        },
+        {
+          "id": "refresh",
+          "label": "Single-use refresh token",
+          "provider": "RefreshCredentialProvider"
         }
       ],
       "credential_provider_crate": "reqsign-baidu-netdisk"

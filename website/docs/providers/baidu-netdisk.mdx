@@ -1,6 +1,6 @@
 ---
 title: Baidu Netdisk
-description: Static access-token query signing for the Baidu Netdisk Open Platform.
+description: Access-token query signing and OAuth token refresh for the Baidu Netdisk Open Platform.
 ---
 
 {/*
@@ -60,21 +60,28 @@ empty values, literal `+` characters, and all headers are preserved.
 
 ## Credentials
 
-`StaticCredentialProvider` accepts a token that the caller already obtained
-through Baidu's Open Platform authorization flow. Reqsign does not read an
-environment variable, a well-known credential file, or an OAuth token endpoint
-for Baidu Netdisk. OAuth refresh, single-use refresh-token rotation, and token
-persistence stay with the caller and are not implemented by this crate.
+Use `StaticCredentialProvider` for an access token obtained by the caller.
+For automatic renewal, supply the application's AppKey, SecretKey and a
+refresh token from Baidu's authorization flow.
 
-The token is a secret. `Debug` output for credentials and the static provider
-never contains it. Because the token appears in the request URI, treat signed
-URLs and any logs or error output that include the URI as secret-bearing
-material.
+```rust
+use reqsign::{Signer, baidu_netdisk, default_context};
 
-A token has no tracked expiry in this crate and is reused for the lifetime of
-the `Signer`. Replace the credential provider or create a new signer to use a
-different token. Query authentication has no separate presign lifetime here,
-so signing rejects `expires_in`.
+let provider = baidu_netdisk::RefreshCredentialProvider::new(client_id, client_secret, refresh_token)?;
+let signer = Signer::new(default_context(), provider, baidu_netdisk::RequestSigner);
+```
+
+The first request exchanges the refresh token. Subsequent requests reuse the
+cached access token until it is within two minutes of expiration. Provider
+clones serialize exchanges and share the latest refresh token in memory.
+Keep one provider per grant. After rotation, restarting with the original
+token requires a new authorization. Applications that persist grants across
+restarts can manage the exchange themselves and supply a static access token.
+
+Baidu's refresh request carries secrets in its query string. Use an HTTP
+transport that keeps request URIs private and does not replay the exchange.
+If the exchange is cancelled or no replacement token can be recovered,
+obtain a new grant.
 
 The caller owns the API host, method, path, other query parameters, headers
 (including `User-Agent`), and request body. Do not forward a signed request to

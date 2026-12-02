@@ -17,8 +17,9 @@
 
 #![cfg(target_arch = "wasm32")]
 
-use reqsign_baidu_netdisk::{RequestSigner, StaticCredentialProvider};
-use reqsign_core::{Context, Signer};
+use bytes::Bytes;
+use reqsign_baidu_netdisk::{RefreshCredentialProvider, RequestSigner, StaticCredentialProvider};
+use reqsign_core::{Context, HttpSend, Result, Signer, SigningCredential};
 use wasm_bindgen_test::*;
 
 #[wasm_bindgen_test]
@@ -45,4 +46,28 @@ async fn static_token_signs_without_a_clock() {
         "https://pan.baidu.com/rest/2.0/xpan/file?method=list&dir=%2Fapps%2FMyApp&access_token=fabricated-token",
         parts.uri.to_string()
     );
+}
+
+#[derive(Debug)]
+struct TokenEndpoint;
+
+impl HttpSend for TokenEndpoint {
+    async fn http_send(&self, _: http::Request<Bytes>) -> Result<http::Response<Bytes>> {
+        Ok(http::Response::new(Bytes::from_static(
+            br#"{"refresh_token":"next","access_token":"access","expires_in":3600}"#,
+        )))
+    }
+}
+
+#[wasm_bindgen_test]
+async fn refreshed_access_token_uses_host_clock() {
+    let signer = Signer::new(
+        Context::new().with_http_send(TokenEndpoint),
+        RefreshCredentialProvider::new("id", "secret", "initial").unwrap(),
+        RequestSigner,
+    );
+    let credential = signer.credential_for(None).await.unwrap();
+    assert_eq!(credential.access_token(), "access");
+    assert!(credential.expires_at().is_some());
+    assert!(credential.is_valid());
 }

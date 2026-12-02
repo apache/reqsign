@@ -32,8 +32,8 @@ pub type DefaultSigner = Signer<Credential>;
 ///
 /// The signer adds the form-encoded `access_token` query parameter to each
 /// request and removes any existing `access_token` parameter first. Other
-/// query parameters and all headers are preserved. OAuth refresh and token
-/// persistence stay with the caller.
+/// query parameters and all headers are preserved. For automatic renewal, pass
+/// [`RefreshCredentialProvider`] and [`RequestSigner`] to [`Signer::new`].
 ///
 /// # Example
 ///

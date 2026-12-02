@@ -101,7 +101,7 @@ need no JavaScript clock.
 
 Yandex Disk static credentials without an expiry and header signing need no
 JavaScript clock; expiring Yandex Disk credentials read it. Baidu Netdisk static
-query signing also needs no JavaScript clock. Seafile signing also needs no
+query signing also needs no JavaScript clock. Its refresh provider requires one. Seafile signing also needs no
 JavaScript clock. Koofr signing needs no JavaScript clock and ignores
 `expires_in`. HTTP Message Signatures signing needs a JavaScript clock and
 therefore a wasm-bindgen host.

@@ -4,8 +4,8 @@ Baidu Netdisk Open Platform access-token credentials and request signing for
 Reqsign.
 
 Baidu Netdisk's xpan APIs authenticate requests with an `access_token` query
-parameter. This crate holds the token, supplies it through a static provider,
-and signs request heads by appending the form-encoded query parameter.
+parameter. Supply a static access token or let the provider obtain one by
+exchanging a refresh token.
 
 ## Usage
 
@@ -39,16 +39,30 @@ URLs and any logs that include the URI as secret-bearing material.
 
 ## Credentials
 
-`StaticCredentialProvider` accepts a token that the caller already obtained
-through Baidu's Open Platform authorization flow. This crate does not read an
-environment variable, a well-known credential file, or an OAuth token endpoint.
-It also does not implement OAuth refresh, single-use refresh-token rotation, or
-token persistence; those stay with the caller.
+Use `StaticCredentialProvider` for an access token obtained by the caller.
+For automatic renewal, supply the application's AppKey, SecretKey and a
+refresh token from Baidu's authorization flow.
 
-An empty token is rejected before it enters the signer's credential cache. The
-token has no tracked expiry in this crate, so it is reused for the lifetime of
-the `Signer`. Replace the credential provider or create a new signer to use a
-different token.
+```rust
+use reqsign_baidu_netdisk::{RefreshCredentialProvider, RequestSigner};
+use reqsign_core::Signer;
+
+// ctx is a Context with an HttpSend transport.
+let provider = RefreshCredentialProvider::new(client_id, client_secret, refresh_token)?;
+let signer = Signer::new(ctx, provider, RequestSigner);
+```
+
+The first request exchanges the refresh token. Subsequent requests reuse the
+cached access token until it is within two minutes of expiration. Provider
+clones serialize exchanges and share the latest refresh token in memory.
+Keep one provider per grant. After rotation, restarting with the original
+token requires a new authorization. Applications that persist grants across
+restarts can manage the exchange themselves and supply a static access token.
+
+The [Baidu Netdisk refresh endpoint](https://github.com/baidu-netdisk/mcp/blob/main/src/baidu-netdisk/openapi_client/api/auth_api.py#L235-L289) carries secrets in its query string. Use an HTTP
+transport that keeps request URIs private and does not replay the exchange.
+If the exchange is cancelled or no replacement token can be recovered,
+obtain a new grant.
 
 ## Request ownership
 
@@ -62,9 +76,9 @@ leaving stale authentication parameters.
 Query authentication has no separate presign lifetime here, so signing rejects
 `expires_in`. Do not forward a signed request to an unrelated host.
 
-`Debug` output for credentials and the static provider never contains the
-token. On `wasm32-unknown-unknown`, static credentials and query signing need no
-JavaScript clock.
+`Debug` output for credentials and providers never contains the
+token. On `wasm32-unknown-unknown`, signing with a static token needs no clock.
+Refreshing and signing with an expiring credential use the host clock.
 
 ## License
 

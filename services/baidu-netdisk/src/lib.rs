@@ -18,22 +18,14 @@
 //! Baidu Netdisk Open Platform access-token credentials and request signing.
 //!
 //! Baidu Netdisk's xpan APIs authenticate requests with an `access_token`
-//! query parameter. [`Credential`] holds the token,
-//! [`StaticCredentialProvider`] supplies an explicitly configured token, and
-//! [`RequestSigner`] adds the form-encoded parameter to the request URI.
+//! query parameter. [`RequestSigner`] adds the form-encoded token to the URI.
 //!
-//! ## Credential discovery
-//!
-//! This crate does not read an environment variable, well-known credential
-//! file, or OAuth token endpoint for Baidu Netdisk. The caller obtains an
-//! access token through Baidu's Open Platform authorization flow and supplies
-//! it explicitly. OAuth refresh, single-use refresh-token rotation, and token
-//! persistence stay with the caller and are not part of this crate.
-//!
-//! The token is a secret. `Debug` output for [`Credential`] and
-//! [`StaticCredentialProvider`] never contains it. A token without an expiry
-//! is reused for the lifetime of the [`reqsign_core::Signer`]. Replacing the
-//! signer's credential provider starts a new cache.
+//! [`StaticCredentialProvider`] supplies an explicit access token with no
+//! tracked expiry. [`RefreshCredentialProvider`] exchanges an AppKey,
+//! SecretKey, and single-use refresh token at Baidu's token endpoint. The
+//! [`reqsign_core::Signer`] caches the resulting access token and refreshes
+//! it on demand within two minutes of expiry. Rotated refresh tokens are
+//! retained in memory for the lifetime of the provider and its clones.
 //!
 //! ## Request ownership
 //!
@@ -83,7 +75,7 @@ mod credential;
 pub use credential::Credential;
 
 mod provide_credential;
-pub use provide_credential::StaticCredentialProvider;
+pub use provide_credential::{RefreshCredentialProvider, StaticCredentialProvider};
 
 mod sign_request;
 pub use sign_request::RequestSigner;
