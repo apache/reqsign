@@ -187,10 +187,12 @@ pub(crate) mod keystone_v3 {
         pub(crate) domain: Domain,
     }
 
-    /// Domain identifier.
-    #[derive(Serialize)]
-    pub(crate) struct Domain {
-        pub(crate) name: String,
+    /// Keystone accepts exactly one domain identifier, either an ID or a name.
+    #[derive(Clone, Serialize)]
+    #[serde(rename_all = "snake_case")]
+    pub(crate) enum Domain {
+        Id(String),
+        Name(String),
     }
 
     /// Scope for the token (project-scoped).

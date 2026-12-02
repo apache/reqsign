@@ -33,8 +33,10 @@ pub struct KeystoneCredentialProvider {
     username: String,
     password: String,
     user_domain_name: String,
+    user_domain_id: Option<String>,
     project_name: Option<String>,
     project_domain_name: Option<String>,
+    project_domain_id: Option<String>,
 }
 
 impl KeystoneCredentialProvider {
@@ -47,8 +49,10 @@ impl KeystoneCredentialProvider {
             username: String::new(),
             password: String::new(),
             user_domain_name: "Default".to_string(),
+            user_domain_id: None,
             project_name: None,
             project_domain_name: None,
+            project_domain_id: None,
         }
     }
 
@@ -64,9 +68,18 @@ impl KeystoneCredentialProvider {
         self
     }
 
-    /// Set the user domain name.
+    /// Set the user domain name, used when no non-empty domain ID is configured.
     pub fn with_user_domain_name(mut self, domain_name: impl Into<String>) -> Self {
         self.user_domain_name = domain_name.into();
+        self
+    }
+
+    /// Set the user domain ID, taking precedence over the user domain name.
+    ///
+    /// An empty ID is ignored. If no project domain is configured, the project
+    /// inherits this domain ID instead of the user domain name.
+    pub fn with_user_domain_id(mut self, domain_id: impl Into<String>) -> Self {
+        self.user_domain_id = Some(domain_id.into()).filter(|id| !id.is_empty());
         self
     }
 
@@ -76,24 +89,35 @@ impl KeystoneCredentialProvider {
         self
     }
 
-    /// Set the project domain name.
+    /// Set the project domain name, used when no non-empty project domain ID is configured.
     pub fn with_project_domain_name(mut self, domain_name: impl Into<String>) -> Self {
         self.project_domain_name = Some(domain_name.into());
         self
     }
 
+    /// Set the project domain ID, taking precedence over the project domain name.
+    ///
+    /// An empty ID is ignored. This setting only applies to project-scoped tokens.
+    pub fn with_project_domain_id(mut self, domain_id: impl Into<String>) -> Self {
+        self.project_domain_id = Some(domain_id.into()).filter(|id| !id.is_empty());
+        self
+    }
+
     fn build_auth_request(&self) -> keystone_v3::AuthRequest {
+        let user_domain = match &self.user_domain_id {
+            Some(id) => keystone_v3::Domain::Id(id.clone()),
+            None => keystone_v3::Domain::Name(self.user_domain_name.clone()),
+        };
         let scope = self
             .project_name
             .as_ref()
             .map(|project_name| keystone_v3::Scope {
                 project: keystone_v3::Project {
                     name: project_name.clone(),
-                    domain: keystone_v3::Domain {
-                        name: self
-                            .project_domain_name
-                            .clone()
-                            .unwrap_or_else(|| self.user_domain_name.clone()),
+                    domain: match (&self.project_domain_id, &self.project_domain_name) {
+                        (Some(id), _) => keystone_v3::Domain::Id(id.clone()),
+                        (None, Some(name)) => keystone_v3::Domain::Name(name.clone()),
+                        (None, None) => user_domain.clone(),
                     },
                 },
             });
@@ -106,9 +130,7 @@ impl KeystoneCredentialProvider {
                         user: keystone_v3::User {
                             name: self.username.clone(),
                             password: self.password.clone(),
-                            domain: keystone_v3::Domain {
-                                name: self.user_domain_name.clone(),
-                            },
+                            domain: user_domain,
                         },
                     },
                 },

@@ -33,8 +33,10 @@ pub(crate) const OS_STORAGE_URL: &str = "OS_STORAGE_URL";
 pub(crate) const OS_USERNAME: &str = "OS_USERNAME";
 pub(crate) const OS_PASSWORD: &str = "OS_PASSWORD";
 pub(crate) const OS_USER_DOMAIN_NAME: &str = "OS_USER_DOMAIN_NAME";
+pub(crate) const OS_USER_DOMAIN_ID: &str = "OS_USER_DOMAIN_ID";
 pub(crate) const OS_PROJECT_NAME: &str = "OS_PROJECT_NAME";
 pub(crate) const OS_PROJECT_DOMAIN_NAME: &str = "OS_PROJECT_DOMAIN_NAME";
+pub(crate) const OS_PROJECT_DOMAIN_ID: &str = "OS_PROJECT_DOMAIN_ID";
 
 /// Credential provider that reads OpenStack credentials from environment variables.
 ///
@@ -60,8 +62,13 @@ pub(crate) const OS_PROJECT_DOMAIN_NAME: &str = "OS_PROJECT_DOMAIN_NAME";
 ///
 /// Optional:
 /// - `OS_USER_DOMAIN_NAME` — User domain name (defaults to "Default")
+/// - `OS_USER_DOMAIN_ID` — User domain ID (takes precedence over the name)
 /// - `OS_PROJECT_NAME` — Project name for scoped tokens
-/// - `OS_PROJECT_DOMAIN_NAME` — Project domain name (defaults to user domain)
+/// - `OS_PROJECT_DOMAIN_NAME` — Project domain name
+/// - `OS_PROJECT_DOMAIN_ID` — Project domain ID (takes precedence over the name)
+///
+/// Empty domain IDs are ignored. If neither project domain variable is set,
+/// the project inherits the selected user domain.
 #[derive(Debug, Default)]
 pub struct EnvCredentialProvider;
 
@@ -132,10 +139,6 @@ impl ProvideCredential for EnvCredentialProvider {
             .env_var(OS_USER_DOMAIN_NAME)
             .unwrap_or_else(|| "Default".to_string());
 
-        let project_domain_name = ctx
-            .env_var(OS_PROJECT_DOMAIN_NAME)
-            .unwrap_or_else(|| domain_name.clone());
-
         debug!("loaded OpenStack credentials from environment for user: {username}");
 
         let mut provider = KeystoneCredentialProvider::new(&auth_url)
@@ -143,11 +146,18 @@ impl ProvideCredential for EnvCredentialProvider {
             .with_password(&password)
             .with_user_domain_name(&domain_name);
 
+        if let Some(domain_id) = ctx.env_var(OS_USER_DOMAIN_ID) {
+            provider = provider.with_user_domain_id(domain_id);
+        }
+        if let Some(domain_name) = ctx.env_var(OS_PROJECT_DOMAIN_NAME) {
+            provider = provider.with_project_domain_name(domain_name);
+        }
+        if let Some(domain_id) = ctx.env_var(OS_PROJECT_DOMAIN_ID) {
+            provider = provider.with_project_domain_id(domain_id);
+        }
         if let Some(project_name) = ctx.env_var(OS_PROJECT_NAME) {
             if !project_name.is_empty() {
-                provider = provider
-                    .with_project_name(&project_name)
-                    .with_project_domain_name(&project_domain_name);
+                provider = provider.with_project_name(project_name);
             }
         }
 

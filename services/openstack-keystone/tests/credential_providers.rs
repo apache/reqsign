@@ -237,6 +237,41 @@ async fn keystone_provider_authenticates_and_returns_catalog() {
 }
 
 #[tokio::test]
+async fn keystone_provider_ignores_environment_domain_ids() -> Result<()> {
+    let mock = MockKeystone::scoped();
+    let ctx = Context::new()
+        .with_env(StaticEnv {
+            home_dir: None,
+            envs: envs([
+                ("OS_USER_DOMAIN_ID", "conflicting-user-domain-id"),
+                ("OS_PROJECT_DOMAIN_ID", "conflicting-project-domain-id"),
+            ]),
+        })
+        .with_http_send(mock.clone());
+
+    let credential = scoped_provider(AUTH_URL)
+        .with_user_domain_name("explicit-user-domain")
+        .with_project_domain_name("explicit-project-domain")
+        .provide_credential(&ctx)
+        .await?
+        .expect("credential must be present");
+
+    let body: serde_json::Value =
+        serde_json::from_slice(mock.last_request().body()).expect("auth request must be JSON");
+    assert_eq!(
+        body["auth"]["identity"]["password"]["user"]["domain"],
+        serde_json::json!({"name": "explicit-user-domain"})
+    );
+    assert_eq!(
+        body["auth"]["scope"]["project"]["domain"],
+        serde_json::json!({"name": "explicit-project-domain"})
+    );
+    assert_eq!(credential.token, SUBJECT_TOKEN);
+    assert_eq!(mock.request_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn keystone_provider_resolves_endpoints_across_service_entries() {
     let mock = MockKeystone {
         catalog: r#"[
@@ -439,6 +474,187 @@ async fn env_provider_defaults_to_the_default_domain() {
         body["auth"]["scope"].is_null(),
         "without OS_PROJECT_NAME the token stays unscoped"
     );
+}
+
+#[tokio::test]
+async fn keystone_provider_serializes_domain_ids_without_names() -> Result<()> {
+    let mock = MockKeystone::scoped();
+    let ctx = Context::new().with_http_send(mock.clone());
+    let credential = scoped_provider(AUTH_URL)
+        .with_user_domain_id("user-domain-id")
+        .with_project_domain_id("project-domain-id")
+        // IDs remain authoritative regardless of setter order.
+        .with_user_domain_name("ignored-user-name")
+        .with_project_domain_name("ignored-project-name")
+        .provide_credential(&ctx)
+        .await?
+        .expect("credential must be present");
+
+    let body: serde_json::Value =
+        serde_json::from_slice(mock.last_request().body()).expect("auth request must be JSON");
+    assert_eq!(
+        body["auth"]["identity"]["password"]["user"]["domain"],
+        serde_json::json!({"id": "user-domain-id"})
+    );
+    assert_eq!(
+        body["auth"]["scope"]["project"]["domain"],
+        serde_json::json!({"id": "project-domain-id"})
+    );
+    assert_eq!(credential.token, SUBJECT_TOKEN);
+    assert_eq!(
+        credential.endpoint("object-store", "public"),
+        Some(SWIFT_PUBLIC_URL)
+    );
+    assert_eq!(mock.request_count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn keystone_provider_inherits_the_selected_user_domain() -> Result<()> {
+    for project_domain_name in [None, Some("project-domain")] {
+        let mock = MockKeystone::scoped();
+        let ctx = Context::new().with_http_send(mock.clone());
+        let mut provider = KeystoneCredentialProvider::new(AUTH_URL)
+            .with_username("testuser")
+            .with_password("testpass")
+            .with_user_domain_id("user-domain-id")
+            .with_project_name("testproject");
+        if let Some(name) = project_domain_name {
+            provider = provider.with_project_domain_name(name);
+        }
+        provider.provide_credential(&ctx).await?;
+
+        let body: serde_json::Value =
+            serde_json::from_slice(mock.last_request().body()).expect("auth request must be JSON");
+        let expected = match project_domain_name {
+            Some(name) => serde_json::json!({"name": name}),
+            None => serde_json::json!({"id": "user-domain-id"}),
+        };
+        assert_eq!(body["auth"]["scope"]["project"]["domain"], expected);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn env_provider_reads_domain_ids_and_preserves_domain_fallbacks() -> Result<()> {
+    let cases = [
+        (
+            Some("user-id"),
+            Some("project-id"),
+            None,
+            "id",
+            "project-id",
+        ),
+        (Some("user-id"), None, None, "id", "user-id"),
+        (
+            Some("user-id"),
+            None,
+            Some("project-name"),
+            "name",
+            "project-name",
+        ),
+        (
+            Some("user-id"),
+            Some("project-id"),
+            Some("ignored"),
+            "id",
+            "project-id",
+        ),
+        (None, Some("project-id"), None, "id", "project-id"),
+        (Some(""), Some(""), None, "name", "user-name"),
+        (
+            Some("user-id"),
+            Some(""),
+            Some("project-name"),
+            "name",
+            "project-name",
+        ),
+    ];
+    for (user_id, project_id, project_name, key, value) in cases {
+        let mock = MockKeystone::scoped();
+        let mut vars = envs([
+            ("OS_AUTH_URL", AUTH_URL),
+            ("OS_USERNAME", "testuser"),
+            ("OS_PASSWORD", "testpass"),
+            ("OS_USER_DOMAIN_NAME", "user-name"),
+            ("OS_PROJECT_NAME", "testproject"),
+        ]);
+        for (name, value) in [
+            ("OS_USER_DOMAIN_ID", user_id),
+            ("OS_PROJECT_DOMAIN_ID", project_id),
+            ("OS_PROJECT_DOMAIN_NAME", project_name),
+        ] {
+            if let Some(value) = value {
+                vars.insert(name.to_string(), value.to_string());
+            }
+        }
+        let ctx = Context::new()
+            .with_env(StaticEnv {
+                home_dir: None,
+                envs: vars,
+            })
+            .with_http_send(mock.clone());
+        EnvCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?;
+
+        let body: serde_json::Value =
+            serde_json::from_slice(mock.last_request().body()).expect("auth request must be JSON");
+        let user_domain = match user_id.filter(|id| !id.is_empty()) {
+            Some(id) => serde_json::json!({"id": id}),
+            None => serde_json::json!({"name": "user-name"}),
+        };
+        assert_eq!(
+            body["auth"]["identity"]["password"]["user"]["domain"],
+            user_domain
+        );
+        assert_eq!(
+            body["auth"]["scope"]["project"]["domain"],
+            serde_json::json!({key: value})
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn domain_ids_do_not_add_a_scope_or_override_preauthentication() -> Result<()> {
+    let mock = MockKeystone::unscoped();
+    let mut vars = envs([
+        ("OS_AUTH_URL", AUTH_URL),
+        ("OS_USERNAME", "testuser"),
+        ("OS_PASSWORD", "testpass"),
+        ("OS_USER_DOMAIN_ID", "user-id"),
+        ("OS_PROJECT_DOMAIN_ID", "unused-project-id"),
+    ]);
+    let ctx = Context::new()
+        .with_env(StaticEnv {
+            home_dir: None,
+            envs: vars.clone(),
+        })
+        .with_http_send(mock.clone());
+    EnvCredentialProvider::new()
+        .provide_credential(&ctx)
+        .await?;
+    let body: serde_json::Value =
+        serde_json::from_slice(mock.last_request().body()).expect("auth request must be JSON");
+    assert!(body["auth"].get("scope").is_none());
+    assert_eq!(
+        body["auth"]["identity"]["password"]["user"]["domain"],
+        serde_json::json!({"id": "user-id"})
+    );
+
+    vars.insert("OS_AUTH_TOKEN".to_string(), PREAUTH_TOKEN.to_string());
+    let ctx = ctx.with_env(StaticEnv {
+        home_dir: None,
+        envs: vars,
+    });
+    let credential = EnvCredentialProvider::new()
+        .provide_credential(&ctx)
+        .await?
+        .unwrap();
+    assert_eq!(credential.token, PREAUTH_TOKEN);
+    assert_eq!(mock.request_count(), 1);
+    Ok(())
 }
 
 #[tokio::test]
