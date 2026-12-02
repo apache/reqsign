@@ -1785,7 +1785,7 @@
       },
       "integration_tests": {
         "level": "mock",
-        "notes": "Static credential loading, query encoding and preservation, re-signing, atomic failures, and Debug redaction are asserted with synthetic credentials; no live Baidu API is used.",
+        "notes": "Tests cover static query signing, persistence across refreshes, and recovery of a rotated token when the access credential is unusable.",
         "refs": [
           "services/baidu-netdisk/tests"
         ]

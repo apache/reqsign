@@ -39,9 +39,10 @@ URLs and any logs that include the URI as secret-bearing material.
 
 ## Credentials
 
-Supply an access token with `StaticCredentialProvider`, or pass the AppKey,
-SecretKey, and refresh token to `RefreshCredentialProvider` for automatic
-renewal. The provider keeps the rotated refresh token only in memory.
+Supply an access token with `StaticCredentialProvider`. For application-managed
+renewal, call `exchange_refresh_token` and save the replacement before using
+the access credential. For automatic renewal, give `RefreshCredentialProvider`
+a callback that saves each replacement.
 See the [Baidu Netdisk refresh example](https://reqsign.apache.org/docs/providers/baidu-netdisk/#credentials).
 
 ## Request ownership

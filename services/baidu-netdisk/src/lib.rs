@@ -24,8 +24,10 @@
 //! tracked expiry. [`RefreshCredentialProvider`] exchanges an AppKey,
 //! SecretKey, and single-use refresh token at Baidu's token endpoint. The
 //! [`reqsign_core::Signer`] caches the resulting access token and refreshes
-//! it on demand within two minutes of expiry. Rotated refresh tokens are
-//! retained in memory for the lifetime of the provider and its clones.
+//! it on demand within two minutes of expiry. The provider calls a required
+//! save callback for each rotation. Hosts managing their own storage can call
+//! [`exchange_refresh_token`] directly and persist the replacement before
+//! using the returned access credential.
 //!
 //! ## Request ownership
 //!
@@ -73,6 +75,9 @@
 
 mod credential;
 pub use credential::Credential;
+
+mod refresh;
+pub use refresh::{RefreshTokenResponse, exchange_refresh_token};
 
 mod provide_credential;
 pub use provide_credential::{RefreshCredentialProvider, StaticCredentialProvider};

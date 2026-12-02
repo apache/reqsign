@@ -60,26 +60,32 @@ empty values, literal `+` characters, and all headers are preserved.
 
 ## Credentials
 
-Use `StaticCredentialProvider` for an access token obtained by the caller.
-For automatic renewal, supply the application's AppKey, SecretKey and a
-refresh token from Baidu's authorization flow.
+Use `StaticCredentialProvider` for an existing access token. To manage the grant
+in application storage, exchange the current refresh token and save its replacement
+before checking the access credential. The replacement is needed even when the
+same response contains an unusable access token or expiry.
 
 ```rust
-use reqsign::{Signer, baidu_netdisk, default_context};
+use reqsign::baidu_netdisk::exchange_refresh_token;
 
-let provider = baidu_netdisk::RefreshCredentialProvider::new(client_id, client_secret, refresh_token)?;
-let signer = Signer::new(default_context(), provider, baidu_netdisk::RequestSigner);
+let rotation = exchange_refresh_token(&ctx, &client_id, &client_secret, &refresh_token).await?;
+store.save_refresh_token(&rotation.refresh_token).await?;
+let credential = rotation.credential?;
+let access_token = credential.access_token();
+let expires_at = credential.expires_at();
 ```
 
-The signer exchanges the refresh token on first use and renews the access token
-on demand within two minutes of expiry. Use one provider per grant. Its clones
-share the latest refresh token in memory. After rotation, a restart requires
-a new grant. Applications that persist grants can manage the exchange and
-supply the access token through `StaticCredentialProvider`.
-
+Serialize exchanges and saves for each authorization across tasks and processes.
+On restart, load the saved replacement. If the response is lost or the process
+stops before saving the replacement, a new authorization may be required.
 The refresh request URI contains the client secret and single-use token.
-Keep the URI out of logs and disable transport retries for this request.
-If the response is lost, obtain a new grant.
+Keep it out of logs and disable transport retries for the exchange.
+
+For automatic renewal, pass a synchronous save callback as the fourth argument
+to `RefreshCredentialProvider::new` and use the provider with `Signer::new`.
+The provider calls it on every rotation before returning an access credential
+or validation error. If saving fails, the next call retries saving the same
+token. The callback must support saving the same value more than once.
 
 The caller owns the API host, method, path, other query parameters, headers
 (including `User-Agent`), and request body. Do not forward a signed request to
