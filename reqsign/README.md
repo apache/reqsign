@@ -8,7 +8,7 @@ This crate provides a unified interface for signing HTTP requests across multipl
 
 - **AWS**: Signature V4 for AWS services
 - **Azure**: Azure Storage services
-- **Baidu Netdisk**: Static access-token query signing
+- **Baidu Netdisk**: Access-token query signing and single-use refresh-token rotation
 - **Cloudflare**: Cloudflare API v4 requests with an API token, including KV and D1
 - **Dropbox**: OAuth 2.0 bearer authentication
 - **GitHub**: GitHub.com bearer tokens and anonymous public access

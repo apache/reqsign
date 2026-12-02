@@ -29,9 +29,7 @@ use std::time::Duration;
 /// and leaves every header unchanged. The caller owns the API host, method,
 /// path, other query parameters, headers (including `User-Agent`), and body.
 ///
-/// A Baidu access token is an opaque static value in this crate. Signing has
-/// no protocol time and no separate presign lifetime, so `expires_in` is
-/// rejected.
+/// Query signing has no separate presign lifetime and rejects `expires_in`.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct RequestSigner;
 
@@ -47,12 +45,15 @@ impl SignRequest for RequestSigner {
 
     fn required_valid_until(
         &self,
-        _credential: &Self::Credential,
+        credential: &Self::Credential,
         _expires_in: Option<Duration>,
     ) -> Timestamp {
-        // The credential has no tracked expiry and the signer writes no protocol
-        // time, so signing needs no clock.
-        Timestamp::default()
+        if credential.expires_at().is_some() {
+            Timestamp::now()
+        } else {
+            // Static tokens need no host clock.
+            Timestamp::default()
+        }
     }
 
     async fn sign_request(

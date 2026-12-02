@@ -15,5 +15,8 @@
 // specific language governing permissions and limitations
 // under the License.
 
+mod refresh;
+pub use refresh::RefreshCredentialProvider;
+
 mod static_provider;
 pub use static_provider::StaticCredentialProvider;

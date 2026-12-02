@@ -246,6 +246,11 @@ callback. After a successful exchange, restarting with the initially configured
 token may require a fresh authorized grant, or an application that manages and
 persists its own exchange and supplies an access token.
 
+Baidu Netdisk sends the client secret and single-use refresh token in the query
+of its HTTPS token endpoint. The host must serialize each authorization's
+exchanges and persist each replacement, including when the access credential
+is unusable. Loss of the response before persistence may require reauthorization.
+
 OneDrive follows Microsoft's client types: a public-client exchange sends no
 client secret, while a confidential client sends its secret as an RFC 6749 form
 field. Microsoft documents no environment variable or shared configuration

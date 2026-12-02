@@ -4,8 +4,8 @@ Baidu Netdisk Open Platform access-token credentials and request signing for
 Reqsign.
 
 Baidu Netdisk's xpan APIs authenticate requests with an `access_token` query
-parameter. This crate holds the token, supplies it through a static provider,
-and signs request heads by appending the form-encoded query parameter.
+parameter. Supply a static access token or let the provider obtain one by
+exchanging a refresh token.
 
 ## Usage
 
@@ -39,16 +39,11 @@ URLs and any logs that include the URI as secret-bearing material.
 
 ## Credentials
 
-`StaticCredentialProvider` accepts a token that the caller already obtained
-through Baidu's Open Platform authorization flow. This crate does not read an
-environment variable, a well-known credential file, or an OAuth token endpoint.
-It also does not implement OAuth refresh, single-use refresh-token rotation, or
-token persistence; those stay with the caller.
-
-An empty token is rejected before it enters the signer's credential cache. The
-token has no tracked expiry in this crate, so it is reused for the lifetime of
-the `Signer`. Replace the credential provider or create a new signer to use a
-different token.
+Supply an access token with `StaticCredentialProvider`. For application-managed
+renewal, call `exchange_refresh_token` and save the replacement before using
+the access credential. For automatic renewal, give `RefreshCredentialProvider`
+a callback that saves each replacement.
+See the [Baidu Netdisk refresh example](https://reqsign.apache.org/docs/providers/baidu-netdisk/#credentials).
 
 ## Request ownership
 
@@ -62,9 +57,9 @@ leaving stale authentication parameters.
 Query authentication has no separate presign lifetime here, so signing rejects
 `expires_in`. Do not forward a signed request to an unrelated host.
 
-`Debug` output for credentials and the static provider never contains the
-token. On `wasm32-unknown-unknown`, static credentials and query signing need no
-JavaScript clock.
+`Debug` output for credentials and providers never contains the
+token. On `wasm32-unknown-unknown`, signing with a static token needs no clock.
+Refreshing and signing with an expiring credential use the host clock.
 
 ## License
 

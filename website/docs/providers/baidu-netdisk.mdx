@@ -1,6 +1,6 @@
 ---
 title: Baidu Netdisk
-description: Static access-token query signing for the Baidu Netdisk Open Platform.
+description: Access-token query signing and OAuth token refresh for the Baidu Netdisk Open Platform.
 ---
 
 {/*
@@ -60,21 +60,32 @@ empty values, literal `+` characters, and all headers are preserved.
 
 ## Credentials
 
-`StaticCredentialProvider` accepts a token that the caller already obtained
-through Baidu's Open Platform authorization flow. Reqsign does not read an
-environment variable, a well-known credential file, or an OAuth token endpoint
-for Baidu Netdisk. OAuth refresh, single-use refresh-token rotation, and token
-persistence stay with the caller and are not implemented by this crate.
+Use `StaticCredentialProvider` for an existing access token. To manage the grant
+in application storage, exchange the current refresh token and save its replacement
+before checking the access credential. The replacement is needed even when the
+same response contains an unusable access token or expiry.
 
-The token is a secret. `Debug` output for credentials and the static provider
-never contains it. Because the token appears in the request URI, treat signed
-URLs and any logs or error output that include the URI as secret-bearing
-material.
+```rust
+use reqsign::baidu_netdisk::exchange_refresh_token;
 
-A token has no tracked expiry in this crate and is reused for the lifetime of
-the `Signer`. Replace the credential provider or create a new signer to use a
-different token. Query authentication has no separate presign lifetime here,
-so signing rejects `expires_in`.
+let rotation = exchange_refresh_token(&ctx, &client_id, &client_secret, &refresh_token).await?;
+store.save_refresh_token(&rotation.refresh_token).await?;
+let credential = rotation.credential?;
+let access_token = credential.access_token();
+let expires_at = credential.expires_at();
+```
+
+Serialize exchanges and saves for each authorization across tasks and processes.
+On restart, load the saved replacement. If the response is lost or the process
+stops before saving the replacement, a new authorization may be required.
+The refresh request URI contains the client secret and single-use token.
+Keep it out of logs and disable transport retries for the exchange.
+
+For automatic renewal, pass a synchronous save callback as the fourth argument
+to `RefreshCredentialProvider::new` and use the provider with `Signer::new`.
+The provider calls it on every rotation before returning an access credential
+or validation error. If saving fails, the next call retries saving the same
+token. The callback must support saving the same value more than once.
 
 The caller owns the API host, method, path, other query parameters, headers
 (including `User-Agent`), and request body. Do not forward a signed request to

@@ -16,7 +16,9 @@
 // under the License.
 
 use reqsign_core::SigningCredential;
+use reqsign_core::time::Timestamp;
 use std::fmt::{self, Debug, Formatter};
+use std::time::Duration;
 
 /// An access token for the Baidu Netdisk Open Platform.
 ///
@@ -27,6 +29,7 @@ use std::fmt::{self, Debug, Formatter};
 #[derive(Clone)]
 pub struct Credential {
     access_token: String,
+    expires_at: Option<Timestamp>,
 }
 
 impl Credential {
@@ -34,6 +37,7 @@ impl Credential {
     pub fn new(access_token: impl Into<String>) -> Self {
         Self {
             access_token: access_token.into(),
+            expires_at: None,
         }
     }
 
@@ -42,8 +46,15 @@ impl Credential {
         &self.access_token
     }
 
-    pub(crate) fn is_valid_token(token: &str) -> bool {
-        !token.is_empty()
+    /// Set the absolute expiration of this access token.
+    pub fn with_expires_at(mut self, expires_at: Timestamp) -> Self {
+        self.expires_at = Some(expires_at);
+        self
+    }
+
+    /// Return the absolute expiration, if known.
+    pub fn expires_at(&self) -> Option<Timestamp> {
+        self.expires_at
     }
 }
 
@@ -55,6 +66,13 @@ impl Debug for Credential {
 
 impl SigningCredential for Credential {
     fn is_valid(&self) -> bool {
-        Self::is_valid_token(&self.access_token)
+        !self.access_token.is_empty()
+            && self
+                .expires_at
+                .is_none_or(|expiry| expiry > Timestamp::now() + Duration::from_secs(120))
+    }
+
+    fn is_valid_at(&self, timestamp: Timestamp) -> bool {
+        !self.access_token.is_empty() && self.expires_at.is_none_or(|expiry| expiry > timestamp)
     }
 }
