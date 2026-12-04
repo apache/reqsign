@@ -19,7 +19,7 @@ under the License.
 
 # Verify an Apache Reqsign Release Candidate
 
-Use [`scripts/verify.py`](../../../../scripts/verify.py) (standalone Python 3.12+ script) on independent hardware outside GitHub Actions to verify every release candidate before voting, or use the manual commands below if you prefer to run checks step by step.
+Use [`scripts/verify.py`](../../../../scripts/verify.py) (standalone Python 3.12+ script) on independent hardware outside GitHub Actions to verify every release candidate before voting, or use the manual commands below if you prefer to run checks step by step. Independent archive reproduction is required for the release manager before starting the vote and encouraged as an optional check for all other voters.
 
 ## Automated Verification with `verify.py`
 
@@ -75,7 +75,15 @@ git clone --depth 1 --branch "vX.Y.Z-rc.N" https://github.com/apache/reqsign.git
 git -C reqsign-tag-check verify-tag "vX.Y.Z-rc.N"
 test "$(git -C reqsign-tag-check rev-parse 'vX.Y.Z-rc.N^{commit}')" = "<COMMIT_SHA>"
 
-# 4. Extract, check PAX commit, compare contents against git archive, and test
+# 4. (Optional for voters, required for the release manager) Reproduce the source archive and compare byte for byte
+python3 reqsign-tag-check/scripts/compose_source.py \
+  --repo reqsign-tag-check \
+  --revision "<COMMIT_SHA>" \
+  --version X.Y.Z \
+  --output "$(mktemp -d)" \
+  --compare .
+
+# 5. Extract and run workspace build, test, and packaging checks
 tar -xzf apache-reqsign-X.Y.Z.tar.gz
 cd apache-reqsign-X.Y.Z
 test -s LICENSE && test -s NOTICE
