@@ -56,6 +56,10 @@ project:
       - "apache-reqsign-*/**/tests/fixtures/**"
       - "apache-reqsign-*/website/pnpm-lock.yaml"
       - "apache-reqsign-*/website/static/**"
+    release_checklist: |
+      Verify the SHA-512 checksum and detached OpenPGP signature with the Reqsign KEYS file.
+      Optional for voters (required for the release manager): independently reproduce the source archive from the voted commit on trusted hardware and compare it byte for byte with this ATR revision (run automatically by scripts/verify.py --atr-revision, or manually with scripts/compose_source.py --compare).
+      Run the workspace build, test, and license checks described in .agents/skills/release/references/verification.md.
     download_path_suffix: "reqsign-{{VERSION}}"
     vote_mode: email
     min_hours: 72
@@ -86,9 +90,14 @@ project:
       The source archive is built by GitHub Actions and signed with the
       project's release signing key in {{KEYS_FILE}}.
 
-      To download and verify the candidate locally:
+      To download and verify the candidate locally on trusted hardware:
       curl -fsSL https://raw.githubusercontent.com/apache/reqsign/{{COMMIT}}/scripts/verify.py -o verify.py
       python3 verify.py {{VERSION}} {{COMMIT}} --atr-revision {{REVISION}}
+
+      With --atr-revision, verify.py also reproduces the source archive from
+      the voted commit and checks for a byte-for-byte SHA-512 match against
+      the staged ATR archive. Other voters are encouraged to run this
+      reproduction check as an optional verification step.
 
       Please vote:
 
