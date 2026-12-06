@@ -260,6 +260,7 @@ let signer = yandex_disk::default_signer(ctx, "yandex-disk-oauth-token");
   - AWS services (SigV4): `reqsign-aws-v4`
   - AWS multi-region services (SigV4a): `reqsign-aws-v4a`
   - Azure Storage services: `reqsign-azure-storage`
+  - Azure Service Bus/Event Hubs SAS and Cosmos DB master key signing: `reqsign-azure`
   - Backblaze B2 Native API: `reqsign-b2`
   - Baidu Netdisk: `reqsign-baidu-netdisk`
   - Cloudflare API (KV, D1): `reqsign-cloudflare`
