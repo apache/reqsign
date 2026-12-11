@@ -314,7 +314,7 @@ jobs:
             shasum -a 512 --check "apache-reqsign-${VERSION}.tar.gz.sha512"
           )
       - name: Upload to ATR compose
-        uses: apache/tooling-actions/upload-to-atr@fa721a0b176d713807b574da721b96545b587eea
+        uses: apache/tooling-actions/upload-to-atr@526e3c794e47ba6d24d0263346261ef29c530714
         with:
           project: reqsign
           version: ${{ needs.compose.outputs.version }}
