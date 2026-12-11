@@ -105,7 +105,7 @@ jobs:
       id-token: write
     steps:
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -156,7 +156,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -185,7 +185,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -221,7 +221,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -257,7 +257,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -292,7 +292,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -328,7 +328,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -357,7 +357,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -399,7 +399,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -452,7 +452,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -495,7 +495,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -538,7 +538,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -580,7 +580,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -609,7 +609,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
@@ -652,7 +652,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Setup 1Password Connect
-        uses: 1Password/load-secrets-action/configure@70062d7a876d3eb6334754fa26efd2fbd90c32f2 # v5.0.1
+        uses: 1Password/load-secrets-action/configure@55bb48c218ea7595f76ba4566718d9d09d9ab9c8 # v5.0.2
         with:
           connect-host: ${{ secrets.OP_CONNECT_HOST }}
           connect-token: ${{ secrets.OP_CONNECT_TOKEN }}
