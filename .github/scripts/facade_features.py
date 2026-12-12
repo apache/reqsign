@@ -34,6 +34,7 @@ SERVICE_ALGORITHMS = {
     "aws-v4": set(),
     "aws-v4a": {"p256"},
     "azure": {"rsa"},
+    "azure-auth": set(),
     "b2": set(),
     "baidu-netdisk": set(),
     "cloudflare": set(),

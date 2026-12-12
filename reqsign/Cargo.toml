@@ -44,6 +44,7 @@ reqsign-aliyun-oss = { workspace = true, optional = true }
 reqsign-aws-core = { workspace = true, optional = true }
 reqsign-aws-v4 = { workspace = true, optional = true }
 reqsign-aws-v4a = { workspace = true, optional = true }
+reqsign-azure = { workspace = true, optional = true }
 reqsign-azure-storage = { workspace = true, optional = true }
 reqsign-b2 = { workspace = true, optional = true }
 reqsign-baidu-netdisk = { workspace = true, optional = true }
@@ -89,6 +90,7 @@ aws-bearer = ["dep:reqsign-aws-core", "reqsign-aws-core/http-bearer"]
 aws-v4 = ["dep:reqsign-aws-v4"]
 aws-v4a = ["dep:reqsign-aws-v4a", "reqsign-crypto-rustcrypto?/p256"]
 azure = ["dep:reqsign-azure-storage", "reqsign-crypto-rustcrypto?/rsa"]
+azure-auth = ["dep:reqsign-azure"]
 b2 = ["dep:reqsign-b2"]
 baidu-netdisk = ["dep:reqsign-baidu-netdisk"]
 cloudflare = ["dep:reqsign-cloudflare"]
@@ -120,6 +122,7 @@ full = [
   "aws-bearer",
   "aws-v4a",
   "azure",
+  "azure-auth",
   "b2",
   "baidu-netdisk",
   "cloudflare",
