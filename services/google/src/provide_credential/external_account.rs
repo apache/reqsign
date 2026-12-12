@@ -29,7 +29,6 @@ use reqsign_aws_v4::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::oauth::checked_expiration;
 use crate::constants::IAM_SCOPE;
 use crate::credential::{
     Credential, CredentialMetadata, ExternalAccount, Token, external_account,
@@ -1004,10 +1003,7 @@ impl ExternalAccountCredentialProvider {
         let token_resp: StsTokenResponse = serde_json::from_slice(resp.body())
             .map_err(|_| Error::unexpected("failed to parse STS response"))?;
 
-        let expires_at = token_resp
-            .expires_in
-            .map(|expires_in| checked_expiration(Timestamp::now(), Duration::from_secs(expires_in)))
-            .transpose()?;
+        let expires_at = sts_expiration(token_resp.expires_in, Timestamp::now())?;
 
         Ok(Token::new(token_resp.access_token, expires_at))
     }
@@ -1264,6 +1260,16 @@ async fn execute_command_with_env(
             )
             .set_retryable(err.is_retryable())
         })
+}
+
+fn sts_expiration(expires_in: Option<u64>, started_at: Timestamp) -> Result<Option<Timestamp>> {
+    expires_in
+        .map(|expires_in| {
+            started_at
+                .checked_add(Duration::from_secs(expires_in))
+                .ok_or_else(|| Error::unexpected("OAuth token expiration is invalid"))
+        })
+        .transpose()
 }
 
 #[cfg(windows)]
@@ -1741,6 +1747,24 @@ mod tests {
         assert!(credential.has_valid_token());
         assert!(!format!("{provider:?}").contains("caller.subject.token"));
         Ok(())
+    }
+
+    #[test]
+    fn sts_expiration_preserves_subsecond_precision() {
+        let started_at: Timestamp = "2026-12-12T03:48:53.123456789Z"
+            .parse()
+            .expect("timestamp must parse");
+        let expires_at = sts_expiration(Some(3600), started_at)
+            .expect("expiration must be valid")
+            .expect("expiration must be present");
+
+        assert_eq!(
+            expires_at,
+            "2026-12-12T04:48:53.123456789Z"
+                .parse()
+                .expect("timestamp must parse")
+        );
+        assert_eq!(sts_expiration(None, started_at).unwrap(), None);
     }
 
     #[tokio::test]
