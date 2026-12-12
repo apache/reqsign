@@ -24,6 +24,31 @@ use reqsign_http_send_reqwest::ReqwestHttpSend;
 use wasm_bindgen_test::*;
 
 #[wasm_bindgen_test]
+async fn response_body_limit_is_inclusive() {
+    let http_send = ReqwestHttpSend::default().with_max_response_body_size(10);
+    // The authority lets http::Uri parse the URL. Fetch serves the data locally.
+    let request = |payload: &str| {
+        Request::get(format!("data://localhost/,{payload}"))
+            .body(Bytes::new())
+            .unwrap()
+    };
+
+    let response = http_send.http_send(request("0123456789")).await.unwrap();
+    assert_eq!(response.body().as_ref(), b"0123456789");
+
+    let error = http_send
+        .http_send(request("01234567890"))
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), reqsign_core::ErrorKind::Unexpected);
+    assert!(
+        error
+            .to_string()
+            .contains("HTTP response body exceeds configured limit")
+    );
+}
+
+#[wasm_bindgen_test]
 async fn http_send_returns_error_for_unreachable_host() {
     let client = reqwest::Client::new();
     let http_send = ReqwestHttpSend::new(client);

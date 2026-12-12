@@ -33,8 +33,10 @@ anyhow = { workspace = true }
 bytes = { workspace = true }
 http = { workspace = true }
 reqsign-core = { workspace = true }
-reqwest = { workspace = true, default-features = false, features = ["stream"] }
-futures-util = { version = "0.3", default-features = false, features = ["std"] }
+reqwest = { workspace = true, default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+http-body-util = { version = "0.1.3" }
 
 [dev-dependencies]
 reqwest = { workspace = true, default-features = false, features = [
@@ -44,6 +46,8 @@ wasm-bindgen-test = { version = "0.3" }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 asyncband = { workspace = true, features = ["oneshot"] }
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+reqwest = { workspace = true, default-features = false, features = ["stream"] }
 wasm-bindgen-futures = { version = "0.4" }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

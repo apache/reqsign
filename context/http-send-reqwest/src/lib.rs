@@ -94,9 +94,13 @@
 //! ```
 #[cfg(target_arch = "wasm32")]
 use asyncband::oneshot;
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
+#[cfg(target_arch = "wasm32")]
+use bytes::BytesMut;
 #[cfg(target_arch = "wasm32")]
 use futures_util::StreamExt;
+#[cfg(not(target_arch = "wasm32"))]
+use http_body_util::{BodyExt, LengthLimitError, Limited};
 use reqsign_core::{Error, HttpSend, Result};
 #[cfg(not(target_arch = "wasm32"))]
 use reqwest::Response;
@@ -184,6 +188,7 @@ fn response_body_limit_error(limit: usize) -> Error {
     Error::unexpected(RESPONSE_BODY_LIMIT_MESSAGE).with_context(format!("limit: {limit} bytes"))
 }
 
+#[cfg(any(target_arch = "wasm32", test))]
 fn body_size_exceeds_limit(size: usize, chunk_size: usize, limit: usize) -> bool {
     chunk_size > limit.saturating_sub(size)
 }
@@ -192,52 +197,42 @@ fn body_size_exceeds_limit(size: usize, chunk_size: usize, limit: usize) -> bool
 async fn http_send_native(
     client: &Client,
     req: Request,
-    max_body_size: Option<usize>,
+    limit: Option<usize>,
 ) -> Result<http::Response<Bytes>> {
     let resp = client
         .execute(req)
         .await
         .map_err(|e| Error::unexpected("failed to send HTTP request").with_source(e))?;
 
-    let limit = max_body_size;
     if let (Some(limit), Some(content_length)) = (limit, resp.content_length()) {
         if content_length > limit as u64 {
             return Err(response_body_limit_error(limit));
         }
     }
 
-    let response = collect_native_response(resp, limit).await?;
-    Ok(response)
+    collect_native_response(resp, limit).await
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn collect_native_response(
-    mut resp: Response,
+    resp: Response,
     limit: Option<usize>,
 ) -> Result<http::Response<Bytes>> {
-    let status = resp.status();
-    let headers = resp.headers().clone();
-    let mut body = BytesMut::new();
-
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| Error::unexpected("failed to collect response body").with_source(e))?
-    {
-        if let Some(limit) = limit {
-            if body_size_exceeds_limit(body.len(), chunk.len(), limit) {
-                return Err(response_body_limit_error(limit));
+    let (parts, body) = http::Response::from(resp).into_parts();
+    let collected = match limit {
+        Some(limit) => Limited::new(body, limit).collect().await.map_err(|error| {
+            if error.is::<LengthLimitError>() {
+                response_body_limit_error(limit)
+            } else {
+                Error::unexpected("failed to collect response body")
+                    .with_source(anyhow::Error::from_boxed(error))
             }
-        }
-        body.extend_from_slice(&chunk);
-    }
-
-    let mut response = http::Response::builder()
-        .status(status)
-        .body(body.freeze())
-        .map_err(|e| Error::unexpected("failed to build HTTP response").with_source(e))?;
-    *response.headers_mut() = headers;
-    Ok(response)
+        })?,
+        None => body.collect().await.map_err(|error| {
+            Error::unexpected("failed to collect response body").with_source(error)
+        })?,
+    };
+    Ok(http::Response::from_parts(parts, collected.to_bytes()))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -293,10 +288,8 @@ async fn collect_wasm_response(
         body.extend_from_slice(&chunk);
     }
 
-    let mut response = http::Response::builder()
-        .status(status)
-        .body(body.freeze())
-        .map_err(|e| Error::unexpected("failed to build HTTP response").with_source(e))?;
+    let mut response = http::Response::new(body.freeze());
+    *response.status_mut() = status;
     *response.headers_mut() = headers;
     Ok(response)
 }
@@ -328,6 +321,40 @@ mod tests {
         assert!(!body_size_exceeds_limit(4, 4, 8));
         assert!(body_size_exceeds_limit(4, 5, 8));
         assert!(body_size_exceeds_limit(usize::MAX, 1, usize::MAX));
+    }
+
+    #[tokio::test]
+    async fn native_collector_preserves_metadata_with_and_without_a_limit() {
+        for limit in [None, Some(10)] {
+            let response = http::Response::builder()
+                .version(http::Version::HTTP_2)
+                .status(http::StatusCode::CREATED)
+                .header("x-test", "value")
+                .extension("metadata-marker")
+                .body("0123456789")
+                .unwrap();
+
+            let response = collect_native_response(response.into(), limit)
+                .await
+                .unwrap();
+            assert_eq!(response.version(), http::Version::HTTP_2);
+            assert_eq!(response.status(), http::StatusCode::CREATED);
+            assert_eq!(response.headers()["x-test"], "value");
+            assert_eq!(
+                response.extensions().get::<&str>(),
+                Some(&"metadata-marker")
+            );
+            assert_eq!(response.body().as_ref(), b"0123456789");
+        }
+    }
+
+    #[tokio::test]
+    async fn native_collector_rejects_one_byte_over_the_limit() {
+        let response = http::Response::new("01234567890");
+        let error = collect_native_response(response.into(), Some(10))
+            .await
+            .expect_err("body over the limit must fail");
+        assert!(error.to_string().contains(RESPONSE_BODY_LIMIT_MESSAGE));
     }
 
     async fn serve_response(body: &[u8], content_length: bool) -> String {
