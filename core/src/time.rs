@@ -200,6 +200,14 @@ impl Timestamp {
     pub fn checked_add(self, rhs: Duration) -> Option<Self> {
         self.0.checked_add(rhs).ok().map(Self)
     }
+
+    /// Subtract a duration, returning `None` if the result is out of range.
+    ///
+    /// Use this instead of the [`Sub<Duration>`] implementation when the
+    /// duration comes from an untrusted or otherwise arbitrary source.
+    pub fn checked_sub(self, rhs: Duration) -> Option<Self> {
+        self.0.checked_sub(rhs).ok().map(Self)
+    }
 }
 
 impl Add<Duration> for Timestamp {
@@ -344,5 +352,14 @@ mod tests {
 
         assert_eq!(base.checked_add(duration), Some(base + duration));
         assert_eq!(base.checked_add(Duration::MAX), None);
+    }
+
+    #[test]
+    fn checked_sub_reports_underflow() {
+        let base = test_time();
+        let duration = Duration::from_millis(1_500);
+
+        assert_eq!(base.checked_sub(duration), Some(base - duration));
+        assert_eq!(base.checked_sub(Duration::MAX), None);
     }
 }
