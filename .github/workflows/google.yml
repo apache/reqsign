@@ -700,7 +700,18 @@ jobs:
           cat > "$startup_script" <<SCRIPT
           #!/usr/bin/env bash
           set -euo pipefail
-          exec > >(tee /dev/ttyS0) 2>&1
+          # Keep the exit marker ordered after the test output on the serial port.
+          exec >> /dev/ttyS0 2>&1
+          report_exit() {
+            local status=\$?
+            if (( status == 0 )); then
+              printf '\nREQSIGN_GOOGLE_METADATA_TEST_SUCCEEDED\n'
+            else
+              printf '\nREQSIGN_GOOGLE_METADATA_TEST_FAILED exit=%d\n' "\$status"
+            fi
+          }
+          trap report_exit EXIT
+
           token_response=\$(curl --connect-timeout 15 --fail --silent --show-error \
             --header 'Metadata-Flavor: Google' \
             'http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token?scopes=https://www.googleapis.com/auth/cloud-platform')
@@ -714,7 +725,6 @@ jobs:
           REQSIGN_GOOGLE_CLOUD_STORAGE_SCOPE='https://www.googleapis.com/auth/devstorage.read_only' \
           REQSIGN_GOOGLE_CLOUD_STORAGE_PROBE_URL='https://storage.googleapis.com/storage/v1/b/reqsign/o/live%2Fcredential-ok?alt=media' \
             /tmp/reqsign-google-metadata-live-test credential_providers::vm_metadata:: --nocapture
-          echo REQSIGN_GOOGLE_METADATA_TEST_SUCCEEDED
           SCRIPT
 
           for zone in us-east1-b us-east1-c us-east1-d; do
@@ -734,10 +744,11 @@ jobs:
           deadline=$((SECONDS + 900))
           while (( SECONDS < deadline )); do
             output=$(gcloud compute instances get-serial-port-output "$VM_NAME" --zone="$VM_ZONE" --port=1 --start=0 2>/dev/null || true)
-            if grep --quiet REQSIGN_GOOGLE_METADATA_TEST_SUCCEEDED <<< "$output"; then
-              exit
+            output=${output//$'\r'/}
+            if grep --quiet --line-regexp --fixed-strings 'REQSIGN_GOOGLE_METADATA_TEST_SUCCEEDED' <<< "$output"; then
+              exit 0
             fi
-            if grep --quiet 'FAILED' <<< "$output"; then
+            if grep --quiet --line-regexp --extended-regexp 'REQSIGN_GOOGLE_METADATA_TEST_FAILED exit=[1-9][0-9]*' <<< "$output"; then
               printf '%s\n' "$output"
               exit 1
             fi
