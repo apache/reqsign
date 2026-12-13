@@ -79,9 +79,12 @@
 //! ```
 use reqsign_core::{CommandExecute, CommandOutput, Error, Result};
 #[cfg(not(target_family = "wasm"))]
-use std::process::Stdio;
+use std::process::{Output, Stdio};
+use std::time::Duration;
 #[cfg(not(target_family = "wasm"))]
-use tokio::process::Command;
+use tokio::io::AsyncReadExt;
+#[cfg(not(target_family = "wasm"))]
+use tokio::process::{Child, Command};
 
 /// Tokio-based implementation of the `CommandExecute` trait.
 ///
@@ -90,42 +93,134 @@ use tokio::process::Command;
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TokioCommandExecute;
 
+impl TokioCommandExecute {
+    /// Limit how long the adapter waits for command exit and output on native targets.
+    ///
+    /// On expiry, the adapter terminates and reaps the direct child if it is
+    /// still running. The timeout does not cover spawning or termination itself.
+    /// The Tokio runtime must have its time driver enabled.
+    ///
+    /// ```
+    /// use reqsign_command_execute_tokio::TokioCommandExecute;
+    /// use reqsign_core::Context;
+    /// use std::time::Duration;
+    ///
+    /// let executor = TokioCommandExecute.with_timeout(Duration::from_secs(10));
+    /// let context = Context::new().with_command_execute(executor);
+    /// ```
+    pub fn with_timeout(self, timeout: Duration) -> TimeoutTokioCommandExecute {
+        TimeoutTokioCommandExecute { timeout }
+    }
+}
+
+/// A [`TokioCommandExecute`] with a maximum command runtime.
+#[derive(Debug, Clone, Copy)]
+pub struct TimeoutTokioCommandExecute {
+    timeout: Duration,
+}
+
+impl TimeoutTokioCommandExecute {
+    /// Return the configured command runtime limit.
+    pub fn timeout(&self) -> Duration {
+        self.timeout
+    }
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn execute_command(
+    program: &str,
+    args: &[&str],
+    timeout: Option<Duration>,
+) -> Result<CommandOutput> {
+    // `Command::output` forces stdout and stderr to pipes and leaves stdin
+    // at its inherited default. Keep that behavior while separating the
+    // spawn from the wait so only the actual spawn error can be classified.
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(timeout.is_some());
+
+    let mut child = command.spawn().map_err(|error| {
+        // A missing program is the only spawn failure that confirms
+        // command execution is unavailable here. Every other spawn
+        // failure is an execution failure and stays unmarked.
+        if error.kind() == std::io::ErrorKind::NotFound {
+            Error::command_unavailable(format!("failed to execute command '{program}'"))
+                .with_source(error)
+        } else {
+            Error::unexpected(format!("failed to execute command '{program}'")).with_source(error)
+        }
+    })?;
+
+    let output = match timeout {
+        Some(timeout) => match tokio::time::timeout(timeout, wait_for_output(&mut child)).await {
+            Ok(output) => output,
+            Err(elapsed) => {
+                // The output future owns the pipes, while this scope retains
+                // the child handle so it can terminate and reap the process.
+                child.kill().await.map_err(|error| {
+                    Error::unexpected(format!("failed to terminate timed-out command '{program}'"))
+                        .with_source(error)
+                })?;
+                return Err(Error::unexpected(format!(
+                    "command '{program}' exceeded configured timeout"
+                ))
+                .with_context(format!("timeout: {timeout:?}"))
+                .with_source(elapsed));
+            }
+        },
+        None => child.wait_with_output().await,
+    }
+    .map_err(|error| {
+        // Waiting and collecting output are not spawn failures. Propagate
+        // these errors unmarked with the existing unexpected/source semantics.
+        Error::unexpected(format!("failed to execute command '{program}'")).with_source(error)
+    })?;
+
+    Ok(CommandOutput {
+        status: output.status.code().unwrap_or(-1),
+        stdout: output.stdout,
+        stderr: output.stderr,
+    })
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn wait_for_output(child: &mut Child) -> std::io::Result<Output> {
+    async fn drain_pipe(
+        pipe: Option<impl tokio::io::AsyncRead + Unpin>,
+    ) -> std::io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            pipe.read_to_end(&mut bytes).await?;
+        }
+        Ok(bytes)
+    }
+
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    // Drain both pipes while waiting so a full pipe cannot block the child.
+    let (status, stdout, stderr) =
+        tokio::try_join!(child.wait(), drain_pipe(stdout), drain_pipe(stderr))?;
+    Ok(Output {
+        status,
+        stdout,
+        stderr,
+    })
+}
+
 #[cfg(not(target_family = "wasm"))]
 impl CommandExecute for TokioCommandExecute {
     async fn command_execute(&self, program: &str, args: &[&str]) -> Result<CommandOutput> {
-        // `Command::output` forces stdout and stderr to pipes and leaves stdin
-        // at its inherited default. Keep that behavior while separating the
-        // spawn from the wait so only the actual spawn error can be classified.
-        let mut command = Command::new(program);
-        command
-            .args(args)
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
+        execute_command(program, args, None).await
+    }
+}
 
-        let child = command.spawn().map_err(|error| {
-            // A missing program is the only spawn failure that confirms
-            // command execution is unavailable here. Every other spawn
-            // failure is an execution failure and stays unmarked.
-            if error.kind() == std::io::ErrorKind::NotFound {
-                Error::command_unavailable(format!("failed to execute command '{program}'"))
-                    .with_source(error)
-            } else {
-                Error::unexpected(format!("failed to execute command '{program}'"))
-                    .with_source(error)
-            }
-        })?;
-
-        // Waiting and collecting output are not spawn failures. Propagate
-        // these errors unmarked with the existing unexpected/source semantics.
-        let output = child.wait_with_output().await.map_err(|error| {
-            Error::unexpected(format!("failed to execute command '{program}'")).with_source(error)
-        })?;
-
-        Ok(CommandOutput {
-            status: output.status.code().unwrap_or(-1),
-            stdout: output.stdout,
-            stderr: output.stderr,
-        })
+#[cfg(not(target_family = "wasm"))]
+impl CommandExecute for TimeoutTokioCommandExecute {
+    async fn command_execute(&self, program: &str, args: &[&str]) -> Result<CommandOutput> {
+        execute_command(program, args, Some(self.timeout)).await
     }
 }
 
@@ -135,6 +230,13 @@ impl CommandExecute for TokioCommandExecute {
         Err(Error::command_unavailable(
             "TokioCommandExecute is unsupported on wasm targets",
         ))
+    }
+}
+
+#[cfg(target_family = "wasm")]
+impl CommandExecute for TimeoutTokioCommandExecute {
+    async fn command_execute(&self, program: &str, args: &[&str]) -> Result<CommandOutput> {
+        TokioCommandExecute.command_execute(program, args).await
     }
 }
 
@@ -202,6 +304,73 @@ mod tests {
         assert_eq!(output.status, 7);
         assert_eq!(output.stdout, b"out");
         assert_eq!(output.stderr, b"err");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_preserves_large_output_and_exit_status() {
+        let executor = TokioCommandExecute.with_timeout(Duration::from_secs(10));
+        assert_eq!(executor.timeout(), Duration::from_secs(10));
+
+        // Write more than the pipe capacity to each stream before exiting.
+        let output = executor
+            .command_execute(
+                "sh",
+                &[
+                    "-c",
+                    "head -c 1048576 /dev/zero; head -c 1048576 /dev/zero >&2; exit 7",
+                ],
+            )
+            .await
+            .expect("the command and both pipes must finish before the deadline");
+
+        assert_eq!(output.status, 7);
+        assert_eq!(output.stdout, vec![0; 1024 * 1024]);
+        assert_eq!(output.stderr, vec![0; 1024 * 1024]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn timeout_terminates_and_reaps_the_direct_child() {
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("pid");
+        let context = reqsign_core::Context::new()
+            .with_command_execute(TokioCommandExecute.with_timeout(Duration::from_secs(2)));
+
+        let error = context
+            .command_execute(
+                "sh",
+                &[
+                    "-c",
+                    "printf '%s' \"$$\" > \"$1\"; exec sleep 30",
+                    "sh",
+                    pid_file.to_str().unwrap(),
+                ],
+            )
+            .await
+            .expect_err("the command must time out");
+        assert_eq!(error.kind(), reqsign_core::ErrorKind::Unexpected);
+        assert!(!error.is_command_unavailable());
+        assert!(error.to_string().contains("exceeded configured timeout"));
+        assert_eq!(error.context(), &["timeout: 2s"]);
+
+        let pid: u32 = std::fs::read_to_string(pid_file).unwrap().parse().unwrap();
+        let probe = Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .output()
+            .await
+            .unwrap();
+        assert!(!probe.status.success(), "the direct child must be reaped");
+    }
+
+    #[tokio::test]
+    async fn timeout_preserves_command_unavailable_errors() {
+        let error = TokioCommandExecute
+            .with_timeout(Duration::from_secs(10))
+            .command_execute("nonexistent_command_xyz", &[])
+            .await
+            .expect_err("a missing command must fail");
+        assert!(error.is_command_unavailable());
     }
 
     #[tokio::test]

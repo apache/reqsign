@@ -35,7 +35,12 @@ reqsign-core = { workspace = true }
 tokio = { version = "1", default-features = false, features = [
   "process",
   "io-util",
+  "macros",
+  "time",
 ] }
+
+[target.'cfg(unix)'.dev-dependencies]
+tempfile = { workspace = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
