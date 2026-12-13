@@ -36,6 +36,27 @@ let ctx = Context::new(
 - **Seamless integration**: Automatic conversion between `http` and `reqwest` types
 - **Customizable**: Configure timeouts, proxies, TLS settings, and more
 - **Async/await**: Built for modern async Rust applications
+- **Bounded response buffering**: Optionally reject responses larger than a configured limit
+
+## Response Body Limits
+
+Credential discovery and metadata endpoints are often expected to return small
+responses. Applications that want to protect the process from unexpectedly
+large responses can configure a maximum body size:
+
+```rust
+use reqsign_http_send_reqwest::ReqwestHttpSend;
+
+let http_send = ReqwestHttpSend::default().with_max_response_body_size(1024 * 1024);
+```
+
+The limit applies to bytes delivered to the adapter as it reads the body. On
+native targets, a known body size can trigger an early rejection. On WebAssembly,
+Fetch can decompress the response, so the limit applies to the delivered bytes
+regardless of the `Content-Length` header. Responses at the limit are accepted,
+and larger responses return an error. The default adapter remains unlimited for
+backward compatibility. Use `without_max_response_body_size` to remove a
+configured limit and `max_response_body_size` to inspect the current setting.
 
 ## Configuration Options
 
