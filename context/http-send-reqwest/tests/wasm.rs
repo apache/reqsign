@@ -18,9 +18,12 @@
 #![cfg(target_arch = "wasm32")]
 
 use bytes::Bytes;
-use http::Request;
+use http::{Request, header};
+use js_sys::wasm_bindgen::{JsCast, JsValue};
+use js_sys::{Function, Promise};
 use reqsign_core::HttpSend;
 use reqsign_http_send_reqwest::ReqwestHttpSend;
+use wasm_bindgen_futures::JsFuture;
 use wasm_bindgen_test::*;
 
 #[wasm_bindgen_test]
@@ -40,6 +43,71 @@ async fn response_body_limit_is_inclusive() {
         .http_send(request("01234567890"))
         .await
         .unwrap_err();
+    assert_eq!(error.kind(), reqsign_core::ErrorKind::Unexpected);
+    assert!(
+        error
+            .to_string()
+            .contains("HTTP response body exceeds configured limit")
+    );
+}
+
+/// Start a one-request loopback server in the Node.js test runner.
+async fn serve_gzip_response(payload: &str) -> String {
+    let start = Function::new_with_args(
+        "payload",
+        r#"
+        return (async () => {
+            const { once } = await import('node:events');
+            const { createServer } = await import('node:http');
+            const { gzipSync } = await import('node:zlib');
+            const compressed = gzipSync(payload);
+            const server = createServer((_request, response) => {
+                response.writeHead(200, {
+                    'Content-Encoding': 'gzip',
+                    'Content-Length': compressed.length,
+                    'Connection': 'close',
+                });
+                response.end(compressed);
+                server.close();
+            });
+            server.listen(0, '127.0.0.1');
+            await once(server, 'listening');
+            server.unref();
+            return `http://127.0.0.1:${server.address().port}/`;
+        })();
+        "#,
+    );
+    let listening: Promise = start
+        .call1(&JsValue::UNDEFINED, &JsValue::from_str(payload))
+        .unwrap()
+        .dyn_into()
+        .unwrap();
+    JsFuture::from(listening)
+        .await
+        .expect("gzip test server must start")
+        .as_string()
+        .unwrap()
+}
+
+#[wasm_bindgen_test]
+async fn response_body_limit_counts_decoded_gzip_bytes() {
+    const LIMIT: usize = 10;
+    let http_send = ReqwestHttpSend::default().with_max_response_body_size(LIMIT);
+    let request = |url: String| Request::get(url).body(Bytes::new()).unwrap();
+
+    let url = serve_gzip_response("0123456789").await;
+    let response = http_send.http_send(request(url)).await.unwrap();
+    assert_eq!(response.body().as_ref(), b"0123456789");
+    assert_eq!(response.headers()[header::CONTENT_ENCODING], "gzip");
+    let encoded_size: usize = response.headers()[header::CONTENT_LENGTH]
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(encoded_size > LIMIT);
+
+    let url = serve_gzip_response("01234567890").await;
+    let error = http_send.http_send(request(url)).await.unwrap_err();
     assert_eq!(error.kind(), reqsign_core::ErrorKind::Unexpected);
     assert!(
         error

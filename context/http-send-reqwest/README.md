@@ -50,12 +50,13 @@ use reqsign_http_send_reqwest::ReqwestHttpSend;
 let http_send = ReqwestHttpSend::default().with_max_response_body_size(1024 * 1024);
 ```
 
-The limit is checked against the declared response length before reading the
-body and while streaming responses without a declared length. Responses at the
-limit are accepted. Exceeding the limit returns an error and the response is
-not returned to the caller. The default adapter remains unlimited for backward
-compatibility. Use `without_max_response_body_size` to remove a configured
-limit, and `max_response_body_size` to inspect the current setting.
+The limit applies to bytes delivered to the adapter as it reads the body. On
+native targets, a known body size can trigger an early rejection. On WebAssembly,
+Fetch can decompress the response, so the limit applies to the delivered bytes
+regardless of the `Content-Length` header. Responses at the limit are accepted,
+and larger responses return an error. The default adapter remains unlimited for
+backward compatibility. Use `without_max_response_body_size` to remove a
+configured limit and `max_response_body_size` to inspect the current setting.
 
 ## Configuration Options
 

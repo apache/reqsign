@@ -266,12 +266,8 @@ async fn collect_wasm_response(
         .await
         .map_err(|e| Error::unexpected("failed to send HTTP request").with_source(e))?;
 
-    if let (Some(limit), Some(content_length)) = (limit, resp.content_length()) {
-        if content_length > limit as u64 {
-            return Err(response_body_limit_error(limit));
-        }
-    }
-
+    // Fetch can decode the body while preserving the encoded Content-Length.
+    // Enforce the limit against the bytes delivered by the stream.
     let status = resp.status();
     let headers = resp.headers().clone();
     let mut body = BytesMut::new();
