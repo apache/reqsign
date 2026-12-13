@@ -1003,9 +1003,7 @@ impl ExternalAccountCredentialProvider {
         let token_resp: StsTokenResponse = serde_json::from_slice(resp.body())
             .map_err(|_| Error::unexpected("failed to parse STS response"))?;
 
-        let expires_at = token_resp
-            .expires_in
-            .map(|expires_in| Timestamp::now() + Duration::from_secs(expires_in));
+        let expires_at = sts_expiration(token_resp.expires_in, Timestamp::now())?;
 
         Ok(Token::new(token_resp.access_token, expires_at))
     }
@@ -1264,6 +1262,16 @@ async fn execute_command_with_env(
         })
 }
 
+fn sts_expiration(expires_in: Option<u64>, started_at: Timestamp) -> Result<Option<Timestamp>> {
+    expires_in
+        .map(|expires_in| {
+            started_at
+                .checked_add(Duration::from_secs(expires_in))
+                .ok_or_else(|| Error::unexpected("OAuth token expiration is invalid"))
+        })
+        .transpose()
+}
+
 #[cfg(windows)]
 fn quote_for_cmd_set(value: &str) -> String {
     value.replace('^', "^^").replace('"', "^\"")
@@ -1400,6 +1408,7 @@ mod tests {
         expected_audience: String,
         expected_subject_token_type: String,
         access_token: String,
+        expires_in: u64,
     }
     impl HttpSend for CaptureStsHttpSend {
         async fn http_send(&self, req: http::Request<Bytes>) -> Result<http::Response<Bytes>> {
@@ -1444,7 +1453,7 @@ mod tests {
 
             let body = serde_json::json!({
                 "access_token": &self.access_token,
-                "expires_in": 3600
+                "expires_in": self.expires_in
             });
             Ok(http::Response::builder()
                 .status(http::StatusCode::OK)
@@ -1692,6 +1701,7 @@ mod tests {
             expected_audience: "aud".to_string(),
             expected_subject_token_type: "urn:ietf:params:oauth:token-type:jwt".to_string(),
             access_token: "access-token".to_string(),
+            expires_in: 3600,
         };
         let fs = MockFileRead::default().with_file("/var/run/token", b"  test-oidc \n");
         let ctx = crate::test_context()
@@ -1723,6 +1733,7 @@ mod tests {
             expected_audience: "aud".to_string(),
             expected_subject_token_type: "urn:ietf:params:oauth:token-type:jwt".to_string(),
             access_token: "access-token".to_string(),
+            expires_in: 3600,
         };
         let ctx = crate::test_context().with_http_send(http);
         let provider =
@@ -1736,6 +1747,52 @@ mod tests {
         assert!(credential.has_valid_token());
         assert!(!format!("{provider:?}").contains("caller.subject.token"));
         Ok(())
+    }
+
+    #[test]
+    fn sts_expiration_preserves_subsecond_precision() {
+        let started_at: Timestamp = "2026-12-12T03:48:53.123456789Z"
+            .parse()
+            .expect("timestamp must parse");
+        let expires_at = sts_expiration(Some(3600), started_at)
+            .expect("expiration must be valid")
+            .expect("expiration must be present");
+
+        assert_eq!(
+            expires_at,
+            "2026-12-12T04:48:53.123456789Z"
+                .parse()
+                .expect("timestamp must parse")
+        );
+        assert_eq!(sts_expiration(None, started_at).unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn sts_expiration_overflow_returns_an_error() {
+        let config = ExternalAccountConfig::new(
+            "aud",
+            "urn:ietf:params:oauth:token-type:jwt",
+            "https://sts.googleapis.com/v1/token",
+        );
+        let http = CaptureStsHttpSend {
+            expected_url: "https://sts.googleapis.com/v1/token".to_string(),
+            expected_scope: "scope-a".to_string(),
+            expected_subject_token: "caller.subject.token".to_string(),
+            expected_audience: "aud".to_string(),
+            expected_subject_token_type: "urn:ietf:params:oauth:token-type:jwt".to_string(),
+            access_token: "access-token".to_string(),
+            expires_in: u64::MAX,
+        };
+        let ctx = crate::test_context().with_http_send(http);
+        let provider =
+            ExternalAccountCredentialProvider::from_subject_token(config, "caller.subject.token")
+                .with_scope("scope-a");
+
+        let err = provider
+            .provide_credential(&ctx)
+            .await
+            .expect_err("an unrepresentable expiration must fail");
+        assert_eq!(err.kind(), reqsign_core::ErrorKind::Unexpected);
     }
 
     #[tokio::test]

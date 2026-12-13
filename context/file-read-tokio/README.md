@@ -27,6 +27,24 @@ let content = ctx.file_read("/path/to/file").await?;
 - **Async File I/O**: Leverages Tokio's async file system operations
 - **Zero Configuration**: Works out of the box with sensible defaults
 - **Lightweight**: Minimal dependencies, only what's needed
+- **Bounded reads**: Optionally reject files larger than a configured limit
+
+## File Size Limits
+
+Credential and configuration files are normally small. Applications that want
+to prevent unexpectedly large files from being buffered can configure a maximum
+size:
+
+```rust
+use reqsign_file_read_tokio::TokioFileRead;
+
+let file_read = TokioFileRead.with_max_file_size(64 * 1024);
+```
+
+The limit applies to the bytes read from each file. Files at the limit are
+accepted, while larger files return an error. A limit of zero accepts only empty
+files. `TokioFileRead::default()` remains unlimited for compatibility, and
+`max_file_size` returns the configured limit.
 
 ## Use Cases
 
