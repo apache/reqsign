@@ -229,8 +229,7 @@ jobs:
         name: Import the ASF project key
         uses: crazy-max/ghaction-import-gpg@2dc316deee8e90f13e1a351ab510b4d5bc0c82cd # v7.0.0
         with:
-          gpg_private_key: ${{ secrets.GPG_SECRET_KEY }}
-          passphrase: ${{ secrets.GPG_PASSPHRASE }}
+          gpg_private_key: ${{ secrets.REQSIGN_GPG_SECRET_KEY }}
       - name: Sign and verify source archive
         env:
           ARCHIVE: ${{ needs.compose.outputs.archive }}
@@ -318,6 +317,7 @@ jobs:
         with:
           project: reqsign
           version: ${{ needs.compose.outputs.version }}
+          source-commit: ${{ needs.compose.outputs.commit }}
           src: ${{ runner.temp }}/signed-source
       - name: Record the candidate handoff
         env:

@@ -157,8 +157,8 @@ Pushing `vX.Y.Z-rc.N` triggers two workflows:
 - [`.github/workflows/release-compose.yml`](../../../.github/workflows/release-compose.yml):
   1. `compose` (`ubuntu-24.04`) runs `scripts` unit tests, validates the RC tag, `reqsign/Cargo.toml` version, and `origin/main` / `release/*` / `rel/*` containment, runs [`scripts/compose_source.py`](../../../scripts/compose_source.py), and emits `apache-reqsign-X.Y.Z.tar.gz` and `apache-reqsign-X.Y.Z.tar.gz.sha512` (with `reproduce-macos` additionally checking macOS vs Ubuntu parity on PRs).
   2. A PMC reviewer listed in `.asf.yaml` approves the `release` GitHub environment.
-  3. `sign` checks that `SOURCE_SIGNING_FINGERPRINT` matches the imported `GPG_SECRET_KEY` and appears in `https://downloads.apache.org/reqsign/KEYS`, then signs `apache-reqsign-X.Y.Z.tar.gz.asc` and verifies `GOODSIG` + `VALIDSIG`.
-  4. `upload` verifies the exact three files (`apache-reqsign-X.Y.Z.tar.gz`, `.sha512`, `.asc`) and pushes them via `apache/tooling-actions/upload-to-atr` to ATR (`project: reqsign`, `version: X.Y.Z`), creating a new revision (`00001`, `00002`, ...).
+  3. `sign` checks that `SOURCE_SIGNING_FINGERPRINT` matches the imported `REQSIGN_GPG_SECRET_KEY` and appears in `https://downloads.apache.org/reqsign/KEYS`, then signs `apache-reqsign-X.Y.Z.tar.gz.asc` and verifies `GOODSIG` + `VALIDSIG`.
+  4. `upload` verifies the exact three files (`apache-reqsign-X.Y.Z.tar.gz`, `.sha512`, `.asc`) and pushes them via `apache/tooling-actions/upload-to-atr` to ATR (`project: reqsign`, `version: X.Y.Z`, `source-commit: COMMIT_SHA`), creating a new revision (`00001`, `00002`, ...).
 - [`.github/workflows/release.yml`](../../../.github/workflows/release.yml): `validate` runs `release_rust` and `scripts` unit tests, `plan.py`, `cargo publish --workspace --dry-run`, and `standalone.py`. The `publish` job is skipped on `-rc.N` tags.
 
 Record the workflow run URLs, ATR candidate revision, and SHA-512 in the tracking issue.
