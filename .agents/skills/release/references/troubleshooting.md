@@ -25,16 +25,16 @@ Start from the failing stage below and confirm configuration before starting a f
 
 If `apache/tooling-actions/upload-to-atr` fails authentication or authorization:
 
-- Confirm **Allow uploads from GitHub Actions** is ticked in the Permissions card on the `reqsign` committee page ([Step 5](https://releases.apache.org/docs/github-actions-uploads#step-5-allow-uploads-on-the-committee-page)), which requires `Reqsign Automated Release Signing <private@reqsign.apache.org>` to be present in `KEYS` and reflected in ATR.
+- Confirm **Allow uploads from GitHub Actions** is ticked in the Permissions card on the `reqsign` committee page ([Step 5](https://releases.apache.org/docs/github-actions-uploads#step-5-allow-uploads-on-the-committee-page)), which requires `Apache Reqsign Automated Release Signing <private@reqsign.apache.org>` to be present in `KEYS` and reflected in ATR.
 - Confirm `https://github.com/apache/reqsign.git` is listed under *Repositories* on the `reqsign` project page ([Step 6](https://releases.apache.org/docs/github-actions-uploads#step-6-list-the-repository-on-the-project)), and under *Actions* -> *Advanced settings* ([Restricting which runs can upload](https://releases.apache.org/docs/github-actions-uploads#restricting-which-runs-can-upload)) confirm **Workflow paths** includes `.github/workflows/release-compose.yml` while **Branches or tags** and **Branch or tag patterns** are either empty or permit `v*` tags.
 - Check the initiating GitHub actor (`github.actor`): ATR OIDC requires an ASF-linked user actor. Dispatches triggered by `github-actions[bot]` fail ATR OIDC.
 - Do not add `github_repository_name` or `github_compose_workflow_path` to `.asf.yaml`: ATR's config endpoint strips or rejects `_TRUSTED_PUBLISHING_FIELDS`, and project GitHub OIDC restrictions are held only in ATR and must be managed in the ATR web UI.
 
 ## Signing Key Mismatch or `KEYS` Propagation Failure (`sign` job)
 
-- `sign` validates that `SOURCE_SIGNING_FINGERPRINT` (`secrets.SOURCE_SIGNING_FINGERPRINT` or `vars.SOURCE_SIGNING_FINGERPRINT`) is 40 or 64 uppercase hex characters, matches the fingerprint imported from `secrets.GPG_SECRET_KEY`, and exists in `https://downloads.apache.org/reqsign/KEYS`.
+- `sign` validates that `SOURCE_SIGNING_FINGERPRINT` (`secrets.SOURCE_SIGNING_FINGERPRINT` or `vars.SOURCE_SIGNING_FINGERPRINT`) is 40 or 64 uppercase hex characters, matches the fingerprint imported from `secrets.REQSIGN_GPG_SECRET_KEY`, and exists in `https://downloads.apache.org/reqsign/KEYS`.
 - ATR uses `keys_mode: reflect` from `https://downloads.apache.org/reqsign/KEYS`. Do not try to upload keys manually in ATR; append new RM personal keys or the ASF Infra automated signing key to `https://dist.apache.org/repos/dist/release/reqsign/KEYS` via SVN and wait for `downloads.apache.org` propagation before running `sign` or `verify.py`.
-- If `GPG_SECRET_KEY` or `SOURCE_SIGNING_FINGERPRINT` is missing from the GitHub `release` environment, complete the ASF Infra onboarding ticket documented in [ATR operations](atr.md#one-time-pmc-onboarding-checklist).
+- If `REQSIGN_GPG_SECRET_KEY` or `SOURCE_SIGNING_FINGERPRINT` is missing from the GitHub `release` environment, complete the ASF Infra onboarding ticket documented in [ATR operations](atr.md#one-time-pmc-onboarding-checklist).
 
 ## Retrying Upload Without Cutting a New RC Tag
 
