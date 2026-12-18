@@ -89,7 +89,7 @@ servers checked into `services/aws-v4/tests/mocks/`.
 ## WASM Compatibility
 
 `reqsign-core` and a subset of services (`aws-v4`, `aws-v4a`, `azure`,
-`aliyun`, `aliyun-drive`, `b2`, `baidu-netdisk`, `tencent`, `cloudflare`,
+`azure-auth`, `aliyun`, `aliyun-drive`, `b2`, `baidu-netdisk`, `tencent`, `cloudflare`,
 `oauth2`, `dropbox`, `http-message-signatures`, `github`, `koofr`, `onedrive`,
 `upyun`, `seafile`, `vercel`, `yandex-disk`) must compile for
 `wasm32-unknown-unknown`. CI verifies this supported subset. GitHub environment,
@@ -107,7 +107,7 @@ need a JavaScript host clock.
   `reqsign-<provider>` service crate, `reqsign-http-message-signatures`,
   `reqsign-file-read-tokio`, and `reqsign-command-execute-tokio`. A breaking
   change in core bumps this whole line together.
-- Provider and shared crates (`reqsign-b2`, `reqsign-aliyun-drive`,
+- Provider and shared crates (`reqsign-azure`, `reqsign-b2`, `reqsign-aliyun-drive`,
   `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`,
   `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`,
   `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`)

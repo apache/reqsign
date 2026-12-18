@@ -544,6 +544,19 @@ Examples:
 - A service-specific signer must not send credentials to an unrelated endpoint
   during signing-time credential refresh or token exchange.
 
+The Azure Service Bus/Event Hubs SAS and Cosmos DB master key helpers in
+`reqsign-azure` are stateless signing primitives. They use caller-provided keys
+and a caller-supplied `CryptoProvider`, and do not discover credentials, cache
+tokens, or perform I/O. SAS generation signs the encoded audience URI and
+absolute expiry using the key's text bytes. The caller chooses the audience and
+expiry. Cosmos DB authorization Base64-decodes the master key (zeroizing the
+decoded bytes on drop), lowercases the method, resource type, and date, and
+preserves the resource link. The caller chooses the resource identity for the
+operation and sends the same date in `x-ms-date`, along with the required
+`x-ms-version` header. Both helpers return secret-bearing authorization values.
+Errors must not expose the keys. Their shared `azure-auth` facade feature is
+independent of Azure Storage credential defaults.
+
 Google Cloud Storage V4 signed URLs accept 1 through 604800 encoded whole
 seconds. The signer appends authentication parameters to the original URI and
 normalizes headers only in the canonical request. It synthesizes `Host` when
@@ -665,7 +678,9 @@ fields, the endpoint, credentials, and parser and transport sources.
 ### 4.9 WASM compatibility
 
 `reqsign-core` and the supported subset of services are expected to compile for
-`wasm32-unknown-unknown`.
+`wasm32-unknown-unknown`. The stateless Azure Service Bus/Event Hubs SAS and
+Cosmos DB master key helpers support this target without context adapters or a
+JavaScript clock.
 
 In scope:
 

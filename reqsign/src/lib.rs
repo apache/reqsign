@@ -45,6 +45,9 @@ pub mod aws;
 #[cfg(feature = "azure")]
 pub mod azure;
 
+#[cfg(feature = "azure-auth")]
+pub use reqsign_azure as azure_auth;
+
 #[cfg(feature = "b2")]
 pub mod b2;
 
