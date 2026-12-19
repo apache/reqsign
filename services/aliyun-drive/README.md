@@ -1,7 +1,7 @@
 # reqsign-aliyun-drive
 
 Aliyun Drive Open Platform OAuth credentials and request signing for
-[Reqsign](../README.md).
+[Reqsign](../../README.md).
 
 This crate provides:
 
