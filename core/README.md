@@ -70,14 +70,6 @@ The `Signer` orchestrates the signing process by:
 2. Building signing requests with the builder
 3. Applying signatures to HTTP requests
 
-## Examples
-
-Check out the [custom_signer example](examples/custom_signer.rs) to see how to implement your own signing logic.
-
-```bash
-cargo run --example custom_signer
-```
-
 ## Integration
 
 This crate is typically used with service-specific implementations:
