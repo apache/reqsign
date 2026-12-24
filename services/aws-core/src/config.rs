@@ -448,13 +448,14 @@ async fn read_ini(ctx: &Context, path: Option<String>) -> Result<Ini> {
         .map_err(|_| Error::config_invalid("failed to parse AWS shared configuration"))?;
     // AWS property names are case-insensitive. If a name is also present in lower
     // case, that one is used, whatever the order.
+    // `contains_key` ignores case if `rust-ini/case-insensitive` is enabled.
     for (_, properties) in ini.iter_mut() {
         let original = std::mem::take(properties);
         for (key, value) in original.iter() {
             let name = key.to_ascii_lowercase();
             if name == key {
                 properties.append(name, value);
-            } else if !original.contains_key(&name) {
+            } else if !original.iter().any(|(other, _)| other == name) {
                 properties.insert(name, value);
             }
         }
