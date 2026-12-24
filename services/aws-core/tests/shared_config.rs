@@ -18,8 +18,10 @@
 mod common;
 
 use bytes::Bytes;
-use reqsign_aws_core::{IMDSv2RegionProvider, SharedConfig};
-use reqsign_core::{Context, Error, ErrorKind, FileRead, HttpSend, Result, StaticEnv};
+use reqsign_aws_core::{IMDSv2RegionProvider, ProfileCredentialProvider, SharedConfig};
+use reqsign_core::{
+    Context, Error, ErrorKind, FileRead, HttpSend, ProvideCredential, Result, StaticEnv,
+};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -158,6 +160,116 @@ async fn default_profile_and_alternate_paths() -> Result<()> {
         .await?;
     assert_eq!(p.region(), Some("explicit-region"));
     assert_eq!(p.endpoint_url(), Some("https://explicit.invalid"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_default_replaces_default() -> Result<()> {
+    let default = "[default]\nregion = default-region\nendpoint_url = https://default.invalid\naws_access_key_id = default-key\naws_secret_access_key = default-secret\n";
+    let prefixed = "[profile default]\nregion = prefixed-region\naws_access_key_id = prefixed-key\naws_secret_access_key = prefixed-secret\n";
+    for content in [
+        prefixed.to_string(),
+        format!("{default}{prefixed}"),
+        format!("{prefixed}{default}"),
+    ] {
+        let ctx = context(&[("/test-home/.aws/config", &content)], &[]);
+        let profile = SharedConfig::new().load(&ctx).await?;
+        assert_eq!(profile.region(), Some("prefixed-region"));
+        assert_eq!(profile.endpoint_url(), None);
+        let credential = ProfileCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?
+            .expect("credential must be loaded");
+        assert_eq!(credential.access_key_id, "prefixed-key");
+        assert_eq!(credential.secret_access_key, "prefixed-secret");
+    }
+
+    // The credentials file has no `profile` prefix.
+    let ctx = context(&[("/test-home/.aws/credentials", prefixed)], &[]);
+    assert_eq!(SharedConfig::new().load(&ctx).await?.region(), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_case_of_profile_default_does_not_replace_default() -> Result<()> {
+    let ctx = context(
+        &[(
+            "/test-home/.aws/config",
+            "[default]\nregion = west\naws_access_key_id = ordinary\naws_secret_access_key = one\n[profile Default]\nregion = east\naws_access_key_id = named\naws_secret_access_key = two\n",
+        )],
+        &[],
+    );
+    let profile = SharedConfig::new().load(&ctx).await?;
+    assert_eq!(profile.region(), Some("west"));
+    let credential = ProfileCredentialProvider::new()
+        .provide_credential(&ctx)
+        .await?
+        .expect("credential must be loaded");
+    assert_eq!(credential.access_key_id, "ordinary");
+    Ok(())
+}
+
+#[tokio::test]
+async fn property_names_are_case_insensitive() -> Result<()> {
+    let ctx = context(
+        &[
+            (
+                "/test-home/.aws/config",
+                "[default]\nRegion = config-region\n",
+            ),
+            (
+                "/test-home/.aws/credentials",
+                "[default]\nAWS_ACCESS_KEY_ID = Key\nAWS_SECRET_ACCESS_KEY = Secret\n",
+            ),
+        ],
+        &[],
+    );
+    let profile = SharedConfig::new().load(&ctx).await?;
+    assert_eq!(profile.region(), Some("config-region"));
+    let credential = ProfileCredentialProvider::new()
+        .provide_credential(&ctx)
+        .await?
+        .expect("credential must be loaded");
+    assert_eq!(credential.access_key_id, "Key");
+    assert_eq!(credential.secret_access_key, "Secret");
+    Ok(())
+}
+
+#[tokio::test]
+async fn lower_case_property_name_wins_over_other_cases() -> Result<()> {
+    let upper = "AWS_ACCESS_KEY_ID = upper\n";
+    let lower = "aws_access_key_id = lower\n";
+    let mut cases = vec![format!("{upper}{lower}")];
+    // With `rust-ini/case-insensitive`, the parser keeps only the first spelling.
+    let ini = ini::Ini::load_from_str("A = 1").expect("valid INI");
+    if !ini.general_section().contains_key("a") {
+        cases.push(format!("{lower}{upper}"));
+    }
+    for keys in cases {
+        let content = format!("[default]\n{keys}aws_secret_access_key = secret\n");
+        let ctx = context(&[("/test-home/.aws/config", &content)], &[]);
+        let credential = ProfileCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?
+            .expect("credential must be loaded");
+        assert_eq!(credential.access_key_id, "lower");
+        let profile = SharedConfig::new().load(&ctx).await?;
+        assert_eq!(profile.get("aws_access_key_id"), Some("lower"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_get_ignores_case() -> Result<()> {
+    let ctx = context(
+        &[("/test-home/.aws/config", "[default]\nRole_Arn = role\n")],
+        &[],
+    );
+    let profile = SharedConfig::new().load(&ctx).await?;
+    for key in ["Role_Arn", "role_arn", "ROLE_ARN"] {
+        assert_eq!(profile.get(key), Some("role"));
+    }
+    assert_eq!(profile.get("missing"), None);
     Ok(())
 }
 

@@ -27,8 +27,10 @@ use std::fmt;
 /// `AWS_CONFIG_FILE`, or `AWS_SHARED_CREDENTIALS_FILE` environment variable, then
 /// `default`, `~/.aws/config`, or `~/.aws/credentials`. Named config sections use
 /// `[profile name]`; credentials sections use `[name]`. A named profile does not
-/// inherit `[default]`. Credentials-file properties override config-file properties
-/// individually, while properties present in only one file are retained.
+/// inherit `[default]`. In the config file, `[profile default]` fully replaces
+/// `[default]`. Property names are case-insensitive and stored in lower case.
+/// Credentials-file properties override config-file properties individually, while
+/// properties present in only one file are retained.
 ///
 /// Unreadable files (including missing files) and unavailable home directories are
 /// treated as absent, as in the credential providers. Malformed readable files are
@@ -117,7 +119,17 @@ impl SharedConfig {
     }
 
     pub(crate) async fn load_config_file(&self, ctx: &Context) -> Result<Ini> {
-        read_ini(ctx, self.config_file_path(ctx)).await
+        let mut config = read_ini(ctx, self.config_file_path(ctx)).await?;
+        // As in the AWS SDKs, `[profile default]` fully replaces `[default]`.
+        // `delete` ignores case if `rust-ini/case-insensitive` is enabled, but
+        // `[profile Default]` is another profile.
+        let has_prefixed = config.sections().any(|s| s == Some("profile default"));
+        let prefixed = has_prefixed.then(|| config.delete(Some("profile default")));
+        if let Some(profile) = prefixed.flatten() {
+            config.delete(Some("default"));
+            config.entry(Some("default".into())).or_insert(profile);
+        }
+        Ok(config)
     }
 
     pub(crate) async fn load_credentials_file(&self, ctx: &Context) -> Result<Ini> {
@@ -381,9 +393,12 @@ impl Profile {
     pub fn name(&self) -> &str {
         &self.name
     }
-    /// Merged file property, before explicit or environment overrides.
+    /// Merged file property, before explicit or environment overrides. The case of
+    /// `key` is ignored.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.properties.get(key).map(String::as_str)
+        self.properties
+            .get(&key.to_ascii_lowercase())
+            .map(String::as_str)
     }
     /// Region after explicit and environment overrides, without metadata discovery.
     pub fn region(&self) -> Option<&str> {
@@ -433,8 +448,23 @@ async fn read_ini(ctx: &Context, path: Option<String>) -> Result<Ini> {
     };
     let content = std::str::from_utf8(&content)
         .map_err(|_| Error::config_invalid("AWS shared configuration is not UTF-8"))?;
-    Ini::load_from_str_opt(content, aws_parse_options())
-        .map_err(|_| Error::config_invalid("failed to parse AWS shared configuration"))
+    let mut ini = Ini::load_from_str_opt(content, aws_parse_options())
+        .map_err(|_| Error::config_invalid("failed to parse AWS shared configuration"))?;
+    // AWS property names are case-insensitive. If a name is also present in lower
+    // case, that one is used, whatever the order.
+    // `contains_key` ignores case if `rust-ini/case-insensitive` is enabled.
+    for (_, properties) in ini.iter_mut() {
+        let original = std::mem::take(properties);
+        for (key, value) in original.iter() {
+            let name = key.to_ascii_lowercase();
+            if name == key {
+                properties.append(name, value);
+            } else if !original.iter().any(|(other, _)| other == name) {
+                properties.insert(name, value);
+            }
+        }
+    }
+    Ok(ini)
 }
 
 fn file_path(ctx: &Context, explicit: Option<&str>, env: &str, default: &str) -> Option<String> {
