@@ -389,9 +389,12 @@ impl Profile {
     pub fn name(&self) -> &str {
         &self.name
     }
-    /// Merged file property by its lower-case name, before explicit or environment overrides.
+    /// Merged file property, before explicit or environment overrides. The case of
+    /// `key` is ignored.
     pub fn get(&self, key: &str) -> Option<&str> {
-        self.properties.get(key).map(String::as_str)
+        self.properties
+            .get(&key.to_ascii_lowercase())
+            .map(String::as_str)
     }
     /// Region after explicit and environment overrides, without metadata discovery.
     pub fn region(&self) -> Option<&str> {
@@ -443,10 +446,17 @@ async fn read_ini(ctx: &Context, path: Option<String>) -> Result<Ini> {
         .map_err(|_| Error::config_invalid("AWS shared configuration is not UTF-8"))?;
     let mut ini = Ini::load_from_str_opt(content, aws_parse_options())
         .map_err(|_| Error::config_invalid("failed to parse AWS shared configuration"))?;
-    // AWS property names are case-insensitive.
+    // AWS property names are case-insensitive. If a name is also present in lower
+    // case, that one is used, whatever the order.
     for (_, properties) in ini.iter_mut() {
-        for (key, value) in std::mem::take(properties) {
-            properties.append(key.to_ascii_lowercase(), value);
+        let original = std::mem::take(properties);
+        for (key, value) in original.iter() {
+            let name = key.to_ascii_lowercase();
+            if name == key {
+                properties.append(name, value);
+            } else if !original.contains_key(&name) {
+                properties.insert(name, value);
+            }
         }
     }
     Ok(ini)

@@ -217,6 +217,38 @@ async fn property_names_are_case_insensitive() -> Result<()> {
 }
 
 #[tokio::test]
+async fn lower_case_property_name_wins_over_other_cases() -> Result<()> {
+    let upper = "AWS_ACCESS_KEY_ID = upper\n";
+    let lower = "aws_access_key_id = lower\n";
+    for keys in [format!("{upper}{lower}"), format!("{lower}{upper}")] {
+        let content = format!("[default]\n{keys}aws_secret_access_key = secret\n");
+        let ctx = context(&[("/test-home/.aws/config", &content)], &[]);
+        let credential = ProfileCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?
+            .expect("credential must be loaded");
+        assert_eq!(credential.access_key_id, "lower");
+        let profile = SharedConfig::new().load(&ctx).await?;
+        assert_eq!(profile.get("aws_access_key_id"), Some("lower"));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn profile_get_ignores_case() -> Result<()> {
+    let ctx = context(
+        &[("/test-home/.aws/config", "[default]\nRole_Arn = role\n")],
+        &[],
+    );
+    let profile = SharedConfig::new().load(&ctx).await?;
+    for key in ["Role_Arn", "role_arn", "ROLE_ARN"] {
+        assert_eq!(profile.get(key), Some("role"));
+    }
+    assert_eq!(profile.get("missing"), None);
+    Ok(())
+}
+
+#[tokio::test]
 async fn override_and_environment_precedence() -> Result<()> {
     let ctx = context(
         &[(
