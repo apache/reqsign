@@ -27,8 +27,10 @@ use std::fmt;
 /// `AWS_CONFIG_FILE`, or `AWS_SHARED_CREDENTIALS_FILE` environment variable, then
 /// `default`, `~/.aws/config`, or `~/.aws/credentials`. Named config sections use
 /// `[profile name]`; credentials sections use `[name]`. A named profile does not
-/// inherit `[default]`. Credentials-file properties override config-file properties
-/// individually, while properties present in only one file are retained.
+/// inherit `[default]`. In the config file, `[profile default]` fully replaces
+/// `[default]`. Property names are case-insensitive and stored in lower case.
+/// Credentials-file properties override config-file properties individually, while
+/// properties present in only one file are retained.
 ///
 /// Unreadable files (including missing files) and unavailable home directories are
 /// treated as absent, as in the credential providers. Malformed readable files are
@@ -117,7 +119,13 @@ impl SharedConfig {
     }
 
     pub(crate) async fn load_config_file(&self, ctx: &Context) -> Result<Ini> {
-        read_ini(ctx, self.config_file_path(ctx)).await
+        let mut config = read_ini(ctx, self.config_file_path(ctx)).await?;
+        // As in the AWS SDKs, `[profile default]` fully replaces `[default]`.
+        if let Some(profile) = config.delete(Some("profile default")) {
+            config.delete(Some("default"));
+            config.entry(Some("default".into())).or_insert(profile);
+        }
+        Ok(config)
     }
 
     pub(crate) async fn load_credentials_file(&self, ctx: &Context) -> Result<Ini> {
@@ -381,7 +389,7 @@ impl Profile {
     pub fn name(&self) -> &str {
         &self.name
     }
-    /// Merged file property, before explicit or environment overrides.
+    /// Merged file property by its lower-case name, before explicit or environment overrides.
     pub fn get(&self, key: &str) -> Option<&str> {
         self.properties.get(key).map(String::as_str)
     }
@@ -433,8 +441,15 @@ async fn read_ini(ctx: &Context, path: Option<String>) -> Result<Ini> {
     };
     let content = std::str::from_utf8(&content)
         .map_err(|_| Error::config_invalid("AWS shared configuration is not UTF-8"))?;
-    Ini::load_from_str_opt(content, aws_parse_options())
-        .map_err(|_| Error::config_invalid("failed to parse AWS shared configuration"))
+    let mut ini = Ini::load_from_str_opt(content, aws_parse_options())
+        .map_err(|_| Error::config_invalid("failed to parse AWS shared configuration"))?;
+    // AWS property names are case-insensitive.
+    for (_, properties) in ini.iter_mut() {
+        for (key, value) in std::mem::take(properties) {
+            properties.append(key.to_ascii_lowercase(), value);
+        }
+    }
+    Ok(ini)
 }
 
 fn file_path(ctx: &Context, explicit: Option<&str>, env: &str, default: &str) -> Option<String> {
