@@ -7,7 +7,7 @@ Signing HTTP requests for AWS, Azure, Cloudflare, Dropbox, GitHub, Google, Huawe
 This crate provides a unified interface for signing HTTP requests across multiple cloud providers:
 
 - **AWS**: Signature V4 for AWS services
-- **Azure**: Azure Storage services
+- **Azure**: Azure Storage, Service Bus/Event Hubs SAS, and Cosmos DB master key signing
 - **Baidu Netdisk**: Access-token query signing and single-use refresh-token rotation
 - **Cloudflare**: Cloudflare API v4 requests with an API token, including KV and D1
 - **Dropbox**: OAuth 2.0 bearer authentication
@@ -281,6 +281,7 @@ let signer = seafile::default_signer(ctx.clone());
 - `aws-v4`: Enable AWS Signature V4 signing support
 - `aws-v4a`: Enable AWS Signature V4a multi-region signing support
 - `azure`: Enable Azure Storage support
+- `azure-auth`: Enable Service Bus/Event Hubs SAS and Cosmos DB master key signing primitives through `azure_auth::{service_bus, cosmos_db}`
 - `b2`: Enable Backblaze B2 Native API support
 - `baidu-netdisk`: Enable Baidu Netdisk support
 - `cloudflare`: Enable Cloudflare API support (KV and D1)

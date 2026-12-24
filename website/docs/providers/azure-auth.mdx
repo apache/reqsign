@@ -1,0 +1,80 @@
+---
+title: Azure Service Bus, Event Hubs, and Cosmos DB
+description: Lightweight HMAC-SHA256 signing primitives for Azure Service Bus/Event Hubs SAS and Cosmos DB master keys.
+---
+
+{/*
+ Licensed to the Apache Software Foundation (ASF) under one
+ or more contributor license agreements.  See the NOTICE file
+ distributed with this work for additional information
+ regarding copyright ownership.  The ASF licenses this file
+ to you under the Apache License, Version 2.0 (the
+ "License"); you may not use this file except in compliance
+ with the License.  You may obtain a copy of the License at
+
+   http://www.apache.org/licenses/LICENSE-2.0
+
+ Unless required by applicable law or agreed to in writing,
+ software distributed under the License is distributed on an
+ "AS IS" BASIS, WITHOUT WARRANTIES OR CONDITIONS OF ANY
+ KIND, either express or implied.  See the License for the
+ specific language governing permissions and limitations
+ under the License.
+*/}
+
+import ProviderFacts from "@site/src/components/providers/ProviderFacts";
+import ProviderDetails from "@site/src/components/providers/ProviderDetails";
+
+<ProviderFacts id="azure-auth" />
+
+## Get started
+
+```bash
+cargo add reqsign --features azure-auth
+```
+
+Both helpers are stateless signing primitives that take a
+`CryptoProvider` (for example from `ctx.crypto_provider()?`) and return an
+`Authorization` header value:
+
+```rust
+use reqsign::azure_auth::{cosmos_db, service_bus};
+use reqsign::default_context;
+
+let ctx = default_context();
+let crypto = ctx.crypto_provider()?;
+
+// Service Bus / Event Hubs SharedAccessSignature
+let sas = service_bus::generate_sas_token(
+    crypto,
+    "https://example.servicebus.windows.net/myqueue",
+    "SendPolicy",
+    "<shared-access-key>",
+    1893456000,
+)?;
+
+// Cosmos DB SQL API master key authorization
+let auth = cosmos_db::generate_authorization(
+    crypto,
+    "GET",
+    "dbs",
+    "dbs/ToDoList",
+    "Thu, 27 Apr 2017 00:51:12 GMT",
+    "<base64-master-key>",
+)?;
+```
+
+## Scope
+
+- **Service Bus / Event Hubs SAS** uses the shared access key's raw UTF-8
+  bytes, signs `<encoded_uri>\n<expires_at>`, and encodes `sr`, `sig`, and
+  `skn`.
+- **Cosmos DB Master Key** Base64-decodes the account key, lowercases the HTTP
+  method, resource type, and date while preserving the case-sensitive resource
+  link, and returns the percent-encoded `type=master&ver=1.0&sig=...` header
+  value. Send the exact same date in `x-ms-date` alongside `x-ms-version`.
+- Credential discovery, token caching, AMQP framing, Cosmos DB gateway routing,
+  partition caches, and retries remain with the host application.
+- Independent of `reqsign-azure-storage` and the `azure` facade feature.
+
+<ProviderDetails id="azure-auth" />
