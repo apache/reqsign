@@ -191,6 +191,25 @@ async fn profile_default_replaces_default() -> Result<()> {
 }
 
 #[tokio::test]
+async fn other_case_of_profile_default_does_not_replace_default() -> Result<()> {
+    let ctx = context(
+        &[(
+            "/test-home/.aws/config",
+            "[default]\nregion = west\naws_access_key_id = ordinary\naws_secret_access_key = one\n[profile Default]\nregion = east\naws_access_key_id = named\naws_secret_access_key = two\n",
+        )],
+        &[],
+    );
+    let profile = SharedConfig::new().load(&ctx).await?;
+    assert_eq!(profile.region(), Some("west"));
+    let credential = ProfileCredentialProvider::new()
+        .provide_credential(&ctx)
+        .await?
+        .expect("credential must be loaded");
+    assert_eq!(credential.access_key_id, "ordinary");
+    Ok(())
+}
+
+#[tokio::test]
 async fn property_names_are_case_insensitive() -> Result<()> {
     let ctx = context(
         &[

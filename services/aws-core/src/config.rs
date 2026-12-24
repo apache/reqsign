@@ -121,7 +121,11 @@ impl SharedConfig {
     pub(crate) async fn load_config_file(&self, ctx: &Context) -> Result<Ini> {
         let mut config = read_ini(ctx, self.config_file_path(ctx)).await?;
         // As in the AWS SDKs, `[profile default]` fully replaces `[default]`.
-        if let Some(profile) = config.delete(Some("profile default")) {
+        // `delete` ignores case if `rust-ini/case-insensitive` is enabled, but
+        // `[profile Default]` is another profile.
+        let has_prefixed = config.sections().any(|s| s == Some("profile default"));
+        let prefixed = has_prefixed.then(|| config.delete(Some("profile default")));
+        if let Some(profile) = prefixed.flatten() {
             config.delete(Some("default"));
             config.entry(Some("default".into())).or_insert(profile);
         }
