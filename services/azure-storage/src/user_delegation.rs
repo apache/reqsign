@@ -161,70 +161,6 @@ pub(crate) fn user_delegation_key_covers(
         && key.signed_expiry > current_time
 }
 
-#[cfg(test)]
-mod cache_tests {
-    use super::*;
-
-    fn timestamp(value: &str) -> Timestamp {
-        value.parse().expect("timestamp must parse")
-    }
-
-    fn key(expiry: Timestamp, value: &str) -> UserDelegationKey {
-        UserDelegationKey {
-            signed_oid: "oid".to_string(),
-            signed_tid: "tid".to_string(),
-            signed_start: timestamp("2030-01-01T00:00:00Z"),
-            signed_expiry: expiry,
-            signed_service: "b".to_string(),
-            signed_version: DEFAULT_USER_DELEGATION_KEY_API_VERSION.to_string(),
-            value: value.to_string(),
-        }
-    }
-
-    #[test]
-    fn wire_time_rounding_preserves_bounds() {
-        let fractional = timestamp("2030-01-01T00:00:00.500Z");
-
-        assert_eq!(
-            floor_to_wire_second(fractional).expect("floor must succeed"),
-            timestamp("2030-01-01T00:00:00Z")
-        );
-        assert_eq!(
-            ceil_to_wire_second(fractional).expect("ceil must succeed"),
-            timestamp("2030-01-01T00:00:01Z")
-        );
-    }
-
-    #[test]
-    fn cache_is_bounded_and_drops_expired_entries() {
-        let now = timestamp("2030-01-01T00:00:00Z");
-        let expiry = now + Duration::from_secs(60);
-        let mut cache = UserDelegationKeyCache::default();
-
-        for index in 0..=USER_DELEGATION_KEY_CACHE_CAPACITY {
-            cache.insert(format!("key-{index}"), key(expiry, "a2V5"), now);
-        }
-
-        assert_eq!(cache.len(), USER_DELEGATION_KEY_CACHE_CAPACITY);
-        assert!(cache.find_cloned(&"key-0".to_string(), |_| true).is_none());
-        assert!(
-            cache
-                .find_cloned(&format!("key-{USER_DELEGATION_KEY_CACHE_CAPACITY}"), |_| {
-                    true
-                },)
-                .is_some()
-        );
-
-        cache.insert("expired".to_string(), key(now, "expired"), now);
-        assert_eq!(cache.len(), USER_DELEGATION_KEY_CACHE_CAPACITY);
-        assert!(
-            cache
-                .find_cloned(&"expired".to_string(), |_| true)
-                .is_none()
-        );
-    }
-}
-
 pub(crate) struct UserDelegationKeyRequest<'a> {
     /// Encoded account root without a trailing slash.
     pub account_endpoint: &'a str,
@@ -536,5 +472,69 @@ impl UserDelegationSharedAccessSignature {
         elements.push(("sig".to_string(), sig));
 
         Ok(elements)
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    fn timestamp(value: &str) -> Timestamp {
+        value.parse().expect("timestamp must parse")
+    }
+
+    fn key(expiry: Timestamp, value: &str) -> UserDelegationKey {
+        UserDelegationKey {
+            signed_oid: "oid".to_string(),
+            signed_tid: "tid".to_string(),
+            signed_start: timestamp("2030-01-01T00:00:00Z"),
+            signed_expiry: expiry,
+            signed_service: "b".to_string(),
+            signed_version: DEFAULT_USER_DELEGATION_KEY_API_VERSION.to_string(),
+            value: value.to_string(),
+        }
+    }
+
+    #[test]
+    fn wire_time_rounding_preserves_bounds() {
+        let fractional = timestamp("2030-01-01T00:00:00.500Z");
+
+        assert_eq!(
+            floor_to_wire_second(fractional).expect("floor must succeed"),
+            timestamp("2030-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            ceil_to_wire_second(fractional).expect("ceil must succeed"),
+            timestamp("2030-01-01T00:00:01Z")
+        );
+    }
+
+    #[test]
+    fn cache_is_bounded_and_drops_expired_entries() {
+        let now = timestamp("2030-01-01T00:00:00Z");
+        let expiry = now + Duration::from_secs(60);
+        let mut cache = UserDelegationKeyCache::default();
+
+        for index in 0..=USER_DELEGATION_KEY_CACHE_CAPACITY {
+            cache.insert(format!("key-{index}"), key(expiry, "a2V5"), now);
+        }
+
+        assert_eq!(cache.len(), USER_DELEGATION_KEY_CACHE_CAPACITY);
+        assert!(cache.find_cloned(&"key-0".to_string(), |_| true).is_none());
+        assert!(
+            cache
+                .find_cloned(&format!("key-{USER_DELEGATION_KEY_CACHE_CAPACITY}"), |_| {
+                    true
+                },)
+                .is_some()
+        );
+
+        cache.insert("expired".to_string(), key(now, "expired"), now);
+        assert_eq!(cache.len(), USER_DELEGATION_KEY_CACHE_CAPACITY);
+        assert!(
+            cache
+                .find_cloned(&"expired".to_string(), |_| true)
+                .is_none()
+        );
     }
 }
