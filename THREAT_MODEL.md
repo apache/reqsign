@@ -527,7 +527,15 @@ Examples:
   unintentionally moving authority to query parameters.
 - Query-based signing and presigning must apply expiry and signed query
   parameters according to the provider's rules and must not leave stale
-  signature material from a previous signing pass.
+  signature material from a previous signing pass. Signers that append
+  authentication fields to the caller's query must preserve its wire bytes
+  and keep the new fields separate. A trailing `?` in a query value is data,
+  so `?a=b?` becomes `?a=b?&sig=...`.
+- Tencent COS header signatures (`expires_in = None`) default to one hour.
+  The configured header lifetime must be a positive whole number of seconds.
+  `Some(duration)` selects query signing and uses that duration independently
+  of the header lifetime. In both modes, the credential must remain valid
+  beyond the end of the interval in `q-sign-time` and `q-key-time`.
 - Azure Account SAS issuance takes a Shared Key for the configured account
   and locally signs the caller-selected services, resource types, permissions,
   and validity window. The signed protocol, IP range, and encryption scope
