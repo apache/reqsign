@@ -333,6 +333,10 @@ mod tests {
     async fn test_process_command_arguments() {
         let cases: &[(&str, &[&str])] = &[
             ("helper", &["helper"]),
+            (
+                "helper\n  --label \"a # b\"\n  --tag \"c ; d\"",
+                &["helper", "--label", "a # b", "--tag", "c ; d"],
+            ),
             ("  helper\t--role  value  ", &["helper", "--role", "value"]),
             (
                 r#"credential-helper --role "role with spaces""#,

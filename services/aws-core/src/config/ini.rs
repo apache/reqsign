@@ -74,10 +74,18 @@ pub(super) fn parse(bytes: &[u8]) -> Result<Sections> {
         // Consume the entire block before resolving duplicates so a discarded
         // property can never contribute a continuation to the winning value.
         let mut value = value.trim().to_owned();
+        // An empty first value introduces nested properties. In ordinary
+        // multiline values, inline comment markers are literal text.
+        let nested = value.is_empty();
         while let Some((_, continuation)) = lines.next_if(|(_, line)| line.starts_with([' ', '\t']))
         {
             value.push('\n');
-            value.push_str(strip_comment(continuation).trim());
+            let continuation = if nested {
+                strip_comment(continuation)
+            } else {
+                continuation
+            };
+            value.push_str(continuation.trim());
         }
         let name = key.to_ascii_lowercase();
         if name == key {
