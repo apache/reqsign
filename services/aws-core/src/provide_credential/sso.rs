@@ -294,12 +294,10 @@ impl SSOCredentialProvider {
                 )
             });
 
-        let params = serde_urlencoded::to_string([
-            ("role_name", &config.sso_role_name),
-            ("account_id", &config.sso_account_id),
-        ])
-        .map_err(|e| Error::unexpected(format!("failed to encode query params: {e}")))?;
-
+        let params = form_urlencoded::Serializer::new(String::new())
+            .append_pair("role_name", &config.sso_role_name)
+            .append_pair("account_id", &config.sso_account_id)
+            .finish();
         let url = format!("{endpoint}?{params}");
 
         let mut bearer = http::HeaderValue::from_str(access_token)
