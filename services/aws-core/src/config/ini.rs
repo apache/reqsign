@@ -179,7 +179,10 @@ KEY=ignored
   ignored line",
         )
         .unwrap();
-        assert_eq!(sections["dev"]["key"], "new\nfirst\nsecond");
+        assert_eq!(
+            sections["dev"]["key"],
+            "new\nfirst\t# comment\nsecond ; comment"
+        );
         assert_eq!(sections["dev"]["region"], "east");
         assert_eq!(sections["other"]["key"], "other");
     }
