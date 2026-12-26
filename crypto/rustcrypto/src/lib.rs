@@ -17,16 +17,20 @@
 
 //! Pure Rust [`CryptoProvider`] for reqsign based on the RustCrypto crates.
 //!
-//! MD5, SHA-1, SHA-256, HMAC-SHA-1, HMAC-SHA-256, and HMAC-SHA-512 are always
-//! available. The optional `rsa`, `p256`, and `aes-gcm` features, all enabled
-//! by default, add RSA PKCS#1 v1.5 and RSA-PSS signing, ECDSA P-256 signing,
-//! and AES-GCM encryption plus secure random generation. Disabled operations
-//! return [`reqsign_core::ErrorKind::ConfigInvalid`] and name the missing feature. RSA, AES-GCM, and secure random generation are native-only;
-//! on `wasm32` they return `ConfigInvalid` even when their feature is enabled.
+//! SHA-1, SHA-256, HMAC-SHA-1, HMAC-SHA-256, and HMAC-SHA-512 are always
+//! available. No optional features are enabled by default. Select `aws-v4a`
+//! for P-256, `upyun` for MD5, or `azure`, `google`, `http-message-signatures`,
+//! or `oracle` for RSA. You can also select `md5`, `p256`, `rsa`, and `aes-gcm`
+//! directly or enable all four with `all`.
+//!
+//! Disabled operations return [`reqsign_core::ErrorKind::ConfigInvalid`] and
+//! name the missing feature. RSA, AES-GCM, and secure random generation
+//! (included in `aes-gcm`) return `ConfigInvalid` on `wasm32` even when enabled.
 
 use std::sync::Arc;
 
 use hmac::{Hmac, KeyInit, Mac};
+#[cfg(feature = "md5")]
 use md5::Md5;
 #[cfg(feature = "p256")]
 use p256::ecdsa::signature::Signer;
@@ -37,7 +41,12 @@ use reqsign_core::{Error, Result};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 
-#[cfg(any(not(feature = "rsa"), not(feature = "p256"), not(feature = "aes-gcm")))]
+#[cfg(not(all(
+    feature = "md5",
+    feature = "rsa",
+    feature = "p256",
+    feature = "aes-gcm"
+)))]
 fn missing_feature(operation: &str, feature: &str) -> Error {
     Error::config_invalid(format!(
         "{operation} requires the `{feature}` feature of reqsign-crypto-rustcrypto"
@@ -94,8 +103,14 @@ impl CryptoProvider for RustCryptoProvider {
         Ok(Sha256::digest(input).into())
     }
 
+    #[cfg(feature = "md5")]
     fn md5(&self, input: &[u8]) -> Result<[u8; 16]> {
         Ok(Md5::digest(input).into())
+    }
+
+    #[cfg(not(feature = "md5"))]
+    fn md5(&self, _: &[u8]) -> Result<[u8; 16]> {
+        Err(missing_feature("MD5", "md5"))
     }
 
     fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {

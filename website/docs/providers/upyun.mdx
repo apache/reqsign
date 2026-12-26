@@ -63,6 +63,10 @@ credentials are unscoped unless the caller sets a bucket. The default source
 and prepended providers fail closed: a provider error is returned instead of
 falling through to a lower-priority source.
 
+Upyun signing always requires MD5 for the operator password. The facade
+selects it with `upyun` and `default-crypto`. If you use
+`reqsign-crypto-rustcrypto` 2.x directly, enable its `upyun` preset.
+
 The signer adds `Date` and `Authorization`. Set `Content-MD5` before signing
 when the request body should participate in the signature. The signed URI is
 the request's wire path and raw query exactly as supplied, so endpoints such as

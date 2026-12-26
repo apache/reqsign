@@ -11,9 +11,9 @@ are outside this first version.
 
 Algorithms come from the [`CryptoProvider`][provider] selected through the
 `Context`: HMAC-SHA256 with raw key bytes, and RSASSA-PKCS1-v1_5 with SHA-256
-using an unencrypted PKCS#1 or PKCS#8 PEM private key. The RustCrypto provider
-supports RSA on native targets and returns `ConfigInvalid` for it on
-`wasm32-unknown-unknown`.
+using an unencrypted PKCS#1 or PKCS#8 PEM private key. Enable the
+`http-message-signatures` preset on `reqsign-crypto-rustcrypto` 2.x for native
+RSA signing. RSA returns `ConfigInvalid` on `wasm32-unknown-unknown`.
 
 ## Quick Start
 

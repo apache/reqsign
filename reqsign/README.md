@@ -271,9 +271,10 @@ let signer = seafile::default_signer(ctx.clone());
 - `default-context`: Provides a default context implementation: `ReqwestHttpSend` and `OsEnv` on every target, plus `TokioFileRead` and `TokioCommandExecute` on native targets
 - `default-crypto`: Re-exports `RustCryptoProvider`; `default_context()` binds
   it when no process-wide provider is installed. The backend always includes
-  MD5, SHA-1, SHA-256, HMAC-SHA-1/256/512, and enables `rsa` or `p256` only when
-  a selected service feature needs it. No facade feature selects `aes-gcm`. A
-  service feature alone does not pull the backend.
+  SHA-1, SHA-256, and HMAC-SHA-1/256/512. Service features select `md5`
+  for `upyun`, `p256` for `aws-v4a`, and `rsa` for `azure`, `google`, `oracle`,
+  and `http-message-signatures`. No facade feature selects `aes-gcm`. A service
+  feature alone does not pull the backend.
 - `aliyun`: Enable Aliyun OSS support
 - `aliyun-drive`: Enable Aliyun Drive Open Platform support
 - `aws`: Enable AWS services support (alias of `aws-v4`)

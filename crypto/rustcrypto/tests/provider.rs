@@ -83,6 +83,17 @@ fn hashes_delegate_to_the_expected_algorithms() {
     }
 }
 
+#[cfg(not(feature = "md5"))]
+#[test]
+fn md5_reports_the_missing_feature() {
+    let err = provider()
+        .md5(b"abc")
+        .expect_err("MD5 must be unavailable without its feature");
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("`md5`"), "{err}");
+}
+
+#[cfg(feature = "md5")]
 #[test]
 fn md5_matches_published_vectors() {
     let provider = provider();

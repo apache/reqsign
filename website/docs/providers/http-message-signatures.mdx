@@ -91,8 +91,9 @@ parameters, `@request-target`, and body I/O are out of scope. To cover a body,
 compute a `Content-Digest` before signing and include it in the component list.
 
 HMAC uses raw shared-key bytes. RSA accepts unencrypted PKCS#1 or PKCS#8 PEM
-and uses the context's `CryptoProvider`. The RustCrypto provider supports RSA on
-native targets but returns `ConfigInvalid` for it on `wasm32-unknown-unknown`.
+and uses the context's `CryptoProvider`. For native RSA signing with
+`reqsign-crypto-rustcrypto` 2.x, enable its `http-message-signatures` preset
+or its `rsa` feature. RSA returns `ConfigInvalid` on `wasm32-unknown-unknown`.
 The HMAC path runs on `wasm32-unknown-unknown` when hosted by a JavaScript
 runtime through wasm-bindgen, such as a browser or Node. Jiff reads the clock
 from that host; a bare WASM runtime without a JavaScript clock is unsupported.

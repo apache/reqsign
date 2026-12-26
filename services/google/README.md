@@ -17,6 +17,8 @@ token, direct JWT, and API key authentication.
 
 ## Quick Start
 
+For local RSA signing, enable the `google` preset on `reqsign-crypto-rustcrypto` 2.x.
+
 ```rust,no_run
 use reqsign_crypto_rustcrypto::RustCryptoProvider;
 use reqsign_core::{Context, OsEnv, Signer};
@@ -48,7 +50,7 @@ the `aes-gcm` backend feature is required:
 [dependencies]
 reqsign-core = "4"
 reqsign-google = { version = "4", features = ["credential-access-boundary-client-side"] }
-reqsign-crypto-rustcrypto = { version = "1", default-features = false, features = ["aes-gcm"] }
+reqsign-crypto-rustcrypto = { version = "2", features = ["aes-gcm"] }
 bytes = "1"
 http = "1"
 tokio = { version = "1", features = ["macros", "rt"] }

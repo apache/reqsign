@@ -3,14 +3,19 @@
 Pure Rust [`CryptoProvider`][provider] for Reqsign, built on the RustCrypto
 crates.
 
-MD5, SHA-1, SHA-256, HMAC-SHA-1, HMAC-SHA-256, and HMAC-SHA-512 are always
-available. Three optional features add the remaining operations:
+Version 2 always provides SHA-1, SHA-256, and HMAC-SHA-1/256/512. The default
+build enables no optional features. Choose a service preset or an algorithm
+feature to add operations. Presets do not pull in service crates.
 
-| Feature | Default | Enables |
+| Service preset | Algorithm feature | Enables |
 | --- | --- | --- |
-| `rsa` | yes | RSA PKCS#1 v1.5 and RSA-PSS signing on native targets |
-| `p256` | yes | ECDSA P-256 signing on every target |
-| `aes-gcm` | yes | AES-128/256-GCM and secure random generation on native targets |
+| `aws-v4a` | `p256` | ECDSA P-256 signing |
+| `azure`, `google`, `http-message-signatures`, `oracle` | `rsa` | RSA PKCS#1 v1.5 and RSA-PSS signing on native targets |
+| `upyun` | `md5` | MD5 for Upyun signing |
+| — | `aes-gcm` | AES-128/256-GCM and secure random generation on native targets |
+
+Enable `all` to keep the default operations from 1.x. For client-side Google
+Credential Access Boundary generation, enable `aes-gcm` explicitly.
 
 An operation whose feature is disabled returns `ConfigInvalid` and names the
 missing feature. On `wasm32-unknown-unknown`, RSA, AES-GCM, and secure random
@@ -19,7 +24,16 @@ generation remain unavailable even when their feature is enabled; they return
 
 ## Quick Start
 
-`RustCryptoProvider` enables all three algorithm features by default:
+AWS SigV4 works with `reqsign-crypto-rustcrypto = "2"`. For AWS SigV4a and
+Upyun, combine their presets in your manifest.
+
+```toml
+[dependencies]
+reqsign-core = "4"
+reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }
+```
+
+Bind the provider to a context.
 
 ```rust
 use reqsign_core::Context;
@@ -28,21 +42,7 @@ use reqsign_crypto_rustcrypto::RustCryptoProvider;
 let ctx = Context::new().with_crypto(RustCryptoProvider::new());
 ```
 
-For a hash/HMAC-only build, disable default features:
-
-```toml
-[dependencies]
-reqsign-crypto-rustcrypto = { version = "1", default-features = false }
-```
-
-Select only the algorithms a caller needs:
-
-```toml
-[dependencies]
-reqsign-crypto-rustcrypto = { version = "1", default-features = false, features = ["p256"] }
-```
-
-Or install it process-wide before constructing contexts:
+Applications can also install it process-wide before constructing contexts.
 
 ```rust
 use reqsign_crypto_rustcrypto::RustCryptoProvider;
@@ -53,11 +53,10 @@ if RustCryptoProvider::install_default().is_err() {
 ```
 
 The facade's `default_context()` binds this provider when the `default-crypto`
-feature is enabled and no process-wide provider is installed. The facade has no
-algorithm features: it keeps the unconditional hash and HMAC operations and
-weakly enables `p256` for `aws-v4a` and `rsa` for `azure`, `google`, `oracle`,
-and `http-message-signatures`. A service feature without `default-crypto` does
-not pull this backend.
+feature is enabled and no process-wide provider is installed. In that build,
+facade service features select the same algorithms as the presets above.
+The facade's `full` feature includes every service and leaves `aes-gcm`
+disabled. A service feature alone does not pull this backend.
 
 See [CryptoProvider][contract] for the provider contract, resolution order, and
 error semantics.

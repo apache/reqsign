@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-crypto-rustcrypto"
-version = "1.0.0"
+version = "2.0.0"
 
 categories = ["authentication", "cryptography"]
 description = "RustCrypto backend for reqsign."
@@ -27,17 +27,26 @@ license.workspace = true
 repository.workspace = true
 rust-version.workspace = true
 
-# MD5, SHA-1, SHA-256, and HMAC operations are unconditional. These features
-# select the remaining algorithms; `aes-gcm` also enables secure random.
 [features]
-default = ["rsa", "p256", "aes-gcm"]
+default = []
+all = ["md5", "rsa", "p256", "aes-gcm"]
+
+# Service presets select algorithms without pulling in service crates.
+aws-v4a = ["p256"]
+azure = ["rsa"]
+google = ["rsa"]
+http-message-signatures = ["rsa"]
+oracle = ["rsa"]
+upyun = ["md5"]
+
+md5 = ["dep:md-5"]
 rsa = ["dep:rsa"]
 p256 = ["dep:p256"]
 aes-gcm = ["dep:aes-gcm", "dep:getrandom"]
 
 [dependencies]
 hmac = "0.13"
-md-5 = "0.11"
+md-5 = { version = "0.11", optional = true }
 p256 = { version = "0.14.0", default-features = false, features = [
   "ecdsa",
 ], optional = true }

@@ -28,9 +28,11 @@ import tomllib
 
 from facade_features import NON_SERVICE_FEATURES, SERVICE_ALGORITHMS
 
-BACKEND_FEATURES = {"default", "rsa", "p256", "aes-gcm"}
-BACKEND_DEFAULT = ["rsa", "p256", "aes-gcm"]
-FACADE_ALGORITHM_FEATURES = {"rsa", "p256", "aes-gcm"}
+ALGORITHMS = {"md5", "rsa", "p256", "aes-gcm"}
+PRESETS = {
+    name: algorithms for name, algorithms in SERVICE_ALGORITHMS.items() if algorithms
+}
+BACKEND_FEATURES = {"default", "all", *ALGORITHMS, *PRESETS}
 REMOVED_FACADE_FEATURES = {"google-credential-access-boundary-client-side"}
 
 
@@ -63,14 +65,19 @@ def check_backend(root: Path, metadata: dict) -> None:
     assert set(features) == BACKEND_FEATURES, (
         f"unexpected backend features: {sorted(features)}"
     )
-    assert features["default"] == BACKEND_DEFAULT, (
-        f"unexpected backend defaults: {features['default']}"
-    )
+    assert features["default"] == [], f"unexpected backend defaults: {features['default']}"
+    assert set(features["all"]) == ALGORITHMS, features["all"]
+    for name, algorithms in PRESETS.items():
+        assert set(features[name]) == algorithms, (
+            f"unexpected {name} preset: {features[name]}"
+        )
+    assert features["md5"] == ["dep:md-5"], features["md5"]
     assert features["rsa"] == ["dep:rsa"], features["rsa"]
     assert features["p256"] == ["dep:p256"], features["p256"]
     assert features["aes-gcm"] == ["dep:aes-gcm", "dep:getrandom"], features["aes-gcm"]
 
     dependencies = manifest["dependencies"]
+    assert dependencies["md-5"].get("optional") is True, "md-5 must be optional"
     assert dependencies["p256"].get("optional") is True, "p256 must be optional"
     assert dependencies["p256"].get("default-features") is False, (
         "p256 must disable default features"
@@ -122,7 +129,7 @@ def check_full_features(features: dict[str, list[str]]) -> None:
 def check_facade(root: Path) -> None:
     manifest = load_manifest(root / "reqsign/Cargo.toml")
     features = manifest["features"]
-    assert not (set(features) & FACADE_ALGORITHM_FEATURES), (
+    assert not (set(features) & ALGORITHMS), (
         "the facade must not expose algorithm features"
     )
     assert not (set(features) & REMOVED_FACADE_FEATURES), (

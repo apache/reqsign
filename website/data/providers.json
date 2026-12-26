@@ -7,7 +7,7 @@
     },
     {
       "name": "reqsign-crypto-rustcrypto",
-      "role": "Pure-Rust CryptoProvider backend with additive rsa, p256, and aes-gcm features (default all; hash and HMAC unconditional). Re-exported by the reqsign facade's default-crypto feature and bound by the facade default context when no global provider is installed."
+      "role": "Pure-Rust CryptoProvider with SHA and HMAC by default. Service presets or individual features enable MD5, RSA, and P-256. Enable aes-gcm separately or use all for every operation supported on the target. Re-exported by the reqsign facade's default-crypto feature and bound by the facade default context when no global provider is installed."
     },
     {
       "name": "reqsign-aws-core",

@@ -27,6 +27,8 @@ clock.
 
 ## Quick Start
 
+Enable the `upyun` preset on `reqsign-crypto-rustcrypto` 2.x for MD5 support.
+
 ```rust,no_run
 use reqsign_core::{Context, Signer};
 use reqsign_crypto_rustcrypto::RustCryptoProvider;

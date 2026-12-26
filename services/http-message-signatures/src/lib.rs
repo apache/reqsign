@@ -35,9 +35,9 @@
 //!
 //! Algorithms are provided by the selected [`reqsign_core::crypto::CryptoProvider`]. HMAC needs the
 //! provider's `hmac_sha256` operation. RSA needs its
-//! `rsa_pkcs1v15_sha256_sign` operation; the RustCrypto provider supports that
-//! operation on native targets and returns `ConfigInvalid` for it on
-//! `wasm32-unknown-unknown`.
+//! `rsa_pkcs1v15_sha256_sign` operation. Enable the `http-message-signatures`
+//! preset on `reqsign-crypto-rustcrypto` 2.x for native RSA signing. RSA returns
+//! `ConfigInvalid` on `wasm32-unknown-unknown`.
 //!
 //! On `wasm32-unknown-unknown`, request signing requires a JavaScript host such
 //! as a browser or Node through wasm-bindgen. Jiff is built with its `js`
