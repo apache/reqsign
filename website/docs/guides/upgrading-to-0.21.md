@@ -43,7 +43,7 @@ Everything else on this page is the detail behind those steps.
 | `reqsign` | `0.20.x` | `0.21.x` |
 | `reqsign-core`, `reqsign-aws-core`, every established service crate, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio` | `3.x` | `4.0.0` |
 | `reqsign-http-send-reqwest` | `4.0.x` | `5.0.0` |
-| `reqsign-crypto-rustcrypto` | — | `1.0.0` |
+| `reqsign-crypto-rustcrypto` | — | `1.0.0` at the 0.21.0 release, `2.x` also supports core 4.x |
 | `reqsign-crypto-boring` | — | `1.0.0` |
 | `reqsign-aliyun-drive`, `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`, `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`, `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`, and the B2 crate `reqsign-b2` | — | `1.0.0` |
 
@@ -158,10 +158,17 @@ loading credentials to see the `ConfigInvalid` failure itself.
 
 ### Backend crates and features
 
-- `reqsign-crypto-rustcrypto` keeps MD5, SHA-1, SHA-256, and HMAC-SHA-1/256/512
-  unconditional. `rsa`, `p256`, and `aes-gcm` are additive features, all
-  enabled by default. `aes-gcm` also enables `getrandom` for secure random
-  generation. A hash/HMAC-only build uses `default-features = false`.
+The original 0.21.0 release used `reqsign-crypto-rustcrypto` 1.x. Version 2
+keeps the core 4.x contract and changes the default algorithms. If you depend
+on RustCrypto directly, choose the features you need when upgrading.
+
+- SHA-1, SHA-256, and HMAC-SHA-1/256/512 are always available. For AWS SigV4,
+  `reqsign-crypto-rustcrypto = "2"` is sufficient.
+- Enable `all` to retain the 1.x defaults. If you used `default-features = false`
+  in 1.x, keep your algorithm features and add `md5` for any MD5 calls.
+- You can also select service presets. For example,
+  `reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`
+  adds P-256 and MD5 without pulling in the service crates.
 - Disabled operations return `ConfigInvalid` and name the missing feature. On
   `wasm32-unknown-unknown`, RSA, AES-GCM, and random generation remain
   unsupported even when their feature is enabled, and report `ConfigInvalid`.
@@ -170,19 +177,28 @@ loading credentials to see the `ConfigInvalid` failure itself.
   the explicit standalone release-plan entry after `reqsign-core`. Bind it
   explicitly: `Context::new().with_crypto(BoringCryptoProvider::new())`.
 
-The facade has no algorithm features. With `default-crypto`, it disables backend
-defaults and weakly enables only what each service feature needs:
+If you use both the facade’s `reqsign::RustCryptoProvider` re-export and a
+direct dependency on `reqsign-crypto-rustcrypto`, match the backend major
+used by the facade. The 1.x and 2.x providers are distinct concrete types,
+and Cargo does not unify features across those majors. When the facade
+re-exports 2.x, upgrade your direct dependency to `"2"` and enable the
+features you need there.
 
-| Facade feature | Backend feature |
+With RustCrypto 2.x and `default-crypto`, the facade selects the following
+algorithms automatically. Direct users can use the same service names as
+RustCrypto presets.
+
+| Facade feature or RustCrypto preset | Backend feature |
 | --- | --- |
 | `aws-v4a` | `p256` |
 | `azure` | `rsa` |
 | `google` | `rsa` |
 | `oracle` | `rsa` |
 | `http-message-signatures` | `rsa` |
-| all other service features | none (hashes and HMACs) |
+| `upyun` | `md5` |
+| all other facade services | none (SHA and HMAC only) |
 
-`full` therefore selects `rsa` and `p256`, not `aes-gcm`. A service feature
+The facade's `full` feature selects `md5`, `rsa`, and `p256`. A service feature
 without `default-crypto` does not pull the crypto backend. If you need
 `aes-gcm`, depend on `reqsign-crypto-rustcrypto` directly or use a backend that
 provides it.
@@ -202,7 +218,7 @@ secure random support, and supply an `HttpSend` transport for the STS exchange:
 [dependencies]
 reqsign-core = "4"
 reqsign-google = { version = "4", features = ["credential-access-boundary-client-side"] }
-reqsign-crypto-rustcrypto = { version = "1", default-features = false, features = ["aes-gcm"] }
+reqsign-crypto-rustcrypto = { version = "2", features = ["aes-gcm"] }
 bytes = "1"
 http = "1"
 tokio = { version = "1", features = ["macros", "rt"] }

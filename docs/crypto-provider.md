@@ -44,8 +44,8 @@ Reqsign provides three backend crates:
 - `reqsign-crypto-boring`, a native BoringSSL provider built outside the main
   workspace.
 
-Each provider starts at `1.0.0` and versions independently of the other
-providers and the core and service lockstep line.
+Providers version independently of each other and the core and service
+lockstep line. RustCrypto 2.x uses the same `reqsign-core` 4.x contract as 1.x.
 
 ## Provider Contract
 
@@ -260,31 +260,25 @@ Azure Storage's `ServiceSharedAccessSignature::token` takes
 
 ### `reqsign-crypto-rustcrypto`
 
-Location: `crypto/rustcrypto`. Workspace member. It has its own independent
-version line, starting at `1.0.0`.
+The `crypto/rustcrypto` workspace member exposes `RustCryptoProvider::new()`,
+`Default`, and `RustCryptoProvider::install_default()`.
 
-`RustCryptoProvider::new()`, `Default`, and
-`RustCryptoProvider::install_default()` are the public entry points.
+Version 2 enables no optional features by default. Direct users can select
+algorithms individually, combine service presets, or enable `all` for all four
+algorithm features. Presets only select algorithms and add no service dependencies.
 
-MD5, SHA-1, SHA-256, HMAC-SHA-1/256/512 are unconditional. The remaining
-operations are selected by three additive features, all enabled by default:
-
-| Feature | Default | Operation | Native | `wasm32-unknown-unknown` |
+| Feature | Service presets | Operation | Native | `wasm32-unknown-unknown` |
 | --- | --- | --- | --- | --- |
-| — | — | MD5, SHA-1, SHA-256, HMAC-SHA-1/256/512 | yes | yes |
-| `p256` | yes | ECDSA P-256 with SHA-256 | yes | yes |
-| `rsa` | yes | RSA PKCS#1 v1.5 and RSA-PSS with SHA-256 | yes | unsupported (`ConfigInvalid`) |
-| `aes-gcm` | yes | AES-128/256-GCM | yes | unsupported (`ConfigInvalid`) |
-| `aes-gcm` | yes | Secure random bytes (via `getrandom`) | yes | unsupported (`ConfigInvalid`) |
+| Always available | — | SHA-1, SHA-256, HMAC-SHA-1/256/512 | yes | yes |
+| `md5` | `upyun` | MD5 | yes | yes |
+| `p256` | `aws-v4a` | ECDSA P-256 with SHA-256 | yes | yes |
+| `rsa` | `azure`, `google`, `http-message-signatures`, `oracle` | RSA PKCS#1 v1.5 and RSA-PSS with SHA-256 | yes | unsupported (`ConfigInvalid`) |
+| `aes-gcm` | — | AES-128/256-GCM and secure random bytes | yes | unsupported (`ConfigInvalid`) |
 
 When a feature is disabled, its operations return `ConfigInvalid` and name the
 missing feature. When a native-only feature is enabled on `wasm32`, the
 operation keeps returning `ConfigInvalid` with a target-specific message. The
 `aes-gcm` feature also enables `getrandom`; there is no separate random feature.
-
-Consumers that only need hashes and MACs set `default-features = false`. The
-facade does this and weakly enables only the algorithms selected by its service
-features.
 
 Native RSA signing accepts PKCS#8 and PKCS#1 PEM and uses OS randomness for
 blinding and PSS salts. The WASM subset matches the services reqsign supports on
@@ -345,6 +339,7 @@ aws-v4a = ["dep:reqsign-aws-v4a", "reqsign-crypto-rustcrypto?/p256"]
 azure = ["dep:reqsign-azure-storage", "reqsign-crypto-rustcrypto?/rsa"]
 google = ["dep:reqsign-google", "reqsign-crypto-rustcrypto?/rsa"]
 oracle = ["dep:reqsign-oracle", "reqsign-crypto-rustcrypto?/rsa"]
+upyun = ["dep:reqsign-upyun", "reqsign-crypto-rustcrypto?/md5"]
 http-message-signatures = [
   "dep:reqsign-http-message-signatures",
   "reqsign-crypto-rustcrypto?/rsa",
@@ -353,11 +348,11 @@ http-message-signatures = [
 
 The weak `?` mapping enables the algorithm only when `default-crypto` has
 already pulled the backend. A service feature without `default-crypto` does not
-pull the backend. With `default-crypto`, `aws-v4a` selects `p256`; `azure`,
-`google`, `oracle`, and `http-message-signatures` select `rsa`; every other
-service feature uses only the unconditional hash and HMAC operations. `full`
-selects `rsa` and `p256`, not `aes-gcm`. There is no facade feature for
-`aes-gcm` or for client-side Google Credential Access Boundary generation.
+pull the backend. With `default-crypto`, the six services above select the same
+algorithms as their RustCrypto presets. No other service feature selects an
+optional algorithm. `full` includes every service, so it selects `md5`, `rsa`,
+and `p256` with `default-crypto`. No facade feature enables `aes-gcm` or
+client-side Google Credential Access Boundary generation.
 Enabling `reqsign-google/credential-access-boundary-client-side` directly adds
 the API. If the same graph also enables the facade `google` feature, Cargo
 unifies features on the single `reqsign-google` package, so facade re-exports
@@ -474,40 +469,30 @@ Notable service-specific details:
   service-account key material returns `CredentialInvalid` while signing the
   exchange JWT.
 
-### Backend feature selection
+### Upgrading reqsign-crypto-rustcrypto from 1.x to 2.x
 
-`reqsign-crypto-rustcrypto` keeps MD5, SHA-1, SHA-256, and the HMAC operations
-unconditional. `rsa`, `p256`, and `aes-gcm` are additive features and all three
-are enabled by default. A hash/HMAC-only caller disables default features:
+Direct users who need only SHA-1, SHA-256, and HMAC can depend on
+`reqsign-crypto-rustcrypto = "2"`. To retain the 1.x default operations, enable
+`all`. If you disabled defaults in 1.x, keep your existing algorithm features
+and add `md5` if you used MD5.
 
-```toml
-[dependencies]
-reqsign-crypto-rustcrypto = { version = "1", default-features = false }
-```
-
-A caller that only needs P-256 ECDSA selects that feature alone:
+For AWS SigV4a and Upyun, combine their presets in your manifest.
 
 ```toml
 [dependencies]
-reqsign-crypto-rustcrypto = { version = "1", default-features = false, features = ["p256"] }
+reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }
 ```
 
-Disabled operations return `ConfigInvalid` and name the missing feature. The
-`aes-gcm` feature also enables `getrandom`; secure random generation is
-therefore disabled when `aes-gcm` is disabled.
+The facade now re-exports `RustCryptoProvider` from 2.x. A direct 1.x
+dependency gives you a different concrete type, and Cargo does not unify
+features across majors. Upgrade the direct dependency to 2.x and explicitly
+enable the features your code needs.
 
-The facade disables backend defaults and weakly maps its service features:
-`aws-v4a` selects `p256`; `azure`, `google`, `oracle`, and
-`http-message-signatures` select `rsa`. Other services need only hashes and
-HMACs. A service feature without `default-crypto` does not pull the backend.
-The facade never exposes `rsa`, `p256`, or `aes-gcm` as features, and `full`
-does not select `aes-gcm`.
-
-Client-side Google Credential Access Boundary generation is no longer a facade
-feature. Depend on `reqsign-google` with
-`credential-access-boundary-client-side` and bind a provider that supports
-AES-GCM and secure random generation, for example `RustCryptoProvider` with its
-default `aes-gcm` feature.
+When using the facade with `default-crypto`, select service features on
+`reqsign` itself. For client-side Google Credential Access Boundary generation,
+enable `reqsign-google/credential-access-boundary-client-side` directly and
+add `aes-gcm` to the RustCrypto dependency. The `google` preset covers RSA
+signing only.
 
 ### Removed APIs
 
@@ -540,18 +525,14 @@ The repository verifies this contract with:
   HMAC-SHA-1/256/512 vectors, block-size key boundaries, PKCS#1 and PKCS#8 PEM
   signing with both RSA algorithms, AES-128/256-GCM with and without AAD, ECDSA verification, invalid scalars,
   invalid AES key lengths, random output, and unsupported-operation defaults.
-- A backend feature matrix runs the provider tests with default features, no
-  default features, each algorithm feature alone, and all three together. The
-  no-feature and individual-feature cases assert `ConfigInvalid` messages that
-  name the missing `rsa`, `p256`, or `aes-gcm` feature, including random
-  generation. WASM checks cover the default, no-default, and per-feature
-  combinations.
-- A downstream facade probe builds and runs every service feature in its own
-  Cargo invocation with `default-crypto`. It exercises the actual RSA, P-256,
-  AES-GCM, random, hash, and HMAC operations, verifies that `aws-v4a` selects
-  P-256 and `azure`, `google`, `oracle`, and `http-message-signatures` select
-  RSA, and confirms every other service remains hash/HMAC-only. The same probe
-  checks that each service feature alone does not pull the backend.
+- The backend feature matrix runs provider tests with defaults, without
+  defaults, with each algorithm and service preset alone, and with `all`.
+  Disabled operations must report `ConfigInvalid` and name the missing feature.
+  WASM checks cover both default modes, each algorithm, and `all`.
+- A downstream probe runs every facade service and `full` in isolation with
+  `default-crypto`. It exercises the selected operations and checks that only
+  `upyun` and `full` pull in `md-5`. It also checks that every service builds
+  without the backend when `default-crypto` is disabled.
 - Google's client-side Credential Access Boundary tests run with the direct
   `reqsign-google` feature; its dev-dependency enables the RustCrypto `rsa` and
   `aes-gcm` operations. A runnable rustdoc example drives `Granter::grant(None)`

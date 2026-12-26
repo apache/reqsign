@@ -102,19 +102,19 @@ jobs:
       - name: Test backend feature combinations
         run: |
           cargo test -p reqsign-crypto-rustcrypto --no-default-features --test provider
-          cargo test -p reqsign-crypto-rustcrypto --no-default-features --features rsa --test provider
-          cargo test -p reqsign-crypto-rustcrypto --no-default-features --features p256 --test provider
-          cargo test -p reqsign-crypto-rustcrypto --no-default-features --features aes-gcm --test provider
-          cargo test -p reqsign-crypto-rustcrypto --no-default-features --features rsa,p256,aes-gcm --test provider
           cargo test -p reqsign-crypto-rustcrypto --test provider
+          for feature in md5 rsa p256 aes-gcm rsa,p256,aes-gcm all \
+                         aws-v4a azure google http-message-signatures oracle upyun; do
+            cargo test -p reqsign-crypto-rustcrypto --no-default-features --features "$feature" --test provider
+          done
       - name: Check WASM feature combinations
         run: |
           rustup target add wasm32-unknown-unknown
           cargo check -p reqsign-crypto-rustcrypto --target wasm32-unknown-unknown
           cargo check -p reqsign-crypto-rustcrypto --target wasm32-unknown-unknown --no-default-features
-          cargo check -p reqsign-crypto-rustcrypto --target wasm32-unknown-unknown --no-default-features --features rsa
-          cargo check -p reqsign-crypto-rustcrypto --target wasm32-unknown-unknown --no-default-features --features p256
-          cargo check -p reqsign-crypto-rustcrypto --target wasm32-unknown-unknown --no-default-features --features aes-gcm
+          for feature in md5 rsa p256 aes-gcm all; do
+            cargo check -p reqsign-crypto-rustcrypto --target wasm32-unknown-unknown --no-default-features --features "$feature"
+          done
 
   facade_feature_isolation:
     runs-on: ubuntu-latest

@@ -5,6 +5,22 @@ release; every other crate keeps its own line. Migration steps for the current
 major are in
 [Upgrading to Reqsign 0.21](website/docs/guides/upgrading-to-0.21.md).
 
+## Unreleased
+
+- **Breaking change in `reqsign-crypto-rustcrypto 2.0.0`.** The default build
+  provides SHA-1, SHA-256, and HMAC-SHA-1/256/512. Enable `all` to retain the
+  1.x defaults, or select `md5`, `rsa`, `p256`, and `aes-gcm` individually.
+  MD5 now requires `md5` even if you disabled defaults in 1.x. Disabled
+  operations return `ConfigInvalid` and name the missing feature.
+- Direct RustCrypto users can select `aws-v4a`, `azure`, `google`,
+  `http-message-signatures`, `oracle`, or `upyun` as service presets.
+  With `default-crypto`, the facade enables MD5 only for `upyun` and `full`.
+  The provider continues to use `reqsign-core` 4.x.
+- `reqsign::RustCryptoProvider` now re-exports the 2.x type. If you also
+  depend on `reqsign-crypto-rustcrypto` directly, upgrade it to 2.x and select
+  the features you need. The 1.x and 2.x types are distinct and Cargo does
+  not unify their features.
+
 ## 0.21.0 - 2026-11-25
 
 0.21 is a coordinated major for the core and the established service crates,

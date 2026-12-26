@@ -40,7 +40,8 @@
 //! provider's optional MD5 operation and its HMAC-SHA1 operation. A provider
 //! that does not implement MD5, such as a FIPS-restricted backend, returns
 //! [`ErrorKind::ConfigInvalid`](reqsign_core::ErrorKind::ConfigInvalid) and the
-//! signer does not fall back to another implementation.
+//! signer does not fall back to another implementation. For RustCrypto 2.x,
+//! enable the `upyun` preset on `reqsign-crypto-rustcrypto`.
 //!
 //! ```no_run
 //! use reqsign_core::{Context, Signer};

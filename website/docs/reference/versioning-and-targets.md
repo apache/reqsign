@@ -31,7 +31,7 @@ Reqsign publishes many crates on five tracks:
 | --- | --- | --- |
 | Core + established services | `reqsign-core`, `reqsign-aws-core`, every established `reqsign-<provider>` service crate, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`, `reqsign-sleep-tokio` | Lockstep major (currently `4.x`) |
 | Provider and shared crates | `reqsign-b2`, `reqsign-aliyun-drive`, `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`, `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`, `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`, and later crates introduced after the lockstep line | Independent major, starting at `1.0.0` |
-| Crypto backends | `reqsign-crypto-rustcrypto`, `reqsign-crypto-aws-lc-rs`, `reqsign-crypto-boring` | Independent major, starting at `1.0.0` |
+| Crypto backends | `reqsign-crypto-rustcrypto`, `reqsign-crypto-aws-lc-rs`, `reqsign-crypto-boring` | Independent majors (RustCrypto `2.x`, AWS-LC and BoringSSL `1.x`) |
 | Reqwest adapter | `reqsign-http-send-reqwest` | Independent major (currently `5.x`), offset from the core major so reqwest major bumps do not force a core major |
 | Facade | `reqsign` | Independent (currently `0.21.x`) |
 

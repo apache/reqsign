@@ -14,6 +14,8 @@ selected with `OCI_CONFIG_FILE` and `OCI_PROFILE`.
 
 ## Quick Start
 
+For RSA signing, enable the `oracle` preset on `reqsign-crypto-rustcrypto` 2.x.
+
 ```rust,no_run
 use reqsign_crypto_rustcrypto::RustCryptoProvider;
 use reqsign_core::{Context, OsEnv, Signer};

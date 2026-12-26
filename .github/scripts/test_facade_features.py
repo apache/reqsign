@@ -74,10 +74,9 @@ fn main() {
     };
     let provider = RustCryptoProvider::new();
 
-    // Hash and HMAC operations are unconditional.
+    // SHA and HMAC operations are unconditional.
     provider.sha1(b"abc").expect("SHA-1 must always work");
     provider.sha256(b"abc").expect("SHA-256 must always work");
-    provider.md5(b"abc").expect("MD5 must always work");
     provider
         .hmac_sha1(b"key", b"message")
         .expect("HMAC-SHA1 must always work");
@@ -87,6 +86,13 @@ fn main() {
     provider
         .hmac_sha512(b"key", b"message")
         .expect("HMAC-SHA512 must always work");
+
+    if expected.contains(&"md5") {
+        provider.md5(b"abc").expect("MD5 must be enabled");
+    } else {
+        let err = provider.md5(b"abc").expect_err("MD5 must be disabled");
+        assert_missing(err, "md5");
+    }
 
     if expected.contains(&"rsa") {
         provider
@@ -214,6 +220,23 @@ def run_probe(
     service: str,
     expected: set[str],
 ) -> None:
+    def dependencies(features: str) -> set[str]:
+        tree = cargo(
+            [
+                "tree",
+                "--no-default-features",
+                "--features",
+                features,
+                "--edges",
+                "normal",
+                "--prefix",
+                "none",
+            ],
+            cwd=probe,
+            target_dir=target_dir,
+        )
+        return {line.partition(" ")[0] for line in tree.splitlines()}
+
     expected_text = ",".join(sorted(expected))
 
     cargo(
@@ -232,30 +255,23 @@ def run_probe(
         },
     )
 
+    packages = dependencies(f"default-crypto,{service}")
+    assert ("md-5" in packages) == ("md5" in expected), (
+        f"unexpected md-5 dependency selection for default-crypto,{service}"
+    )
+
     cargo(
         ["check", "--quiet", "--no-default-features", "--features", service],
         cwd=probe,
         target_dir=target_dir,
     )
-    tree = cargo(
-        [
-            "tree",
-            "--no-default-features",
-            "--features",
-            service,
-            "--edges",
-            "normal",
-            "--prefix",
-            "none",
-        ],
-        cwd=probe,
-        target_dir=target_dir,
-    )
-    leaked = [
-        line
-        for line in tree.splitlines()
-        if line.startswith(("reqsign-crypto-rustcrypto v", "rsa v", "p256 v", "aes-gcm v"))
-    ]
+    leaked = dependencies(service) & {
+        "reqsign-crypto-rustcrypto",
+        "md-5",
+        "rsa",
+        "p256",
+        "aes-gcm",
+    }
     assert not leaked, f"{service} alone pulled crypto dependencies: {leaked}"
 
 

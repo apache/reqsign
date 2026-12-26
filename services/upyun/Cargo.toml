@@ -41,7 +41,7 @@ jiff = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
 anyhow = { workspace = true }
-reqsign-crypto-rustcrypto = { workspace = true }
+reqsign-crypto-rustcrypto = { workspace = true, features = ["md5"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

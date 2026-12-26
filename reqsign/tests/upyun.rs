@@ -22,9 +22,9 @@ use reqsign::crypto::CryptoProvider;
 use reqsign::default_context;
 use reqsign::upyun::{StaticCredentialProvider, default_signer};
 use reqsign::{Context, ErrorKind, Result};
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 use reqsign::{FileRead, StaticEnv};
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 use std::collections::HashMap;
 
 #[derive(Debug)]
@@ -48,13 +48,13 @@ impl CryptoProvider for UnsupportedProvider {
     }
 }
 
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 #[derive(Debug)]
 struct TestFileRead {
     files: HashMap<String, Vec<u8>>,
 }
 
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 impl FileRead for TestFileRead {
     async fn file_read(&self, path: &str) -> Result<Vec<u8>> {
         self.files
@@ -64,7 +64,7 @@ impl FileRead for TestFileRead {
     }
 }
 
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 #[tokio::test]
 async fn default_signer_selects_the_upx_session_for_the_bucket() {
     let path = "/home/test/.upx.cfg";
@@ -100,7 +100,7 @@ async fn default_signer_selects_the_upx_session_for_the_bucket() {
 
 #[cfg(feature = "default-context")]
 #[tokio::test]
-async fn default_signer_signs_with_static_credentials() {
+async fn default_signer_uses_context_crypto_with_static_credentials() {
     let signer = default_signer(default_context(), "bucket")
         .with_credential_provider(StaticCredentialProvider::new("operator", "password"));
     let mut parts = http::Request::put("https://v0.api.upyun.com/bucket/object.txt")
@@ -109,15 +109,21 @@ async fn default_signer_signs_with_static_credentials() {
         .into_parts()
         .0;
 
-    signer
-        .sign(&mut parts, None)
-        .await
-        .expect("default signer must use the context crypto provider");
+    let result = signer.sign(&mut parts, None).await;
+    if !cfg!(feature = "default-crypto") {
+        let err = result.expect_err("Upyun alone must not supply a crypto provider");
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("no CryptoProvider"));
+        assert!(parts.headers.is_empty());
+        return;
+    }
+
+    result.expect("default signer must use the context crypto provider");
     assert!(
         parts.headers[http::header::AUTHORIZATION]
             .to_str()
             .expect("authorization must be text")
-            .starts_with("UPYUN ")
+            .starts_with("UPYUN operator:")
     );
     assert!(parts.headers.contains_key(http::header::DATE));
 }
