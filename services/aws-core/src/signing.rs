@@ -36,6 +36,7 @@ use crate::{
 
 mod streaming;
 
+pub use reqsign_core::utils::append_query_fragment;
 pub use streaming::{StreamingSigner, sign_streaming_request_parts};
 
 static AWS_URI_DOUBLE_ENCODE_SET: AsciiSet = AWS_URI_ENCODE_SET.remove(b'/');
@@ -479,25 +480,6 @@ pub fn append_query_pairs(uri: &Uri, pairs: &[(String, String)]) -> Result<Uri> 
         .collect::<Vec<_>>()
         .join("&");
     append_query_fragment(uri, &fragment)
-}
-
-/// Append an encoded query fragment without rewriting existing wire query bytes.
-pub fn append_query_fragment(uri: &Uri, fragment: &str) -> Result<Uri> {
-    if fragment.is_empty() {
-        return Ok(uri.clone());
-    }
-
-    let mut value = uri.to_string();
-    match uri.query() {
-        None => value.push('?'),
-        Some(query) if !query.is_empty() && !query.ends_with('&') => value.push('&'),
-        Some(_) => {}
-    }
-    value.push_str(fragment);
-
-    value.parse().map_err(|e| {
-        reqsign_core::Error::request_invalid("failed to append signing query").with_source(e)
-    })
 }
 
 /// Stage removal of previous AWS query authentication before signing.

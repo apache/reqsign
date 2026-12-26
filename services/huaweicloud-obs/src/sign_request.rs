@@ -21,10 +21,10 @@ use std::fmt::Write;
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use http::HeaderValue;
 use http::header::AUTHORIZATION;
 use http::header::CONTENT_TYPE;
 use http::header::DATE;
-use http::{HeaderValue, Uri};
 use jiff::ToSpan;
 use jiff::tz::TimeZone;
 use log::debug;
@@ -35,7 +35,7 @@ use super::constants::*;
 use super::credential::Credential;
 use reqsign_core::hash::base64_hmac_sha1;
 use reqsign_core::time::Timestamp;
-use reqsign_core::utils::Redact;
+use reqsign_core::utils::{Redact, append_query_fragment};
 use reqsign_core::{SignRequest, SigningCredential, SigningRequest};
 
 static OBS_QUERY_ENCODE_SET: AsciiSet = NON_ALPHANUMERIC
@@ -334,20 +334,6 @@ fn canonicalize_resource(ctx: &SigningRequest, bucket: &str) -> String {
     } else {
         format!("/{bucket}{}?{params_str}", ctx.path)
     }
-}
-
-fn append_query_fragment(uri: &Uri, fragment: &str) -> Result<Uri> {
-    let mut value = uri.to_string();
-    if uri.query().is_none() {
-        value.push('?');
-    } else if !value.ends_with('?') && !value.ends_with('&') {
-        value.push('&');
-    }
-    value.push_str(fragment);
-
-    value.parse().map_err(|e| {
-        reqsign_core::Error::request_invalid("failed to append OBS signing query").with_source(e)
-    })
 }
 
 fn is_sub_resource(param: &str) -> bool {

@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use reqsign_core::{
     Context, Error, Result, SignRequest, SigningCredential, SigningRequest, crypto,
-    hash::hex_sha256, time::*,
+    hash::hex_sha256, time::*, utils::append_query_fragment,
 };
 
 use crate::constants::{
@@ -1043,24 +1043,6 @@ fn append_query_pairs(uri: &Uri, pairs: &[(String, String)]) -> Result<Uri> {
         .collect::<Vec<_>>()
         .join("&");
     append_query_fragment(uri, &fragment)
-}
-
-fn append_query_fragment(uri: &Uri, fragment: &str) -> Result<Uri> {
-    if fragment.is_empty() {
-        return Ok(uri.clone());
-    }
-
-    let mut value = uri.to_string();
-    if uri.query().is_none() {
-        value.push('?');
-    } else if !value.ends_with('?') && !value.ends_with('&') {
-        value.push('&');
-    }
-    value.push_str(fragment);
-
-    value.parse().map_err(|e| {
-        reqsign_core::Error::request_invalid("failed to append signing query").with_source(e)
-    })
 }
 
 #[cfg(test)]

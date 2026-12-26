@@ -17,7 +17,6 @@
 
 use crate::Credential;
 use crate::constants::TENCENT_URI_ENCODE_SET;
-use http::Uri;
 use http::header::{AUTHORIZATION, DATE};
 use http::request::Parts;
 use log::debug;
@@ -25,6 +24,7 @@ use percent_encoding::{percent_decode_str, utf8_percent_encode};
 use reqsign_core::crypto::CryptoProvider;
 use reqsign_core::hash::{hex_hmac_sha1, hex_sha1};
 use reqsign_core::time::Timestamp;
+use reqsign_core::utils::append_query_fragment;
 use reqsign_core::{Context, Result, SignRequest, SigningCredential, SigningRequest};
 use std::time::Duration;
 
@@ -250,20 +250,6 @@ fn canonical_query(ctx: &SigningRequest) -> (String, String) {
         .collect::<Vec<_>>()
         .join("&");
     (param_list, param_string)
-}
-
-fn append_query_fragment(uri: &Uri, fragment: &str) -> Result<Uri> {
-    let mut value = uri.to_string();
-    if uri.query().is_none() {
-        value.push('?');
-    } else if !value.ends_with('?') && !value.ends_with('&') {
-        value.push('&');
-    }
-    value.push_str(fragment);
-
-    value.parse().map_err(|e| {
-        reqsign_core::Error::request_invalid("failed to append COS signing query").with_source(e)
-    })
 }
 
 #[cfg(test)]
