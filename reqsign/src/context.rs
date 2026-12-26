@@ -25,12 +25,15 @@ use reqsign_command_execute_tokio::TokioCommandExecute;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_file_read_tokio::TokioFileRead;
 use reqsign_http_send_reqwest::ReqwestHttpSend;
+#[cfg(not(target_arch = "wasm32"))]
+use reqsign_sleep_tokio::TokioSleep;
 
 /// Create a Context with default implementations.
 ///
 /// This function returns a Context configured with:
 /// - `TokioCommandExecute` for command execution (non-WASM only)
 /// - `TokioFileRead` for file reading (non-WASM only)
+/// - `TokioSleep` for deadlines (non-WASM only, requires a Tokio time driver)
 /// - `ReqwestHttpSend` for HTTP requests
 /// - `OsEnv` for environment variable access
 /// - `RustCryptoProvider` bound to the context when `default-crypto` is enabled
@@ -81,6 +84,7 @@ pub fn default_context() -> Context {
     let ctx = Context::new()
         .with_command_execute(TokioCommandExecute)
         .with_file_read(TokioFileRead)
+        .with_sleep(TokioSleep)
         .with_http_send(ReqwestHttpSend::default())
         .with_env(OsEnv);
 
@@ -97,4 +101,13 @@ pub fn default_context() -> Context {
     };
 
     ctx
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[tokio::test]
+async fn default_context_provides_a_timer() {
+    default_context()
+        .sleep(std::time::Duration::ZERO)
+        .await
+        .unwrap();
 }

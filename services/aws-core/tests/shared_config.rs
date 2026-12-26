@@ -18,9 +18,11 @@
 mod common;
 
 use bytes::Bytes;
+use futures_util::FutureExt;
 use reqsign_aws_core::{IMDSv2RegionProvider, ProfileCredentialProvider, SharedConfig};
 use reqsign_core::{
-    Context, Error, ErrorKind, FileRead, HttpSend, ProvideCredential, Result, StaticEnv,
+    Context, Error, ErrorKind, FileRead, HttpSend, ProvideCredential, Result, Sleep, SleepDyn,
+    StaticEnv,
 };
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -571,6 +573,49 @@ async fn disabled_metadata_and_missing_region() -> Result<()> {
     Ok(())
 }
 
+#[test]
+fn metadata_reports_a_missing_timer_immediately() {
+    let ctx = Context::new().with_http_send(Metadata {
+        pending_at: Some("/latest/api/token"),
+        ..Default::default()
+    });
+    let err = IMDSv2RegionProvider::new()
+        .resolve_region(&ctx)
+        .now_or_never()
+        .expect("a missing timer must not leave discovery pending")
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Unexpected);
+    assert!(err.to_string().contains("no sleeper configured"));
+    assert!(!err.is_retryable());
+}
+
+#[test]
+fn metadata_uses_the_configured_timer_and_timeout() {
+    #[derive(Debug)]
+    struct Elapsed;
+
+    impl Sleep for Elapsed {
+        async fn sleep(&self, duration: Duration) -> Result<()> {
+            assert_eq!(duration, Duration::from_secs(17));
+            Ok(())
+        }
+    }
+
+    let timer: Arc<dyn SleepDyn> = Arc::new(Elapsed);
+    let ctx = Context::new().with_sleep(timer).with_http_send(Metadata {
+        pending_at: Some("/latest/meta-data/placement/region"),
+        ..Default::default()
+    });
+    let err = IMDSv2RegionProvider::new()
+        .with_timeout(Duration::from_secs(17))
+        .resolve_region(&ctx)
+        .now_or_never()
+        .expect("the injected timer has already elapsed")
+        .unwrap_err();
+    assert!(err.to_string().contains("timed out"));
+    assert!(err.is_retryable());
+}
+
 #[tokio::test]
 async fn metadata_failures_and_deadline_cover_both_requests() {
     for path in ["/latest/api/token", "/latest/meta-data/placement/region"] {
@@ -604,6 +649,7 @@ async fn metadata_failures_and_deadline_cover_both_requests() {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("timed out"));
+        assert!(err.is_retryable());
         assert!(
             http.requests
                 .lock()

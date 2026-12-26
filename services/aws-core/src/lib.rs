@@ -55,7 +55,11 @@ pub const EMPTY_STRING_SHA256: &str =
 
 #[cfg(test)]
 pub(crate) fn test_context() -> reqsign_core::Context {
-    reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+    let ctx = reqsign_core::Context::new()
+        .with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new());
+    #[cfg(not(target_arch = "wasm32"))]
+    let ctx = ctx.with_sleep(reqsign_sleep_tokio::TokioSleep);
+    ctx
 }
 
 #[cfg(test)]

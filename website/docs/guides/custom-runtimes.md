@@ -28,7 +28,7 @@ Everything I/O-shaped in Reqsign flows through
 runtime, add instrumentation, sandbox capabilities — or compile to
 WebAssembly, which is just the strictest custom runtime of all.
 
-## The four traits
+## Runtime traits
 
 | Trait | Method | Used for |
 | --- | --- | --- |
@@ -36,6 +36,7 @@ WebAssembly, which is just the strictest custom runtime of all.
 | `HttpSend` | `http_send(Request<Bytes>) -> Result<Response<Bytes>>` | Metadata endpoints, STS/OIDC exchanges |
 | `Env` | `var(key)`, `vars()`, `home_dir()` | Environment-based sources, path expansion |
 | `CommandExecute` | `command_execute(cmd, args) -> Result<Output>` | CLI-backed sources (e.g. Azure CLI) |
+| `Sleep` | `sleep(duration) -> Result<()>` | IMDSv2 region discovery deadline |
 
 (Signatures abbreviated — see
 [docs.rs/reqsign-core](https://docs.rs/reqsign-core) for the precise forms;
@@ -43,7 +44,22 @@ all futures are `MaybeSend`.)
 
 The ready-made components the facade uses are ordinary implementations of
 these traits: `TokioFileRead`, `ReqwestHttpSend`, `TokioCommandExecute`,
-plus `OsEnv` from `reqsign-core`. Mix them freely with your own.
+`TokioSleep`, and `OsEnv` from `reqsign-core`. Mix them freely with your own.
+
+### Migrating IMDSv2 region discovery
+
+`IMDSv2RegionProvider` now uses the context timer for its deadline. If you
+build a context with `Context::new()` or `Context::default()`, add
+`.with_sleep(timer)` alongside `.with_http_send(http)`. On WASM, supply a
+host timer even when starting from `reqsign::default_context()`. Without a
+timer, a pending metadata request fails as soon as the wait is polled.
+
+On native targets, `reqsign::default_context()` installs `TokioSleep`.
+Polling it panics unless the Tokio runtime has time enabled. If you build
+the runtime manually, call `Builder::enable_time()` or `Builder::enable_all()`.
+
+A custom timer should return `Ok(())` when the duration elapses and
+`Err` if it cannot wait. Dropping the future cancels the wait.
 
 ## Example: an instrumented HTTP sender
 

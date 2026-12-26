@@ -298,13 +298,15 @@ or explicitly configured for that provider chain.
 
 Examples:
 
-- A `Context::new()` has no-op file, HTTP, environment, and command adapters.
-  It must not silently read the process environment, local files, metadata
-  endpoints, or external commands.
+- `Context::new()` and `Context::default()` install no-op file, HTTP, environment,
+  command, and timer adapters. `NoopSleep` returns an error immediately.
+  Neither constructor may silently access the process environment, local files,
+  metadata endpoints, external commands, or a runtime timer.
 - The facade crate's `default_context()` may use OS environment variables, file
   reads, HTTP requests, and command execution through its default adapters.
   Those accesses must match the documented default providers for the selected
-  service.
+  service. On native targets it also installs `TokioSleep`, which requires a
+  Tokio runtime with time enabled. On WASM the timer remains unconfigured.
 - `no_env()`, `no_profile()`, `no_imds()`, `no_process()`, `no_web_identity()`,
   `no_oidc()`, `no_vm_metadata()`, and similar removal methods must prevent the
   corresponding ambient source from participating.
@@ -360,8 +362,11 @@ credentials, in cleartext; choosing one is the caller's responsibility.
 AWS shared configuration and region discovery are separate from credential
 acquisition. Loading `SharedConfig` does not execute credential processes or
 contact the network. IMDSv2 region fallback requires explicit opt-in and applies
-a deadline to the complete metadata-token and region exchange. Exposed endpoint
-settings remain the caller's responsibility to interpret.
+a single deadline to the metadata-token and region requests. The host supplies
+a nonblocking `Sleep` adapter that reports success only after the requested
+duration and cancels the wait on drop. Timer errors propagate separately from
+deadline expiry. Expiry drops the HTTP future, so the host HTTP adapter must
+cooperate with cancellation. The caller interprets exposed endpoint settings.
 
 Google's well-known ADC provider honors the `CLOUDSDK_CONFIG` directory from
 `Context`. A missing file yields no credential. Other read or parsing errors
@@ -592,7 +597,7 @@ In scope:
 Out of scope by default:
 
 - a caller-provided `ProvideCredential`, `SignRequest`, `FileRead`, `HttpSend`,
-  `Env`, or `CommandExecute` implementation intentionally leaks or misuses
+  `Env`, `CommandExecute`, or `Sleep` implementation intentionally leaks or misuses
   secrets;
 - a custom signing algorithm chosen by the caller is cryptographically weak;
 - a host application, including OpenDAL, authorizes the wrong end user to invoke
@@ -856,7 +861,7 @@ The following decisions are part of this model.
 | --- | --- |
 | Host application trust | Reqsign treats OpenDAL and other embedding applications as trusted callers that authorize users, choose endpoints, construct requests, and decide which inputs may be signed. |
 | Custom key signing | Caller-provided custom signers and providers are trusted code, but Reqsign must preserve type relationships, request integrity, credential isolation, and explicit customization. |
-| No-op context default | `Context::new()` and `Context::default()` must remain no-op for file reads, HTTP sends, environment reads, and command execution. Ambient access belongs to explicit adapters such as `default_context()`. |
+| No-op context default | `Context::new()` and `Context::default()` must remain no-op for file reads, HTTP sends, environment reads, command execution, and timers. Ambient access belongs to explicit adapters such as `default_context()`. |
 | Default credential providers | Future API changes around `DefaultCredentialProvider` must follow `docs/default-credential-provider-api.md`; reintroducing `configure_*`, `disable_*(bool)`, or build-time fallback re-enabling of removed slots is a design regression unless explicitly approved. |
 | Credential redaction | Credentials and reusable signing material are secrets and must be redacted. Paths, endpoints, regions, account names, and provider names are operational context by default. |
 | Presigned URLs | Presigned URLs and signed query strings can grant access and should be treated as secret-bearing material when emitted by Reqsign-owned logs, errors, or debug output. |
@@ -870,7 +875,7 @@ The following decisions are part of this model.
 We will revisit this threat model when any of the following changes:
 
 - A credential provider starts storing credentials outside process memory.
-- A context adapter gains a new filesystem, network, process, or environment
+- A context adapter gains a new filesystem, network, process, timer, or environment
   capability.
 - A default credential-provider chain changes order, defaults, or disabling
   semantics.

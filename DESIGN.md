@@ -28,8 +28,8 @@ Reqsign separates cloud request authentication into explicit layers of ownership
 | Boundary | Owns | Excludes |
 | :------- | :--- | :------- |
 | Host applications (e.g. OpenDAL, Lance) | End-user authentication and authorization, endpoint/region/bucket policy, business request construction, HTTP transport lifecycle, and retry/backoff policy | Re-implementing cloud credential chains, token exchanges, or request canonicalization |
-| `reqsign-core` | Runtime-agnostic traits (`ProvideCredential`, `SignRequest`, `GrantCredential`, `SigningCredential`, `CryptoProvider`, I/O traits), `Context`, `Signer`, `Granter`, `SigningRequest`, `Error`, and `Timestamp` | Cloud wire protocols, concrete crypto backends, concrete HTTP/file/command runtimes, and JWT or service framing |
-| Runtime adapters (`context/*`) | Concrete `FileRead`, `HttpSend`, and `CommandExecute` adapters for specific runtimes | Signing protocols, credential semantics, and default chains |
+| `reqsign-core` | Runtime-agnostic traits (`ProvideCredential`, `SignRequest`, `GrantCredential`, `SigningCredential`, `CryptoProvider`, I/O traits), `Context`, `Signer`, `Granter`, `SigningRequest`, `Error`, and `Timestamp` | Cloud wire protocols, concrete crypto backends, concrete HTTP/file/command/timer runtimes, and JWT or service framing |
+| Runtime adapters (`context/*`) | Concrete `FileRead`, `HttpSend`, `CommandExecute`, and `Sleep` adapters for specific runtimes | Signing protocols, credential semantics, and default chains |
 | Crypto providers (`crypto/*`) | Concrete `CryptoProvider` implementations (`rustcrypto`, `aws-lc-rs`, `boring`) behind byte-oriented trait methods | Protocol-specific framing (JWT, SigV4 KDF, SAS) and hidden process-global installation |
 | Services (`services/*`) | Provider-specific credential types, credential loaders, default chains, config/profile parsing, canonicalization, request signing, credential granting, and shared protocol crates (e.g. `aws-core`, `oauth2`) | Core lifecycle orchestration, built-in crypto backends, and host-specific option mapping or fallback policy |
 | `reqsign` facade | Re-exporting crates behind service and runtime features, `default_context()`, and per-service `default_signer()` wiring | Core contracts, signing algorithms, and algorithm-level feature flags |
@@ -45,7 +45,7 @@ Reqsign models credential discovery, exchange, granting, and request signing thr
 
 | Primitive | Question Answered | Representation |
 | :-------- | :---------------- | :------------- |
-| `Context` | Where do runtime I/O, environment, process execution, and cryptography come from? | Cheap `Clone`, `Send + Sync` bundle of trait objects (`FileRead`, `HttpSend`, `Env`, `CommandExecute`, optional `CryptoProvider`) |
+| `Context` | Where do runtime I/O, environment, process execution, timers, and cryptography come from? | Cheap `Clone`, `Send + Sync` bundle of trait objects (`FileRead`, `HttpSend`, `Env`, `CommandExecute`, `Sleep`, optional `CryptoProvider`) |
 | `SigningCredential` | What authentication material is produced, and when is it usable? | Service-owned `Clone + Debug + Send + Sync + Unpin + 'static` value separating cache freshness (`is_valid`) from exact deadline usability (`is_valid_at`) |
 | `ProvideCredential` / `ProvideCredentialChain` | How is a credential discovered or exchanged? | Async trait erased once at `ProvideCredentialDyn`; ordered chain probes sources sequentially |
 | `SignRequest` | How is a wire-ready HTTP request authenticated for a service? | Async trait erased once at `SignRequestDyn`, declaring an operation deadline (`required_valid_until`) and mutating the request head |
@@ -53,7 +53,8 @@ Reqsign models credential discovery, exchange, granting, and request signing thr
 | `Signer<K>` / `Granter<K>` | What handle do applications hold and share to sign requests or issue credentials? | Cheap `Clone`, `Send + Sync` orchestrators owning `Context`, source provider, operation, and credential cache |
 
 - Every core async trait has a `*Dyn` counterpart with a blanket implementation and `Arc<T>` forwarding, keeping backends concrete while erasing types once inside `Signer` and `Granter` and preserving `MaybeSend` compatibility for WASM.
-- `Context::new()` and `Context::default()` wire no-op stubs for file reads, HTTP sends, environment access, and command execution, and leave cryptography unbound. Ambient access is always opt-in via explicit adapters or the facade's `default_context()`.
+- `Context::new()` and `Context::default()` wire no-op stubs for file reads, HTTP sends, environment access, command execution, and timers, and leave cryptography unbound. Ambient access is always opt-in via explicit adapters or the facade's `default_context()`.
+- Services choose the scope and duration of protocol deadlines. The host supplies the timer through `Context::with_sleep`. A successful wait signals elapsed time. Timer errors, including a missing adapter, propagate separately from deadline expiry. Dropping the future cancels the wait.
 - `CryptoProvider` is a byte-oriented, stateless, concurrently callable trait. `Context` resolves cryptography in fixed order: explicit `Context::with_crypto` binding, then process-wide registration (`reqsign_core::crypto::install_default`), then `ErrorKind::ConfigInvalid`. `default_context()` binds the default RustCrypto provider to that context only when no global provider is installed, and never mutates process-wide registration. Embedding middleware must leave global installation to the application (see [docs/crypto-provider.md](docs/crypto-provider.md)).
 - `Signer::clone()` and `Granter::clone()` share their underlying credential cache. `with_context()` and `with_credential_provider()` must create an isolated empty cache so credentials never leak across contexts or identities, while `with_request_signer()` and `with_credential_granter()` retain the source credential cache.
 

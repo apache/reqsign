@@ -31,6 +31,8 @@ pub use reqsign_crypto_rustcrypto::RustCryptoProvider;
 mod context;
 #[cfg(feature = "default-context")]
 pub use context::default_context;
+#[cfg(feature = "default-context")]
+pub use reqsign_sleep_tokio::TokioSleep;
 
 // Service modules with convenience APIs
 #[cfg(feature = "aliyun")]
