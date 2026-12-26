@@ -29,6 +29,7 @@ use http::{HeaderValue, Uri, header};
 use percent_encoding::percent_decode_str;
 use reqsign_core::hash::{base64_decode, base64_hmac_sha256};
 use reqsign_core::time::Timestamp;
+use reqsign_core::utils::append_query_fragment;
 use reqsign_core::{
     Context, Error, Result, SignRequest, SigningCredential, SigningMethod, SigningRequest,
 };
@@ -833,24 +834,6 @@ fn append_query_pairs(
     append_query_fragment(uri, &fragment)
 }
 
-fn append_query_fragment(uri: &Uri, fragment: &str) -> Result<Uri> {
-    if fragment.is_empty() {
-        return Ok(uri.clone());
-    }
-
-    let mut value = uri.to_string();
-    if uri.query().is_none() {
-        value.push('?');
-    } else if !value.ends_with('?') && !value.ends_with('&') {
-        value.push('&');
-    }
-    value.push_str(fragment);
-
-    value.parse().map_err(|e| {
-        reqsign_core::Error::request_invalid("failed to append SAS query fragment").with_source(e)
-    })
-}
-
 /// [Table service Shared Key](https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key#table-service-shared-key-authorization)
 fn table_string_to_sign(
     ctx: &SigningRequest,
@@ -1468,6 +1451,22 @@ mod tests {
             assert_eq!(parts.version, original.version);
             assert_eq!(parts.extensions.get::<u32>(), Some(&42));
         }
+    }
+
+    #[tokio::test]
+    async fn sas_token_preserves_a_trailing_question_mark_in_a_query_value() -> Result<()> {
+        let mut parts = Request::get("https://account.blob.core.windows.net/container?prefix=a?")
+            .body(())?
+            .into_parts()
+            .0;
+        let credential = Credential::with_sas_token("sv=2021-01-01&sig=test");
+
+        RequestSigner::new()
+            .sign_request(&crate::test_context(), &mut parts, Some(&credential), None)
+            .await?;
+
+        assert_eq!(parts.uri.query(), Some("prefix=a?&sv=2021-01-01&sig=test"));
+        Ok(())
     }
 
     #[tokio::test]
