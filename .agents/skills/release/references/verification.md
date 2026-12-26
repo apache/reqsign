@@ -43,7 +43,7 @@ python3 verify.py X.Y.Z "<COMMIT_SHA>" --dir /path/to/downloads --rc-tag "vX.Y.Z
 - `--reproduce`: Rebuilds `apache-reqsign-<version>.tar.gz` in an isolated temporary clone of `<COMMIT_SHA>` (automatically enabled when `--atr-revision` is passed, or selectable explicitly for local directory checks).
 - `--repo-url <URL>`: Overrides the Git remote URL used for tag discovery and `--reproduce` (defaults to `https://github.com/apache/reqsign.git`).
 - `--dir <PATH>`: Reads candidate artifacts from `<PATH>` instead of the current working directory.
-- `--full`: Runs `cargo publish --workspace --dry-run --allow-dirty`, `python3 .github/scripts/release_rust/standalone.py`, and `cargo test --manifest-path crypto/boring/Cargo.toml` in addition to the default workspace build and tests.
+- `--full`: Runs `cargo publish --workspace --dry-run --allow-dirty`, `python3 .github/scripts/release_rust/standalone.py`, and `cargo test --manifest-path` for `crypto/aws-lc-rs/Cargo.toml` and `crypto/boring/Cargo.toml` in addition to the default workspace build and tests.
 
 ## What `verify.py` Checks
 
@@ -53,7 +53,7 @@ python3 verify.py X.Y.Z "<COMMIT_SHA>" --dir /path/to/downloads --rc-tag "vX.Y.Z
 4. **Cross-OS deterministic archive reproduction (`--reproduce` / `--atr-revision`)**: Reconstructs the archive using `git -c core.attributesFile=/dev/null -c tar.umask=0022 archive --format=tar --prefix=apache-reqsign-X.Y.Z/ <COMMIT_SHA>` framed with fixed RFC 1952 `zlib` headers (`OS=0xff`, `mtime=0`, `XFL=2`, level 9, matching [`scripts/compose_source.py`](../../../../scripts/compose_source.py)) and requires a bit-for-bit SHA-512 match against the ATR archive. Because `zlib` framing is fixed, reviewers reproduce identical bytes on both macOS and Linux.
 5. **Archive layout, PAX commit, and binary scan**: Checks the global PAX `comment` header equals `<COMMIT_SHA>`, enforces single root directory `apache-reqsign-X.Y.Z/` with no `..` path traversal, scans regular files for valid UTF-8 and absence of unexpected binary control bytes, and verifies `reqsign/Cargo.toml` `[package].version` equals `X.Y.Z`.
 6. **Legal files and ASF headers.** The script checks that root `LICENSE` and `NOTICE` are present and non-empty, runs `hawkeye --output-format json check`, and scans `.rs`, `.py`, `.sh`, `.js`, `.jsx`, `.mjs`, `.css`, and `.mdx` files outside Hawkeye's selection for the ASF header.
-7. **Build, tests, and packaging**: Runs `cargo build --workspace` and `cargo test --workspace --all-features --no-fail-fast`, plus `--full` packaging and BoringSSL checks when requested.
+7. **Build, tests, and packaging**: Runs `cargo build --workspace` and `cargo test --workspace --all-features --no-fail-fast`, plus `--full` packaging and native provider checks when requested.
 
 ## Manual Verification Fallback
 
@@ -91,7 +91,8 @@ cargo build --workspace
 cargo test --workspace --all-features --no-fail-fast
 cargo publish --workspace --dry-run --allow-dirty
 python3 .github/scripts/release_rust/standalone.py
+cargo test --manifest-path crypto/aws-lc-rs/Cargo.toml
 cargo test --manifest-path crypto/boring/Cargo.toml
 ```
 
-Remember to install CMake, Go (`>= 1.27.0`), and a C/C++ toolchain before running the `crypto/boring` test suite locally.
+Remember to install CMake, Go (`>= 1.27.0`), and a C/C++ toolchain before running the native provider test suites locally.

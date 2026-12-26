@@ -46,9 +46,19 @@ The ready-made components the facade uses are ordinary implementations of
 these traits: `TokioFileRead`, `ReqwestHttpSend`, `TokioCommandExecute`,
 `TokioSleep`, and `OsEnv` from `reqsign-core`. Mix them freely with your own.
 
-On native targets, `TokioSleep` requires a Tokio runtime with time enabled.
-On WASM, use `Context::with_sleep` to supply a host timer for IMDSv2 region
-discovery. A timer should return `Ok(())` when the duration elapses and
+### Migrating IMDSv2 region discovery
+
+`IMDSv2RegionProvider` now uses the context timer for its deadline. If you
+build a context with `Context::new()` or `Context::default()`, add
+`.with_sleep(timer)` alongside `.with_http_send(http)`. On WASM, supply a
+host timer even when starting from `reqsign::default_context()`. Without a
+timer, a pending metadata request fails as soon as the wait is polled.
+
+On native targets, `reqsign::default_context()` installs `TokioSleep`.
+Polling it panics unless the Tokio runtime has time enabled. If you build
+the runtime manually, call `Builder::enable_time()` or `Builder::enable_all()`.
+
+A custom timer should return `Ok(())` when the duration elapses and
 `Err` if it cannot wait. Dropping the future cancels the wait.
 
 ## Example: an instrumented HTTP sender

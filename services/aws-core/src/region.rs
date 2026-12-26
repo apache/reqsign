@@ -31,8 +31,10 @@ use std::time::Duration;
 ///
 /// Both requests share one deadline (two seconds by default) with no retries.
 /// The supplied [`Context`] provides HTTP and the [`reqsign_core::Sleep`] timer.
-/// `reqsign::default_context()` uses `TokioSleep` on native targets. On WASM,
-/// supply a host timer with [`Context::with_sleep`].
+/// When upgrading a bare [`Context::new()`] or running on WASM, install a
+/// host timer with [`Context::with_sleep`]. On native targets,
+/// `reqsign::default_context()` installs `TokioSleep`. Polling that timer
+/// panics outside a Tokio runtime with time enabled.
 ///
 /// Deadline expiry drops the in-flight HTTP future. The HTTP adapter must
 /// cooperate with cancellation and must not block polling.
