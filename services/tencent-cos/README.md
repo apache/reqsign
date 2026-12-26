@@ -27,6 +27,12 @@ let signer = Signer::new(
 );
 ```
 
+`signer.sign(&mut request, None)` signs headers for 3600 seconds by default.
+For short-lived credentials, set a shorter lifetime in whole seconds with
+`RequestSigner::with_header_signature_lifetime`. The credential must outlive
+that interval. Passing `Some(expires_in)` still signs the query using the
+supplied duration.
+
 Environment credentials use `TENCENTCLOUD_SECRET_ID` and
 `TENCENTCLOUD_SECRET_KEY`, with an optional token in
 `TENCENTCLOUD_TOKEN` or `TENCENTCLOUD_SECURITY_TOKEN`. TKE aliases are also

@@ -32,18 +32,46 @@ use std::time::Duration;
 ///
 /// - [Tencent COS Signature](https://cloud.tencent.com/document/product/436/7778)
 ///
-/// Query signing embeds the signature interval in `q-key-time`. A lifetime that
-/// the timestamp cannot represent returns `RequestInvalid` before changing the
-/// request.
-#[derive(Debug, Default)]
+/// Both header and query signatures embed the validity interval in `q-sign-time`
+/// and `q-key-time`. An unrepresentable expiration returns `RequestInvalid`
+/// before changing the request.
+#[derive(Debug)]
 pub struct RequestSigner {
+    header_signature_lifetime: Duration,
     time: Option<Timestamp>,
 }
 
+impl Default for RequestSigner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl RequestSigner {
-    /// Create a new builder for Tencent COS signer.
+    /// Create a COS signer with a one-hour header signature lifetime.
     pub fn new() -> Self {
-        Self { time: None }
+        Self {
+            header_signature_lifetime: Duration::from_secs(3600),
+            time: None,
+        }
+    }
+
+    /// Set the signature lifetime for header authentication (`expires_in = None`).
+    ///
+    /// The credential must remain valid beyond the entire interval. Header signing
+    /// rejects lifetimes that are not a positive whole number of seconds. Passing
+    /// `Some(expires_in)` still selects query signing and uses that duration instead.
+    ///
+    /// ```
+    /// use reqsign_tencent_cos::RequestSigner;
+    /// use std::time::Duration;
+    ///
+    /// let signer = RequestSigner::new()
+    ///     .with_header_signature_lifetime(Duration::from_secs(300));
+    /// ```
+    pub fn with_header_signature_lifetime(mut self, lifetime: Duration) -> Self {
+        self.header_signature_lifetime = lifetime;
+        self
     }
 
     /// Specify the signing time.
@@ -67,10 +95,10 @@ impl RequestSigner {
         signing_time: Timestamp,
         expires_in: Option<Duration>,
     ) -> Timestamp {
-        let signature_lifetime = expires_in.unwrap_or_else(|| Duration::from_secs(3600));
-        signing_time.saturating_add(signature_lifetime)
+        signing_time.saturating_add(expires_in.unwrap_or(self.header_signature_lifetime))
     }
 }
+
 impl SignRequest for RequestSigner {
     type Credential = Credential;
 
@@ -122,9 +150,14 @@ impl SignRequest for RequestSigner {
             }
             Some(append_query_fragment(&original_uri, &authentication)?)
         } else {
-            // Header signing (default 3600s expiration)
-            let signature =
-                build_signature(provider, &signing_req, cred, now, Duration::from_secs(3600))?;
+            // COS encodes the signing interval in whole Unix seconds.
+            let lifetime = self.header_signature_lifetime;
+            if lifetime.is_zero() || lifetime.subsec_nanos() != 0 {
+                return Err(reqsign_core::Error::request_invalid(
+                    "COS header signature lifetime must be a positive whole number of seconds",
+                ));
+            }
+            let signature = build_signature(provider, &signing_req, cred, now, lifetime)?;
 
             signing_req
                 .headers
@@ -363,9 +396,99 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn presign_keeps_the_ordinary_q_key_time() -> Result<()> {
+    async fn header_lifetime_controls_both_deadline_and_signature_interval() -> Result<()> {
         let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
-        let signer = RequestSigner::new().with_time(now);
+        let credential = test_credential();
+        for (signer, seconds) in [
+            (RequestSigner::default(), 3600),
+            (
+                RequestSigner::new().with_header_signature_lifetime(Duration::from_secs(300)),
+                300,
+            ),
+        ] {
+            let signer = signer.with_time(now);
+            let end = now + Duration::from_secs(seconds);
+            assert_eq!(signer.required_valid_until(&credential, None), end);
+
+            let mut parts = http::Request::get("https://example.com/object?versionId=1")
+                .body(())?
+                .into_parts()
+                .0;
+            let original_uri = parts.uri.clone();
+            signer
+                .sign_request(&crate::test_context(), &mut parts, Some(&credential), None)
+                .await?;
+            assert_eq!(parts.uri, original_uri);
+            let auth = parts.headers[AUTHORIZATION].to_str().unwrap();
+            let interval = format!("{};{}", now.as_second(), end.as_second());
+            assert!(auth.contains(&format!("q-sign-time={interval}&q-key-time={interval}&")));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn header_lifetime_must_fit_the_credential() -> Result<()> {
+        let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
+        let lifetime = Duration::from_secs(300);
+        let signer = RequestSigner::new()
+            .with_time(now)
+            .with_header_signature_lifetime(lifetime);
+        let credential = Credential {
+            expires_in: Some(now + lifetime),
+            ..test_credential()
+        };
+        let mut parts = http::Request::get("https://example.com/object")
+            .body(())?
+            .into_parts()
+            .0;
+        let original = parts.clone();
+        let err = signer
+            .sign_request(&crate::test_context(), &mut parts, Some(&credential), None)
+            .await
+            .expect_err("the credential must outlive the signature");
+        assert_eq!(err.kind(), ErrorKind::CredentialInvalid);
+        assert_parts_unchanged(&parts, &original);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn invalid_header_lifetimes_leave_the_request_unchanged() -> Result<()> {
+        let mut parts = http::Request::get("https://example.com/object")
+            .body(())?
+            .into_parts()
+            .0;
+        let original = parts.clone();
+        for lifetime in [
+            Duration::ZERO,
+            Duration::from_millis(1500),
+            Duration::from_secs(u64::MAX),
+        ] {
+            let err = RequestSigner::new()
+                .with_header_signature_lifetime(lifetime)
+                .sign_request(
+                    &crate::test_context(),
+                    &mut parts,
+                    Some(&test_credential()),
+                    None,
+                )
+                .await
+                .expect_err("invalid header lifetime must not produce a signature");
+            assert_eq!(err.kind(), ErrorKind::RequestInvalid);
+            assert_parts_unchanged(&parts, &original);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn presign_uses_its_own_lifetime_instead_of_the_header_lifetime() -> Result<()> {
+        let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
+        let signer = RequestSigner::new()
+            .with_time(now)
+            .with_header_signature_lifetime(Duration::from_secs(300));
+        assert_eq!(
+            signer.required_valid_until(&test_credential(), Some(Duration::from_secs(60))),
+            now + Duration::from_secs(60)
+        );
         let mut parts = http::Request::get("https://example.com/object")
             .body(())?
             .into_parts()
