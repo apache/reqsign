@@ -6,10 +6,10 @@ These scripts define and publish the crates.io package set for Apache Reqsign.
 
 `plan.py` reads `cargo metadata --no-deps` and is the authoritative crates.io
 package set. It combines the root workspace members with the explicit
-`STANDALONE_MANIFESTS` list (currently only `crypto/boring/Cargo.toml`), keeps
-packages that can publish to crates.io, and orders them with Python's
-`TopologicalSorter`. A workspace exclusion alone does not add a package to the
-plan.
+`STANDALONE_MANIFESTS` list (`crypto/aws-lc-rs/Cargo.toml` and
+`crypto/boring/Cargo.toml`). It keeps packages that can publish to crates.io
+and orders them with Python's `TopologicalSorter`. A workspace exclusion alone
+does not add a package to the plan.
 
 Workspace members order by non-dev local dependencies: staging publishes them
 as one set, and their dev-only edges can form cycles. A standalone manifest is
@@ -33,11 +33,12 @@ a version-selection error for the unpublished dependency.
 
 The workspace dry run cannot stage a standalone manifest. `standalone.py`
 patches the planned local dependencies from the checkout, runs `cargo package
---no-verify` for every standalone manifest without a BoringSSL build, and
+--no-verify` for every standalone manifest without compiling native providers, and
 checks the produced package: LICENSE, NOTICE, README, and source files are
 present, and normalized local dependencies keep the planned version with no
 path. That is the supported staging mechanism for a crate that is not a
-workspace member. The BoringSSL build and tests stay in `crypto_boring.yml`.
+workspace member. The native providers build and run tests in
+`crypto_aws_lc_rs.yml` and `crypto_boring.yml`.
 
 It then runs `publish.py`. The publisher uploads one package at a time —
 workspace members by package name and standalone packages by manifest path —

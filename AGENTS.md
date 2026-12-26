@@ -58,7 +58,7 @@ algorithm features; its service features weakly select only the backend
 operations they need. Follow
 [docs/crypto-provider.md](docs/crypto-provider.md) as the source of truth for
 the provider contract, resolution and installation ownership, error semantics,
-and the official RustCrypto/BoringSSL implementations.
+and the official RustCrypto, AWS-LC, and BoringSSL implementations.
 
 ### Default Credential Provider
 
@@ -115,14 +115,14 @@ need a JavaScript host clock.
 - `reqsign-http-send-reqwest` has its own major (`5.0.0`), one major ahead of
   the core lockstep. It moves when the core lockstep major changes, so a
   reqwest major bump never forces a core major.
-- `reqsign-crypto-rustcrypto` and `reqsign-crypto-boring` each have independent
-  version lines, starting at `1.0.0`.
+- `reqsign-crypto-rustcrypto`, `reqsign-crypto-aws-lc-rs`, and
+  `reqsign-crypto-boring` have independent version lines starting at `1.0.0`.
 - The facade `reqsign` crate follows an independent scheme (`0.21.0`).
 - Release is triggered by pushing a `v*.*.*` tag. `plan.py` is the
   authoritative crates.io package set: the root workspace members plus the
-  explicit standalone `crypto/boring/Cargo.toml` manifest. `cargo publish
-  --workspace` covers the members; the release workflow publishes
-  `reqsign-crypto-boring` by manifest path after `reqsign-core`. A workspace
+  standalone manifests `crypto/aws-lc-rs/Cargo.toml` and
+  `crypto/boring/Cargo.toml`. The release workflow publishes both native
+  providers by manifest path after their local dependencies. A workspace
   exclusion alone does not add a package to the plan.
 
 ## License

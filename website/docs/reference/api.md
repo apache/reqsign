@@ -76,6 +76,9 @@ rustdoc owns signatures.
 - [`reqsign-crypto-rustcrypto`](https://docs.rs/reqsign-crypto-rustcrypto) —
   pure-Rust provider with additive `rsa`, `p256`, and `aes-gcm` features and
   the supported WASM subset
+- [`reqsign-crypto-aws-lc-rs`](https://github.com/apache/reqsign/tree/main/crypto/aws-lc-rs) —
+  native AWS-LC provider with an optional `fips` feature and support for
+  2048–8192-bit RSA keys. MD5 is unavailable.
 - [`reqsign-crypto-boring`](https://docs.rs/reqsign-crypto-boring) —
   native BoringSSL provider, built outside the main workspace and published to
   crates.io from the explicit standalone release-plan entry
