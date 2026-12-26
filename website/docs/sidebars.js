@@ -40,6 +40,7 @@ module.exports = {
         "providers/aws-sigv4a",
         "providers/aws-http-bearer",
         "providers/azure-storage",
+        "providers/azure-auth",
         "providers/vercel-blob",
         "providers/vercel-artifacts",
         "providers/b2",

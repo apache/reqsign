@@ -422,6 +422,53 @@
       "credential_provider_crate": "reqsign-azure-storage"
     },
     {
+      "id": "azure-auth",
+      "display_name": "Azure Service Bus, Event Hubs, and Cosmos DB",
+      "family": "Azure",
+      "blurb": "Lightweight HMAC-SHA256 signing primitives for Service Bus/Event Hubs SAS and Cosmos DB master keys.",
+      "service_scope": "Azure Service Bus and Event Hubs SharedAccessSignature token generation, plus Azure Cosmos DB SQL API master key authorization header generation.",
+      "signing_schemes": [
+        "Service Bus / Event Hubs SharedAccessSignature (HMAC-SHA256)",
+        "Cosmos DB Master Key (HMAC-SHA256)"
+      ],
+      "crates": [
+        "reqsign-azure"
+      ],
+      "facade_features": [
+        {
+          "name": "azure-auth",
+          "capability": "Enables reqsign-azure as reqsign::azure_auth."
+        }
+      ],
+      "default_signer": {
+        "available": false,
+        "notes": "Stateless signing primitives only: callers pass a CryptoProvider and explicit signing inputs directly to service_bus::generate_sas_token or cosmos_db::generate_authorization."
+      },
+      "credential_sources": [],
+      "request_auth": {
+        "header": true,
+        "query": false,
+        "notes": "Returns complete Authorization header values without performing I/O or mutating requests; callers attach x-ms-date and x-ms-version for Cosmos DB."
+      },
+      "credential_granting": [],
+      "wasm": {
+        "supported": true,
+        "verified_by": "CI checks reqsign-azure and builds the facade with --features azure-auth for wasm32-unknown-unknown. Both helpers are stateless and need no JavaScript clock."
+      },
+      "integration_tests": {
+        "level": "fixture",
+        "notes": "Official Microsoft documentation test vectors for Service Bus/Event Hubs SAS and Cosmos DB master key authorization, plus case normalization, account-root requests, error redaction, and facade tests.",
+        "refs": [
+          "reqsign/tests/azure_auth.rs"
+        ]
+      },
+      "source_refs": [
+        "services/azure"
+      ],
+      "last_verified": "2026-12-06",
+      "credential_provider_crate": "reqsign-azure"
+    },
+    {
       "id": "vercel-blob",
       "display_name": "Vercel Blob",
       "family": "Vercel",
