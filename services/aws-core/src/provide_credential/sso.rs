@@ -191,7 +191,7 @@ impl SSOCredentialProvider {
     ) -> Result<Option<SSOConfig>> {
         let conf = shared.load_config_file(ctx).await?;
         let profile_section = crate::config::config_section(&shared.profile_name(ctx));
-        let Some(section) = conf.section(Some(profile_section)) else {
+        let Some(section) = conf.get(&profile_section) else {
             return Ok(None);
         };
         if ![
@@ -202,22 +202,22 @@ impl SSOCredentialProvider {
             AWS_SSO_SESSION_NAME,
         ]
         .iter()
-        .any(|key| section.contains_key(key))
+        .any(|key| section.contains_key(*key))
         {
             return Ok(None);
         }
 
-        let required = |section: &ini::Properties, key: &str| -> Result<String> {
+        let required = |section: &crate::config::Properties, key: &str| -> Result<String> {
             section
                 .get(key)
                 .filter(|v| !v.is_empty())
-                .map(str::to_owned)
+                .cloned()
                 .ok_or_else(|| Error::config_invalid(format!("missing {key} in SSO configuration")))
         };
-        let session_name = section.get(AWS_SSO_SESSION_NAME).map(str::to_owned);
+        let session_name = section.get(AWS_SSO_SESSION_NAME).cloned();
         let session = match &session_name {
             Some(name) => conf
-                .section(Some(format!("sso-session {name}")))
+                .get(&format!("sso-session {name}"))
                 .ok_or_else(|| Error::config_invalid("referenced SSO session not found"))?,
             None => section,
         };

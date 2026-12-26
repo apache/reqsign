@@ -104,18 +104,10 @@ impl ProcessCredentialProvider {
         let conf = shared.load_config_file(ctx).await?;
         let profile_section = crate::config::config_section(profile);
 
-        let section = conf.section(Some(profile_section)).ok_or_else(|| {
-            Error::config_invalid(format!("profile '{profile}' not found in config"))
-        })?;
-
-        section
-            .get("credential_process")
-            .ok_or_else(|| {
-                Error::config_invalid(format!(
-                    "credential_process not found in profile '{profile}'"
-                ))
-            })
-            .map(|s| s.to_string())
+        conf.get(&profile_section)
+            .and_then(|section| section.get("credential_process"))
+            .cloned()
+            .ok_or_else(|| Error::config_invalid("no credential process configured"))
     }
 
     pub(super) async fn provide_credential_for_command(
@@ -341,6 +333,10 @@ mod tests {
     async fn test_process_command_arguments() {
         let cases: &[(&str, &[&str])] = &[
             ("helper", &["helper"]),
+            (
+                "helper\n  --label \"a # b\"\n  --tag \"c ; d\"",
+                &["helper", "--label", "a # b", "--tag", "c ; d"],
+            ),
             ("  helper\t--role  value  ", &["helper", "--role", "value"]),
             (
                 r#"credential-helper --role "role with spaces""#,
@@ -363,6 +359,10 @@ mod tests {
                 ],
             ),
             (r#"helper "" " " tail"#, &["helper", "", " ", "tail"]),
+            (
+                r##"helper "a#b c;d" "#tag""##,
+                &["helper", "a#b c;d", "#tag"],
+            ),
             (
                 r#"helper --role="role with spaces""#,
                 &["helper", "--role=role with spaces"],

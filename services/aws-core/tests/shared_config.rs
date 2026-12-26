@@ -166,7 +166,8 @@ async fn default_profile_and_alternate_paths() -> Result<()> {
 #[tokio::test]
 async fn profile_default_replaces_default() -> Result<()> {
     let default = "[default]\nregion = default-region\nendpoint_url = https://default.invalid\naws_access_key_id = default-key\naws_secret_access_key = default-secret\n";
-    let prefixed = "[profile default]\nregion = prefixed-region\naws_access_key_id = prefixed-key\naws_secret_access_key = prefixed-secret\n";
+    let prefixed = "[profile default]\nregion = prefixed-region\naws_access_key_id = prefixed-key\n\
+                    [profile  default]\naws_secret_access_key = prefixed-secret\n";
     for content in [
         prefixed.to_string(),
         format!("{default}{prefixed}"),
@@ -201,6 +202,11 @@ async fn other_case_of_profile_default_does_not_replace_default() -> Result<()> 
     );
     let profile = SharedConfig::new().load(&ctx).await?;
     assert_eq!(profile.region(), Some("west"));
+    let named = SharedConfig::new()
+        .with_profile("Default")
+        .load(&ctx)
+        .await?;
+    assert_eq!(named.region(), Some("east"));
     let credential = ProfileCredentialProvider::new()
         .provide_credential(&ctx)
         .await?
@@ -239,13 +245,7 @@ async fn property_names_are_case_insensitive() -> Result<()> {
 async fn lower_case_property_name_wins_over_other_cases() -> Result<()> {
     let upper = "AWS_ACCESS_KEY_ID = upper\n";
     let lower = "aws_access_key_id = lower\n";
-    let mut cases = vec![format!("{upper}{lower}")];
-    // With `rust-ini/case-insensitive`, the parser keeps only the first spelling.
-    let ini = ini::Ini::load_from_str("A = 1").expect("valid INI");
-    if !ini.general_section().contains_key("a") {
-        cases.push(format!("{lower}{upper}"));
-    }
-    for keys in cases {
+    for keys in [format!("{upper}{lower}"), format!("{lower}{upper}")] {
         let content = format!("[default]\n{keys}aws_secret_access_key = secret\n");
         let ctx = context(&[("/test-home/.aws/config", &content)], &[]);
         let credential = ProfileCredentialProvider::new()
@@ -400,9 +400,13 @@ async fn missing_malformed_and_literal_values() -> Result<()> {
         &[(
             "/test-home/.aws/config",
             r#"[default]
-credential_process = "C:\Program Files\helper.exe" "argument with spaces"
+credential_process = "C:\Program Files\helper.exe" "argument with spaces" 'a#b;c' ; comment
 s3 =
-  endpoint_url = https://nested.invalid
+  # nested settings
+  endpoint_url = https://nested.invalid ; comment
+
+; more settings
+  addressing_style = path
 region = us-east-1
 "#,
         )],
@@ -411,10 +415,45 @@ region = us-east-1
     let p = SharedConfig::new().load(&ctx).await?;
     assert_eq!(
         p.get("credential_process"),
-        Some(r#""C:\Program Files\helper.exe" "argument with spaces""#)
+        Some(r#""C:\Program Files\helper.exe" "argument with spaces" 'a#b;c'"#)
+    );
+    assert_eq!(
+        p.get("s3"),
+        Some("\nendpoint_url = https://nested.invalid\naddressing_style = path")
     );
     assert_eq!(p.region(), Some("us-east-1"));
     assert_eq!(p.endpoint_url(), None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn repeated_sections_merge_and_credentials_override_config() -> Result<()> {
+    let ctx = context(
+        &[
+            (
+                "/test-home/.aws/config",
+                "\u{feff}[ profile \t dev ]# settings\r\nregion=west\r\naws_session_token=old\r\n",
+            ),
+            (
+                "/test-home/.aws/credentials",
+                "\u{feff}[ dev ]\r\naws_access_key_id = key\r\n\
+                 [other]\r\naws_access_key_id = other\r\n\
+                 [dev]; continued\r\naws_secret_access_key = a=b#c;d \t# ignored\r\n\
+                 AWS_SESSION_TOKEN = token;part#2\t; ignored\r\n",
+            ),
+        ],
+        &[("AWS_PROFILE", "dev")],
+    );
+    let profile = SharedConfig::new().load(&ctx).await?;
+    assert_eq!(profile.region(), Some("west"));
+    assert_eq!(profile.get("aws_session_token"), Some("token;part#2"));
+    let credential = ProfileCredentialProvider::new()
+        .provide_credential(&ctx)
+        .await?
+        .expect("credentials from both blocks");
+    assert_eq!(credential.access_key_id, "key");
+    assert_eq!(credential.secret_access_key, "a=b#c;d");
+    assert_eq!(credential.session_token.as_deref(), Some("token;part#2"));
     Ok(())
 }
 
