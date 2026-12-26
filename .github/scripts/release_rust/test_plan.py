@@ -211,17 +211,20 @@ class PublishPlanTest(unittest.TestCase):
             package for package in packages if package.manifest is not None
         ]
         self.assertEqual(
-            [package.manifest for package in standalone],
-            ["crypto/boring/Cargo.toml"],
+            {package.name: package.manifest for package in standalone},
+            {
+                "reqsign-crypto-aws-lc-rs": "crypto/aws-lc-rs/Cargo.toml",
+                "reqsign-crypto-boring": "crypto/boring/Cargo.toml",
+            },
         )
-        boring = by_name["reqsign-crypto-boring"]
-        for dependency in (
-            "reqsign-core",
-            "reqsign-crypto-rustcrypto",
-            "reqsign-aws-core",
-            "reqsign-aws-v4",
-        ):
-            self.assertLess(by_name[dependency], boring)
+        for package in standalone:
+            for dependency in (
+                "reqsign-core",
+                "reqsign-crypto-rustcrypto",
+                "reqsign-aws-core",
+                "reqsign-aws-v4",
+            ):
+                self.assertLess(by_name[dependency], by_name[package.name])
 
 
 if __name__ == "__main__":

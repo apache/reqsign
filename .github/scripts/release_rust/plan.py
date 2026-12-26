@@ -28,7 +28,10 @@ PROJECT_DIR = Path(__file__).resolve().parents[3]
 # because a package exists there. The release publisher addresses every
 # standalone manifest by path because `cargo publish --workspace` never sees
 # it.
-STANDALONE_MANIFESTS = ("crypto/boring/Cargo.toml",)
+STANDALONE_MANIFESTS = (
+    "crypto/aws-lc-rs/Cargo.toml",
+    "crypto/boring/Cargo.toml",
+)
 
 
 @dataclass(frozen=True)

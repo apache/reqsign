@@ -31,7 +31,7 @@ Reqsign publishes many crates on five tracks:
 | --- | --- | --- |
 | Core + established services | `reqsign-core`, `reqsign-aws-core`, every established `reqsign-<provider>` service crate, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio` | Lockstep major (currently `4.x`) |
 | Provider and shared crates | `reqsign-b2`, `reqsign-aliyun-drive`, `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`, `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`, `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`, and later crates introduced after the lockstep line | Independent major, starting at `1.0.0` |
-| Crypto backends | `reqsign-crypto-rustcrypto`, `reqsign-crypto-boring` | Independent major, starting at `1.0.0` |
+| Crypto backends | `reqsign-crypto-rustcrypto`, `reqsign-crypto-aws-lc-rs`, `reqsign-crypto-boring` | Independent major, starting at `1.0.0` |
 | Reqwest adapter | `reqsign-http-send-reqwest` | Independent major (currently `5.x`), offset from the core major so reqwest major bumps do not force a core major |
 | Facade | `reqsign` | Independent (currently `0.21.x`) |
 
@@ -58,11 +58,11 @@ reqsign-aws-v4 = "4"
 ```
 
 Every release ships as an ASF source release plus crates.io packages — see
-[Download](/download/). The crates.io publish plan also carries the standalone
-[`reqsign-crypto-boring`](https://github.com/apache/reqsign/tree/main/crypto/boring)
-manifest, which is built outside the main workspace and published after
-`reqsign-core`. Release notes and migration steps for
-breaking majors are published with each
+[Download](/download/). The crates.io publish plan includes the standalone
+[`reqsign-crypto-aws-lc-rs`](https://github.com/apache/reqsign/tree/main/crypto/aws-lc-rs)
+and [`reqsign-crypto-boring`](https://github.com/apache/reqsign/tree/main/crypto/boring)
+crates. Both build outside the main workspace and publish after `reqsign-core`.
+Each breaking major includes release notes and migration steps in the
 [GitHub release](https://github.com/apache/reqsign/releases).
 
 ## Targets

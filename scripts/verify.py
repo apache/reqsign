@@ -542,6 +542,10 @@ def check_source(source, full, verified_commit, expected_version=None, extra_pas
                 [sys.executable, ".github/scripts/release_rust/standalone.py"],
             ),
             (
+                "AWS-LC tests",
+                ["cargo", "test", "--manifest-path", "crypto/aws-lc-rs/Cargo.toml"],
+            ),
+            (
                 "BoringSSL tests",
                 ["cargo", "test", "--manifest-path", "crypto/boring/Cargo.toml"],
             ),
@@ -591,7 +595,7 @@ def main():
     parser.add_argument(
         "--full",
         action="store_true",
-        help="also run the Cargo publish dry run, standalone packaging and BoringSSL tests",
+        help="also run the Cargo publish dry run, standalone packaging, and native crypto provider tests",
     )
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", args.version):
