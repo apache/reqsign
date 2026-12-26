@@ -291,7 +291,9 @@ services = local
 
 [services local]
 sts =
+  endpoint_url = https://older.example.com
   endpoint_url = https://profile-sts.example.com
+  ENDPOINT_URL = https://ignored.example.com
 ";
 
     const ALL_ENVS: [(&str, &str); 2] = [
@@ -618,6 +620,17 @@ endpoint_url = https://prod.example.com/sts
     }
 
     #[tokio::test]
+    async fn malformed_config_cannot_silently_change_the_endpoint() {
+        let config = "[default]\nendpoint_url = https://local.example.com\n[sensitive-section";
+        let ctx = context(&[], ConfigFile::new(config));
+        let error = resolve_sts_endpoint(&ctx, None, &SharedConfig::new(), None, false)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), reqsign_core::ErrorKind::ConfigInvalid);
+        assert!(!format!("{error:?}").contains("sensitive-section"));
+    }
+
+    #[tokio::test]
     async fn profile_default_and_inline_comments_follow_the_sdk_parser() {
         // `[profile default]` fully replaces `[default]`: its ignore flag wins, so the
         // environment endpoint is not used.
@@ -658,13 +671,18 @@ ignore_configured_endpoint_urls = true
 
         // Comments in headers and endpoint lines are stripped too.
         let config = "\
-[profile dev] # the dev profile
+[ profile  dev ] # the dev profile
 endpoint_url = https://dev.example.com ; inline comment
 services = dev-services # services comment
 
-[services dev-services]
+[services   dev-services]; service endpoints
 sts =
-  endpoint_url = https://dev-sts.example.com
+  # use this endpoint
+
+  ; even after a blank line
+  ENDPOINT_URL = https://dev-sts.example.com ; local
+STS =
+  endpoint_url = https://ignored.example.com
 ";
         let ctx = context(&[("AWS_PROFILE", "dev")], ConfigFile::new(config));
         assert_eq!(resolve(&ctx, None).await, "https://dev-sts.example.com/");
