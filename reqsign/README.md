@@ -94,7 +94,7 @@ use reqsign::{aws, default_context};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Create a default runtime context (HTTP client, file reader, OS env, command execution).
+    // Create a default runtime context (HTTP client, file reader, OS env, command execution, timers).
     // It binds RustCrypto when no process-wide provider is installed.
     let ctx = default_context();
     // Create a default signer for AWS S3 in us-east-1 using the supplied context
@@ -268,7 +268,7 @@ let signer = seafile::default_signer(ctx.clone());
 ## Feature Flags
 
 - `default`: Enables `default-context` and `default-crypto`
-- `default-context`: Provides a default context implementation: `ReqwestHttpSend` and `OsEnv` on every target, plus `TokioFileRead` and `TokioCommandExecute` on native targets
+- `default-context`: Provides a default context implementation: `ReqwestHttpSend` and `OsEnv` on every target, plus `TokioFileRead`, `TokioCommandExecute`, and `TokioSleep` on native targets
 - `default-crypto`: Re-exports `RustCryptoProvider`; `default_context()` binds
   it when no process-wide provider is installed. A service feature alone
   does not pull in the backend.
@@ -321,7 +321,8 @@ for the provider list and clock requirements.
 
 `default-context` and `default-crypto` are supported on WASM.
 `default_context()` wires `ReqwestHttpSend` and `OsEnv` and, with
-`default-crypto`, binds RustCrypto. File reading and command execution have no
+`default-crypto`, binds RustCrypto. For IMDSv2 region discovery, provide a
+host timer with `Context::with_sleep`. File reading and command execution have no
 browser equivalent and fail when a credential source needs them; `OsEnv` reads
 no variables on WASM because there is no process environment, so prefer static
 or externally injected credentials. Service features still select the same

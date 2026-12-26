@@ -34,8 +34,8 @@ Create a GitHub Issue in `apache/reqsign` titled `Tracking Issue to Release ${VE
 ## 1. Pre-flight and Preparation
 
 - [ ] Verify ATR project policy (`https://releases.apache.org/projects/reqsign`) and confirm RM + automated project keys exist in `https://downloads.apache.org/reqsign/KEYS`.
-- [ ] Run read-only crates.io inventory against `.github/scripts/release_rust/plan.py` (31 workspace crates + `crypto/boring/Cargo.toml`).
-- [ ] Merge release preparation PR (version bumps across changed tracks, `[workspace.dependencies]`, `crypto/boring/Cargo.toml` bounds, `CHANGELOG.md`, and `website/docs/guides/` upgrade notes if applicable); record `COMMIT_SHA`.
+- [ ] Run read-only crates.io inventory against `.github/scripts/release_rust/plan.py` (workspace members including `reqsign-sleep-tokio`, plus `crypto/aws-lc-rs/Cargo.toml` and `crypto/boring/Cargo.toml`).
+- [ ] Merge release preparation PR (version bumps across changed tracks, `[workspace.dependencies]`, both standalone manifests, minimum dependency versions for new APIs, `CHANGELOG.md`, and `website/docs/guides/` upgrade notes if applicable); record `COMMIT_SHA`.
 - [ ] Confirm local/CI validation on `COMMIT_SHA`: `release_rust` + `scripts` unit tests, `plan.py`, `cargo publish --workspace --dry-run --allow-dirty`, `standalone.py`, and `hawkeye check`.
 
 ## 2. Crates.io Bootstrap
@@ -85,7 +85,7 @@ Checklist:
 Checklist:
 
 - [ ] Push signed formal tag `v<X.Y.Z>` pointing to the exact voted `COMMIT_SHA`.
-- [ ] Approve `release` environment deployment in `release.yml` and confirm all planned crates (including `reqsign-crypto-boring`) match `plan.py` live on crates.io.
+- [ ] Approve `release` environment deployment in `release.yml` and confirm all planned crates (including both standalone providers) match `plan.py` live on crates.io.
 - [ ] Publish curated GitHub Release `v<X.Y.Z>` from `CHANGELOG.md` with `closer.lua` and `downloads.apache.org` verification links.
 - [ ] Confirm `website.yml` deploys `https://reqsign.apache.org/download/` cleanly with the updated `v<X.Y.Z>` version.
 - [ ] Send `[ANNOUNCE]` from ATR (`dev@reqsign.apache.org` + CC `announce@apache.org`) and record the permalink.

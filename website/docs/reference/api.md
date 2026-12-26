@@ -89,3 +89,4 @@ rustdoc owns signatures.
 - [`reqsign-file-read-tokio`](https://docs.rs/reqsign-file-read-tokio)
 - [`reqsign-http-send-reqwest`](https://docs.rs/reqsign-http-send-reqwest)
 - [`reqsign-command-execute-tokio`](https://docs.rs/reqsign-command-execute-tokio)
+- [`reqsign-sleep-tokio`](https://docs.rs/reqsign-sleep-tokio)

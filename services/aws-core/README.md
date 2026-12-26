@@ -20,7 +20,7 @@ use reqsign_aws_core::{IMDSv2RegionProvider, SharedConfig};
 use reqsign_core::{Context, OsEnv};
 
 # async fn example(ctx: Context) -> reqsign_core::Result<()> {
-// Supply FileRead and HttpSend adapters through Context as needed.
+// Supply FileRead for profiles and both HttpSend and Sleep for IMDS discovery.
 let ctx = ctx.with_env(OsEnv);
 let config = SharedConfig::new().with_profile("example");
 let profile = config.load(&ctx).await?;

@@ -158,11 +158,11 @@ fn sso_chain_config() -> String {
     format!(
         "[profile operator]\n\
          role_arn = {OPERATOR_ROLE}\n\
-         source_profile = intermediate\n\
+         source_profile = intermediate # first hop\n\
          role_session_name = operator-session\n\
          region = {REGION}\n\
          \n\
-         [profile intermediate]\n\
+         [profile  intermediate]\n\
          role_arn = {INTERMEDIATE_ROLE}\n\
          source_profile = sso-source\n\
          role_session_name = intermediate-session\n\
@@ -172,9 +172,10 @@ fn sso_chain_config() -> String {
          sso_account_id = 111122223333\n\
          sso_role_name = ExampleAccess\n\
          \n\
-         [sso-session example-session]\n\
+         [sso-session\t example-session] ; named session\n\
          sso_start_url = https://example.awsapps.com/start\n\
-         sso_region = {REGION}\n"
+         [sso-session example-session]\n\
+         SSO_REGION = {REGION}\n"
     )
 }
 

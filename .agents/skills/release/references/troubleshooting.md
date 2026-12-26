@@ -63,7 +63,7 @@ If `apache/tooling-actions/upload-to-atr` fails authentication or authorization:
 ## Crates.io Trusted Publishing Failures (`release.yml` and `publish.py`)
 
 - **Partial failure, rate limits, or index lag**: [`.github/scripts/release_rust/publish.py`](../../../../.github/scripts/release_rust/publish.py) retries crates.io index lag (`10 x 30s`), honors `Retry-After` rate-limit delays, and skips already-published `(name, version)` pairs. Rerun the exact `vX.Y.Z` tag workflow run rather than pushing a new tag or adding a `CARGO_REGISTRY_TOKEN`.
-- **Standalone `reqsign-crypto-boring` failure**: Confirm `crypto/boring/Cargo.toml` dependency bounds match the newly published workspace crate versions and that `reqsign-crypto-boring` was bootstrapped with `apache/reqsign`, `release.yml`, `release` Trusted Publisher and `trustpub_only`.
+- **Standalone provider failure**: Check the failing manifest (`crypto/aws-lc-rs/Cargo.toml` or `crypto/boring/Cargo.toml`). Confirm its dependency bounds match the newly published workspace crate versions and that the provider was bootstrapped with `apache/reqsign`, `release.yml`, `release` Trusted Publisher and `trustpub_only`.
 - **Wrong formal tag pushed early**: Cancel `release.yml` immediately, delete the remote `vX.Y.Z` tag (using PMC ruleset bypass if needed), and check crates.io to ensure nothing published.
 
 ## Bootstrap Failures (`bootstrap_rust_crates.yml`)

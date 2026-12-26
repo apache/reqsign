@@ -69,6 +69,7 @@ reqsign-yandex-disk = { workspace = true, optional = true }
 reqsign-command-execute-tokio = { workspace = true, optional = true }
 reqsign-file-read-tokio = { workspace = true, optional = true }
 reqsign-http-send-reqwest = { workspace = true, optional = true }
+reqsign-sleep-tokio = { workspace = true, optional = true }
 
 [features]
 default = ["default-context", "default-crypto"]
@@ -77,6 +78,7 @@ default-context = [
   "dep:reqsign-command-execute-tokio",
   "dep:reqsign-file-read-tokio",
   "dep:reqsign-http-send-reqwest",
+  "dep:reqsign-sleep-tokio",
 ]
 
 # Service features. The weak `?` mappings select backend algorithms only when

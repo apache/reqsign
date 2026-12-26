@@ -28,7 +28,7 @@ five pieces:
 
 ```text
 Signer
-├── Context            where I/O comes from (files, HTTP, env, commands)
+├── Context            where I/O comes from (files, HTTP, env, commands, timers)
 ├── ProvideCredential  where credentials come from
 └── SignRequest        the provider's wire protocol
 
@@ -84,18 +84,20 @@ trait slot:
 | Send HTTP requests | `HttpSend` | `ReqwestHttpSend` |
 | Read environment | `Env` | `OsEnv` |
 | Execute commands | `CommandExecute` | `TokioCommandExecute` |
+| Wait for a deadline | `Sleep` | `TokioSleep` |
 
 `Context::new()` wires **no-op stubs**, not silent fallbacks: a credential
 source that needs HTTP against a stub context returns an error instead of
 quietly doing nothing, so you always know which capabilities you granted.
-The facade's `default_context()` returns the full assembly in the table.
+On native targets, `default_context()` supplies all five components.
+On WASM it supplies HTTP and environment access.
 
 ```rust file=reqsign/examples/custom_context.rs
 ```
 
 This explicit assembly also needs `reqsign-file-read-tokio`,
 `reqsign-command-execute-tokio`, and `reqsign-http-send-reqwest` as direct
-dependencies; `default_context()` supplies the same components through the facade.
+dependencies. The facade re-exports `TokioSleep` with `default-context`.
 
 Why traits instead of feature flags: tests inject static env maps and canned
 HTTP responses without process-global mutation; sandboxes withhold

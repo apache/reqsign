@@ -66,7 +66,7 @@ ATR does not automatically resolve email votes or send reminders when 72 hours e
 ## Finish, Announce, and Archive
 
 1. In ATR Finish, execute **Publish to ASF Distribution Area** (confirming destination `dist/release/reqsign/reqsign-X.Y.Z/`) to promote the exact voted revision without altering any bytes. Record the SVN revision and verify `https://downloads.apache.org/reqsign/reqsign-X.Y.Z/apache-reqsign-X.Y.Z.tar.gz{.asc,.sha512}`.
-2. Return to [the release skill](../SKILL.md#8-push-formal-tag-vxyz-and-publish-crates) to push the formal signed `vX.Y.Z` tag, verify all 32 crates.io publications, publish the GitHub Release, and confirm the website download page is live.
+2. Return to [the release skill](../SKILL.md#8-push-formal-tag-vxyz-and-publish-crates) to push the formal signed `vX.Y.Z` tag, verify every crates.io publication against `plan.py`, publish the GitHub Release, and confirm the website download page is live.
 3. Once ASF downloads, crates.io packages, GitHub Release, and website updates are confirmed live, run **Announce** in ATR (`to: dev@reqsign.apache.org`, `cc: announce@apache.org`), review the plain-text message, and submit. Record the `lists.apache.org` announcement permalink.
 4. Archive superseded releases in ATR so older versions move out of `downloads.apache.org/reqsign/` and remain permanently available in `https://archive.apache.org/dist/reqsign/`.
 

@@ -36,14 +36,12 @@ http-bearer = []
 asyncband = { workspace = true }
 bytes = { workspace = true }
 form_urlencoded = { workspace = true }
-futures-timer = { version = "3", features = ["wasm-bindgen"] }
 futures-util = { version = "0.3", default-features = false }
 http = { workspace = true }
 log = { workspace = true }
 percent-encoding = { workspace = true }
 quick-xml = { workspace = true }
 reqsign-core = { workspace = true }
-rust-ini = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 
@@ -61,3 +59,4 @@ tokio = { workspace = true, features = ["full"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 reqsign-command-execute-tokio.workspace = true
 reqsign-file-read-tokio.workspace = true
+reqsign-sleep-tokio.workspace = true

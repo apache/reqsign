@@ -97,11 +97,11 @@ impl ProfileCredentialProvider {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn credential_from_properties(props: &ini::Properties) -> Option<Credential> {
+fn credential_from_properties(props: &crate::config::Properties) -> Option<Credential> {
     Some(Credential {
         access_key_id: props.get("aws_access_key_id")?.to_owned(),
         secret_access_key: props.get("aws_secret_access_key")?.to_owned(),
-        session_token: props.get("aws_session_token").map(str::to_owned),
+        session_token: props.get("aws_session_token").cloned(),
         expires_in: None,
     })
 }
@@ -122,7 +122,7 @@ impl ProvideCredential for ProfileCredentialProvider {
             let profile = shared.profile_name(ctx);
             let credentials = shared.load_credentials_file(ctx).await?;
             if let Some(credential) = credentials
-                .section(Some(&profile))
+                .get(&profile)
                 .and_then(credential_from_properties)
             {
                 return Ok(Some(credential));
@@ -130,7 +130,7 @@ impl ProvideCredential for ProfileCredentialProvider {
 
             let config = shared.load_config_file(ctx).await?;
             Ok(config
-                .section(Some(crate::config::config_section(&profile)))
+                .get(&crate::config::config_section(&profile))
                 .and_then(credential_from_properties))
         }
     }

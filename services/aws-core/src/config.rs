@@ -16,10 +16,14 @@
 // under the License.
 
 use crate::IMDSv2RegionProvider;
-use ini::{Ini, ParseOption};
-use reqsign_core::{Context, Error, Result};
+use reqsign_core::{Context, Result};
 use std::collections::HashMap;
 use std::fmt;
+
+mod ini;
+
+pub(crate) type Properties = HashMap<String, String>;
+type Sections = HashMap<String, Properties>;
 
 /// Loads AWS shared configuration without acquiring credentials or making HTTP requests.
 ///
@@ -29,12 +33,16 @@ use std::fmt;
 /// `[profile name]`; credentials sections use `[name]`. A named profile does not
 /// inherit `[default]`. In the config file, `[profile default]` fully replaces
 /// `[default]`. Property names are case-insensitive and stored in lower case.
+/// Within each file, an all-lowercase key takes precedence over other spellings.
+/// Otherwise the last occurrence wins, including across repeated sections.
 /// Credentials-file properties override config-file properties individually, while
 /// properties present in only one file are retained.
 ///
 /// Unreadable files (including missing files) and unavailable home directories are
 /// treated as absent, as in the credential providers. Malformed readable files are
-/// errors. No credential processes, SSO sessions, or role chains are executed.
+/// errors, including properties before the first section. Quotes and backslashes
+/// are literal. A space or tab followed by `#` or `;` starts a comment even inside
+/// quotes. No credential processes, SSO sessions, or role chains are executed.
 #[derive(Clone, Debug, Default)]
 pub struct SharedConfig {
     profile: Option<String>,
@@ -118,21 +126,16 @@ impl SharedConfig {
         )
     }
 
-    pub(crate) async fn load_config_file(&self, ctx: &Context) -> Result<Ini> {
+    pub(crate) async fn load_config_file(&self, ctx: &Context) -> Result<Sections> {
         let mut config = read_ini(ctx, self.config_file_path(ctx)).await?;
-        // As in the AWS SDKs, `[profile default]` fully replaces `[default]`.
-        // `delete` ignores case if `rust-ini/case-insensitive` is enabled, but
-        // `[profile Default]` is another profile.
-        let has_prefixed = config.sections().any(|s| s == Some("profile default"));
-        let prefixed = has_prefixed.then(|| config.delete(Some("profile default")));
-        if let Some(profile) = prefixed.flatten() {
-            config.delete(Some("default"));
-            config.entry(Some("default".into())).or_insert(profile);
+        // Merge repeated sections before replacing the unprefixed default in full.
+        if let Some(profile) = config.remove("profile default") {
+            config.insert("default".into(), profile);
         }
         Ok(config)
     }
 
-    pub(crate) async fn load_credentials_file(&self, ctx: &Context) -> Result<Ini> {
+    pub(crate) async fn load_credentials_file(&self, ctx: &Context) -> Result<Sections> {
         let path = file_path(
             ctx,
             self.credentials_file.as_deref(),
@@ -158,17 +161,11 @@ impl SharedConfig {
     /// and endpoint rules are not interpreted. Callers decide how to use the setting.
     pub async fn load(&self, ctx: &Context) -> Result<Profile> {
         let name = self.profile_name(ctx);
-        let config = self.load_config_file(ctx).await?;
-        let credentials = self.load_credentials_file(ctx).await?;
-        let mut properties = HashMap::new();
-        for section in [
-            config.section(Some(config_section(&name))),
-            credentials.section(Some(&name)),
-        ]
-        .into_iter()
-        .flatten()
-        {
-            properties.extend(section.iter().map(|(k, v)| (k.to_owned(), v.to_owned())));
+        let mut config = self.load_config_file(ctx).await?;
+        let mut credentials = self.load_credentials_file(ctx).await?;
+        let mut properties = config.remove(&config_section(&name)).unwrap_or_default();
+        if let Some(overrides) = credentials.remove(&name) {
+            properties.extend(overrides);
         }
         let region = self
             .configured_region(ctx)
@@ -255,21 +252,8 @@ impl SharedConfig {
         service_key: &str,
     ) -> Result<ProfileEndpointSettings> {
         let name = self.profile_name(ctx);
-        let Some(path) = self.config_file_path(ctx) else {
-            return Ok(ProfileEndpointSettings::default());
-        };
-        let Ok(content) = ctx.file_read(&path).await else {
-            return Ok(ProfileEndpointSettings::default());
-        };
-        let content = std::str::from_utf8(&content)
-            .map_err(|_| Error::config_invalid("AWS shared configuration is not UTF-8"))?;
-        let sections = parse_config_sections(content);
-        let profile_section = if name == "default" && sections.contains_key("profile default") {
-            "profile default".to_owned()
-        } else {
-            config_section(&name)
-        };
-        let Some(profile) = sections.get(&profile_section) else {
+        let sections = self.load_config_file(ctx).await?;
+        let Some(profile) = sections.get(&config_section(&name)) else {
             return Ok(ProfileEndpointSettings::default());
         };
         let service_endpoint_url = profile
@@ -290,54 +274,6 @@ impl SharedConfig {
     }
 }
 
-/// Parse an AWS shared config file into its sections, following the AWS SDK for Rust's
-/// profile-file parser: sections keyed by their normalized header (`default`, `profile name`,
-/// `services name`), property names lower-cased, a sub-property block kept as its lines.
-fn parse_config_sections(content: &str) -> HashMap<String, HashMap<String, String>> {
-    let mut sections: HashMap<String, HashMap<String, String>> = HashMap::new();
-    let mut section: Option<String> = None;
-    let mut property: Option<String> = None;
-    for line in content.lines() {
-        if line.trim().is_empty() || line.starts_with(['#', ';']) {
-            continue;
-        }
-        if line.starts_with('[') {
-            let header = strip_comment(line, false);
-            property = None;
-            section = header
-                .strip_prefix('[')
-                .and_then(|header| header.strip_suffix(']'))
-                .map(|header| header.split_whitespace().collect::<Vec<_>>().join(" "));
-            if let Some(name) = &section {
-                sections.entry(name.clone()).or_default();
-            }
-        } else if line.starts_with([' ', '\t']) {
-            // A continuation line: part of the previous property's value or sub-properties.
-            if let (Some(name), Some(key)) = (&section, &property) {
-                if let Some(value) = sections.get_mut(name).and_then(|s| s.get_mut(key)) {
-                    value.push('\n');
-                    value.push_str(line.trim());
-                }
-            }
-        } else {
-            let line = strip_comment(line, true);
-            let Some((key, value)) = line.split_once('=') else {
-                property = None;
-                continue;
-            };
-            let key = key.trim().to_ascii_lowercase();
-            if let Some(name) = &section {
-                sections
-                    .entry(name.clone())
-                    .or_default()
-                    .insert(key.clone(), value.trim().to_owned());
-                property = Some(key);
-            }
-        }
-    }
-    sections
-}
-
 fn non_empty(value: Option<&str>) -> Option<String> {
     value
         .map(str::trim)
@@ -350,22 +286,10 @@ fn nested_setting(block: &str, key: &str) -> Option<String> {
     block
         .lines()
         .filter_map(|line| line.split_once('='))
-        .find(|(name, _)| name.trim() == key)
+        .filter(|(name, _)| name.trim().eq_ignore_ascii_case(key))
+        // As for top-level properties, prefer the last exact lowercase spelling.
+        .max_by_key(|(name, _)| name.trim() == key)
         .and_then(|(_, value)| non_empty(Some(value)))
-}
-
-/// Trim a line and drop a trailing comment. In a property line a `#` or `;` starts a comment only
-/// when preceded by whitespace; in a section header it always does.
-fn strip_comment(line: &str, comments_need_whitespace: bool) -> &str {
-    let line = line.trim();
-    let mut previous_whitespace = false;
-    for (idx, chr) in line.char_indices() {
-        if matches!(chr, '#' | ';') && (previous_whitespace || !comments_need_whitespace) {
-            return line[..idx].trim();
-        }
-        previous_whitespace = chr.is_whitespace();
-    }
-    line
 }
 
 /// A selected AWS profile with resolved region, global endpoint, and SigV4a signing region set.
@@ -374,7 +298,7 @@ fn strip_comment(line: &str, comments_need_whitespace: bool) -> &str {
 #[derive(Clone)]
 pub struct Profile {
     name: String,
-    properties: HashMap<String, String>,
+    properties: Properties,
     region: Option<String>,
     endpoint_url: Option<String>,
     sigv4a_signing_region_set: Option<String>,
@@ -429,42 +353,14 @@ pub(crate) fn config_section(profile: &str) -> String {
     }
 }
 
-fn aws_parse_options() -> ParseOption {
-    // Preserve literal commands and keep nested settings distinct from profile properties.
-    ParseOption {
-        enabled_quote: false,
-        enabled_escape: false,
-        enabled_indented_mutiline_value: true,
-        ..Default::default()
-    }
-}
-
-async fn read_ini(ctx: &Context, path: Option<String>) -> Result<Ini> {
+async fn read_ini(ctx: &Context, path: Option<String>) -> Result<Sections> {
     let Some(path) = path else {
-        return Ok(Ini::new());
+        return Ok(Sections::new());
     };
     let Ok(content) = ctx.file_read(&path).await else {
-        return Ok(Ini::new());
+        return Ok(Sections::new());
     };
-    let content = std::str::from_utf8(&content)
-        .map_err(|_| Error::config_invalid("AWS shared configuration is not UTF-8"))?;
-    let mut ini = Ini::load_from_str_opt(content, aws_parse_options())
-        .map_err(|_| Error::config_invalid("failed to parse AWS shared configuration"))?;
-    // AWS property names are case-insensitive. If a name is also present in lower
-    // case, that one is used, whatever the order.
-    // `contains_key` ignores case if `rust-ini/case-insensitive` is enabled.
-    for (_, properties) in ini.iter_mut() {
-        let original = std::mem::take(properties);
-        for (key, value) in original.iter() {
-            let name = key.to_ascii_lowercase();
-            if name == key {
-                properties.append(name, value);
-            } else if !original.iter().any(|(other, _)| other == name) {
-                properties.insert(name, value);
-            }
-        }
-    }
-    Ok(ini)
+    ini::parse(&content)
 }
 
 fn file_path(ctx: &Context, explicit: Option<&str>, env: &str, default: &str) -> Option<String> {

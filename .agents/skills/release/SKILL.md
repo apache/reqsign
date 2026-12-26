@@ -98,11 +98,12 @@ Prepare a reviewed PR targeting `main` (or the agreed `release/*` / `rel/*` bran
 Use `plan.py` for the package list. The `reqsign` facade sets the project release version `X.Y.Z`. Apply the following version rules.
 
 - `reqsign`: patch bump for a compatible release (e.g., `0.21.0 -> 0.21.1`), or next `0.x` minor for a breaking or feature release because `0.x` minors are the facade's breaking channel.
-- Core and the established service line (`reqsign-core`, `reqsign-aws-core`, established `reqsign-<provider>` crates, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`): bump together on the lockstep major (`4.0.0` line) on breaking core changes, or minor for a backwards-compatible new public capability.
+- Core and the established service line (`reqsign-core`, `reqsign-aws-core`, established `reqsign-<provider>` crates, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`, `reqsign-sleep-tokio`): bump together on the lockstep major (`4.0.0` line) on breaking core changes, or minor for a backwards-compatible new public capability.
 - `reqsign-http-send-reqwest` (`5.0.0` line): patch or minor by its own change, and bump major whenever the core lockstep major changes so it remains one major ahead of core.
 - Provider and shared crates on independent `1.0.0` lines (`reqsign-aliyun-drive`, `reqsign-b2`, `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`, `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`, `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`, and newly added provider crates): `1.0.0` for initial release, then bumped by their own change.
 - `reqsign-crypto-rustcrypto` (`2.0.0`), `reqsign-crypto-aws-lc-rs` and `reqsign-crypto-boring` (both `1.0.0`) follow independent version lines.
 - Match root [`Cargo.toml`](../../../Cargo.toml) `[workspace.dependencies]` requirements to the planned workspace versions. Update dependency and dev-dependency bounds separately in [`crypto/aws-lc-rs/Cargo.toml`](../../../crypto/aws-lc-rs/Cargo.toml) and [`crypto/boring/Cargo.toml`](../../../crypto/boring/Cargo.toml). Both are excluded from the root workspace.
+- Check that each consumer requires at least the first release providing the APIs it uses. For example, `reqsign-sleep-tokio`, `reqsign-aws-core`, and the facade need a `reqsign-core` version that includes `Sleep` and the context timer methods. Local path dependencies can hide an outdated minimum version.
 - At release preparation, raise the minimum `reqsign-core` version for RustCrypto (in the root workspace) and both standalone providers to the first 4.x release that includes `CryptoProvider::rsa_pss_sha256_sign`. All three implement RSA-PSS, and the published `reqsign-core` 4.0.0 lacks that method.
 - Update [`CHANGELOG.md`](../../../CHANGELOG.md) with the release notes and crate-version table, and add or update migration steps under [`website/docs/guides/`](../../../website/docs/guides/) when breaking changes ship.
 
@@ -119,7 +120,7 @@ python3 .github/scripts/release_rust/standalone.py
 hawkeye check
 ```
 
-`cargo publish --workspace --dry-run` stages the workspace crates together so intra-workspace dependencies resolve locally before publication. Never substitute per-package `cargo publish -p <crate> --dry-run` before the real dependency versions are live on crates.io: it fails with a version-selection error (`failed to select a version for the requirement reqsign-core = "^4.0.0"`), and `0.0.0` bootstrap reservations do not satisfy `^4.0.0`.
+`cargo publish --workspace --dry-run` stages the workspace crates, including `reqsign-sleep-tokio`, together so intra-workspace dependencies resolve locally before publication. Never substitute per-package `cargo publish -p <crate> --dry-run` before the real dependency versions are live on crates.io: it fails with a version-selection error (`failed to select a version for the requirement reqsign-core = "^4.0.0"`), and `0.0.0` bootstrap reservations do not satisfy `^4.0.0`.
 
 [`standalone.py`](../../../.github/scripts/release_rust/standalone.py) checks each entry in `STANDALONE_MANIFESTS` with local dependency patches and `cargo package --no-verify`. It verifies the archive contents and normalized dependency versions without `path`. The [AWS-LC](../../../.github/workflows/crypto_aws_lc_rs.yml) and [BoringSSL](../../../.github/workflows/crypto_boring.yml) workflows and `verify.py --full` build and test the native providers.
 
@@ -127,7 +128,7 @@ Merge the reviewed preparation PR into `main` and record the frozen commit SHA (
 
 ## 3. Bootstrap Newly Added Unpublished Crates
 
-If the crates.io inventory check in Step 1 reported any `missing name` (such as a newly added provider crate or `reqsign-crypto-boring` prior to its first reservation), reserve it before cutting the RC tag. Wait until the crate set is on `apache/reqsign` `main` and a PMC release manager confirms the reservation window, then run from a clean `origin/main` checkout:
+If the crates.io inventory check in Step 1 reported any `missing name`, reserve it before cutting the RC tag. Wait until the crate set is on `apache/reqsign` `main` and a PMC release manager confirms the reservation window, then run from a clean `origin/main` checkout:
 
 ```bash
 .agents/skills/release/scripts/bootstrap-rust-crates.sh
