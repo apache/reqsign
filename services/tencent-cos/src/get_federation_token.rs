@@ -117,12 +117,11 @@ impl GetFederationTokenGrant {
 /// temporary secret ID, secret key, token, and the exact `ExpiredTime` from the
 /// response, so it can be consumed directly by [`crate::RequestSigner`].
 ///
-/// The service default of 1800 seconds is shorter than the COS request signer's
-/// default 3600-second header-signing lifetime. A credential granted with the
-/// default lifetime is therefore rejected by `Signer::sign(..., None)`. Request
-/// a longer grant, such as 7200 seconds for a main account, or pass a shorter
-/// explicit `expires_in` to the signer. The signer's lifetime checks and default
-/// are unchanged.
+/// The default 1800-second grant cannot cover the default 3600-second COS
+/// header signature. To keep header authentication, set a shorter lifetime
+/// with [`crate::RequestSigner::with_header_signature_lifetime`] or request a
+/// longer grant. Passing `Some(expires_in)` to the signer selects query
+/// authentication instead.
 ///
 /// # Example
 ///
@@ -1108,6 +1107,18 @@ mod tests {
         assert!(
             format!("{err:?}").contains("requested operation deadline"),
             "error must come from the signing deadline check: {err:?}"
+        );
+
+        let signer = signer.with_request_signer(
+            RequestSigner::new().with_header_signature_lifetime(Duration::from_secs(300)),
+        );
+        let mut request = request_parts();
+        signer.sign(&mut request, None).await?;
+        assert!(request.uri.query().is_none());
+        assert!(request.headers.contains_key(AUTHORIZATION));
+        assert_eq!(
+            request.headers["x-cos-security-token"],
+            "sts-security-token"
         );
 
         let mut request = request_parts();
