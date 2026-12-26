@@ -16,6 +16,10 @@ major are in
   `http-message-signatures`, `oracle`, or `upyun` as service presets.
   With `default-crypto`, the facade enables MD5 only for `upyun` and `full`.
   The provider continues to use `reqsign-core` 4.x.
+- `reqsign::RustCryptoProvider` now re-exports the 2.x type. If you also
+  depend on `reqsign-crypto-rustcrypto` directly, upgrade it to 2.x and select
+  the features you need. The 1.x and 2.x types are distinct and Cargo does
+  not unify their features.
 
 ## 0.21.0 - 2026-11-25
 

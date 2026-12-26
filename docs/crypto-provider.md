@@ -483,6 +483,11 @@ For AWS SigV4a and Upyun, combine their presets in your manifest.
 reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }
 ```
 
+The facade now re-exports `RustCryptoProvider` from 2.x. A direct 1.x
+dependency gives you a different concrete type, and Cargo does not unify
+features across majors. Upgrade the direct dependency to 2.x and explicitly
+enable the features your code needs.
+
 When using the facade with `default-crypto`, select service features on
 `reqsign` itself. For client-side Google Credential Access Boundary generation,
 enable `reqsign-google/credential-access-boundary-client-side` directly and

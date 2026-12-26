@@ -66,9 +66,9 @@ By default, this includes `default-context` (a ready-to-use context using
 `reqwest` and `tokio`) and `default-crypto` (the RustCrypto provider).
 `default-crypto` makes `default_context()` bind RustCrypto when the process-wide
 slot is empty, so default signers work without startup boilerplate. It never
-writes the global slot. The backend keeps hash and HMAC operations
-unconditional and enables only the algorithm features selected by the service
-features in use. To choose a global provider, install it before
+writes the global slot. RustCrypto always provides SHA-1, SHA-256, and
+HMAC-SHA-1/256/512. Service features select additional algorithms, including
+MD5 for Upyun. To choose a global provider, install it before
 constructing facade contexts; contexts already bound to RustCrypto keep that
 binding, and an explicit `Context::with_crypto` binding always wins.
 
@@ -270,11 +270,8 @@ let signer = seafile::default_signer(ctx.clone());
 - `default`: Enables `default-context` and `default-crypto`
 - `default-context`: Provides a default context implementation: `ReqwestHttpSend` and `OsEnv` on every target, plus `TokioFileRead` and `TokioCommandExecute` on native targets
 - `default-crypto`: Re-exports `RustCryptoProvider`; `default_context()` binds
-  it when no process-wide provider is installed. The backend always includes
-  SHA-1, SHA-256, and HMAC-SHA-1/256/512. Service features select `md5`
-  for `upyun`, `p256` for `aws-v4a`, and `rsa` for `azure`, `google`, `oracle`,
-  and `http-message-signatures`. No facade feature selects `aes-gcm`. A service
-  feature alone does not pull the backend.
+  it when no process-wide provider is installed. A service feature alone
+  does not pull in the backend.
 - `aliyun`: Enable Aliyun OSS support
 - `aliyun-drive`: Enable Aliyun Drive Open Platform support
 - `aws`: Enable AWS services support (alias of `aws-v4`)
@@ -303,9 +300,11 @@ let signer = seafile::default_signer(ctx.clone());
 - `yandex-disk`: Enable Yandex Disk support
 - `full`: Enable all service features
 
-The facade has no algorithm features. With `default-crypto`, `aws-v4a` selects
-`p256`; `azure`, `google`, `oracle`, and `http-message-signatures` select `rsa`.
-Other service features use only the unconditional hash and HMAC operations.
+The facade has no algorithm features. With `default-crypto`, `upyun` selects
+`md5`, `aws-v4a` selects `p256`, and `azure`, `google`, `oracle`, and
+`http-message-signatures` select `rsa`. `full` selects all three. No facade
+feature selects `aes-gcm`.
+
 The facade also has no client-side Google Credential Access Boundary feature.
 Enable `reqsign-google/credential-access-boundary-client-side` directly; if the
 graph also enables the facade `google` feature, Cargo unification can expose the

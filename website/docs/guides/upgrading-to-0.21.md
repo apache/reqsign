@@ -177,6 +177,13 @@ on RustCrypto directly, choose the features you need when upgrading.
   the explicit standalone release-plan entry after `reqsign-core`. Bind it
   explicitly: `Context::new().with_crypto(BoringCryptoProvider::new())`.
 
+If you use both the facade’s `reqsign::RustCryptoProvider` re-export and a
+direct dependency on `reqsign-crypto-rustcrypto`, match the backend major
+used by the facade. The 1.x and 2.x providers are distinct concrete types,
+and Cargo does not unify features across those majors. When the facade
+re-exports 2.x, upgrade your direct dependency to `"2"` and enable the
+features you need there.
+
 With RustCrypto 2.x and `default-crypto`, the facade selects the following
 algorithms automatically. Direct users can use the same service names as
 RustCrypto presets.
