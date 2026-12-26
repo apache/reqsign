@@ -18,7 +18,7 @@
 mod common;
 
 use bytes::Bytes;
-use futures::FutureExt;
+use futures_util::FutureExt;
 use reqsign_aws_core::{IMDSv2RegionProvider, ProfileCredentialProvider, SharedConfig};
 use reqsign_core::{
     Context, Error, ErrorKind, FileRead, HttpSend, ProvideCredential, Result, Sleep, SleepDyn,

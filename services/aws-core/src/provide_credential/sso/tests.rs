@@ -123,7 +123,7 @@ impl Http {
 
 fn config(session: &str) -> String {
     format!(
-        "[profile test]\nsso_session = {session}\nsso_account_id = 123456789012\nsso_role_name = Reader\n\n[sso-session {session}]\nsso_region = us-east-1\nsso_start_url = {START_URL}\n"
+        "[profile test]\nsso_session = {session}\nsso_account_id = 123456789012\nsso_role_name = Reader +&=é\n\n[sso-session {session}]\nsso_region = us-east-1\nsso_start_url = {START_URL}\n"
     )
 }
 
@@ -179,7 +179,7 @@ async fn unexpired_token_is_used_without_refresh_material() {
     assert_eq!(requests[0].method(), Method::GET);
     assert_eq!(
         requests[0].uri().to_string(),
-        "https://portal.sso.us-east-1.amazonaws.com/federation/credentials?role_name=Reader&account_id=123456789012"
+        "https://portal.sso.us-east-1.amazonaws.com/federation/credentials?role_name=Reader+%2B%26%3D%C3%A9&account_id=123456789012"
     );
     assert_eq!(
         requests[0].headers()["x-amz-sso_bearer_token"],

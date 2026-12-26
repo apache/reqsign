@@ -35,8 +35,8 @@ http-bearer = []
 [dependencies]
 asyncband = { workspace = true }
 bytes = { workspace = true }
-futures = { workspace = true }
 form_urlencoded = { workspace = true }
+futures-util = { version = "0.3", default-features = false }
 http = { workspace = true }
 log = { workspace = true }
 percent-encoding = { workspace = true }
@@ -45,7 +45,6 @@ reqsign-core = { workspace = true }
 rust-ini = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-serde_urlencoded = "0.7"
 
 [dev-dependencies]
 reqsign-crypto-rustcrypto = { workspace = true }
