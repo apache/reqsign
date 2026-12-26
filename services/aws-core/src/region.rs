@@ -17,7 +17,7 @@
 
 use crate::imds::ImdsClient;
 use bytes::Bytes;
-use futures::future::{Either, select};
+use futures_util::future::{Either, select};
 use reqsign_core::{Context, Error, Result};
 use std::time::Duration;
 
