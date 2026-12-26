@@ -35,15 +35,17 @@ The change is deliberately breaking: a context without a resolvable provider,
 or a provider that does not implement a requested operation, returns
 `ErrorKind::ConfigInvalid` instead of falling back to a bundled implementation.
 
-Two provider crates ship with this design:
+Reqsign provides three backend crates:
 
 - `reqsign-crypto-rustcrypto`, a pure-Rust workspace member with
   `wasm32-unknown-unknown` support for its supported subset.
-- `reqsign-crypto-boring`, an independent, native-only crate built on
-  BoringSSL and excluded from the main workspace.
+- `reqsign-crypto-aws-lc-rs`, a native AWS-LC provider built outside the main
+  workspace.
+- `reqsign-crypto-boring`, a native BoringSSL provider built outside the main
+  workspace.
 
-Both provider crates start at `1.0.0` and version independently from the core
-and service lockstep line and from each other.
+Each provider starts at `1.0.0` and versions independently of the other
+providers and the core and service lockstep line.
 
 ## Provider Contract
 
@@ -287,6 +289,21 @@ features.
 Native RSA signing accepts PKCS#8 and PKCS#1 PEM and uses OS randomness for
 blinding and PSS salts. The WASM subset matches the services reqsign supports on
 `wasm32-unknown-unknown` and avoids requiring a JavaScript random source.
+
+### `reqsign-crypto-aws-lc-rs`
+
+Bind `AwsLcCryptoProvider::new()` or `AwsLcCryptoProvider::default()` to a
+context, or call `AwsLcCryptoProvider::install_default()` at application
+startup. The provider uses safe `aws-lc-rs` APIs with per-call state. It
+supports every operation except MD5, which returns `ConfigInvalid`. AWS-LC
+accepts 2048–8192-bit RSA keys for both RS256 and PS256 and rejects keys
+outside that range with `CredentialInvalid`. The optional `fips` feature
+forwards to `aws-lc-rs/fips`.
+
+The root workspace excludes `crypto/aws-lc-rs` to keep native build tools
+optional. The release plan lists `crypto/aws-lc-rs/Cargo.toml` explicitly
+and publishes it after its local dependencies. The standalone workflow
+`.github/workflows/crypto_aws_lc_rs.yml` checks default and FIPS builds.
 
 ### `reqsign-crypto-boring`
 
@@ -539,11 +556,12 @@ The repository verifies this contract with:
   `reqsign-google` feature; its dev-dependency enables the RustCrypto `rsa` and
   `aes-gcm` operations. A runnable rustdoc example drives `Granter::grant(None)`
   against a mock STS with only the `aes-gcm` backend feature.
-- BoringSSL parity tests against `reqsign-crypto-rustcrypto` for byte-identical
-  hashes, HMACs, RS256 signatures, and AES-GCM output, plus PS256 and ECDSA
-  verification, MD5 availability outside FIPS and `ConfigInvalid` in FIPS mode;
-  error-kind checks; and an AWS SigV4 end-to-end signing test with an explicit
-  BoringSSL context.
+- AWS-LC and BoringSSL parity tests against `reqsign-crypto-rustcrypto` for
+  byte-identical hashes, HMACs, RS256 signatures, and AES-GCM output. Both
+  suites verify PS256 and ECDSA signatures, check error kinds, and exercise
+  AWS SigV4 signing with an explicit context. AWS-LC tests also cover
+  concurrent signing and a 2047-bit RSA key. BoringSSL tests check MD5
+  availability outside FIPS and `ConfigInvalid` in FIPS mode.
 - A per-root `cargo tree --all-features --target all --edges normal` check
   confirms that no core or service production graph contains a cryptographic
   implementation crate, without workspace feature unification hiding optional
@@ -554,5 +572,5 @@ The repository verifies this contract with:
   `[workspace.dependencies]`.
 - `cargo check -p reqsign-crypto-rustcrypto --target wasm32-unknown-unknown`,
   the workspace test suite, doc tests, formatting, clippy with `-D warnings`,
-  license headers, the standalone BoringSSL workflow, and the website provider
-  catalog validator.
+  license headers, the standalone AWS-LC and BoringSSL workflows, and the
+  website provider catalog validator.

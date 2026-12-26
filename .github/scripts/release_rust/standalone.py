@@ -17,15 +17,14 @@
 
 """Stage the standalone manifests the way `cargo publish --workspace` stages members.
 
-`crypto/boring` is excluded from the root workspace, so the workspace dry run
-never packages it. A plain `cargo publish --manifest-path
-crypto/boring/Cargo.toml --dry-run` also cannot resolve the planned but
+The root workspace excludes the native crypto providers, so the workspace dry
+run never packages them. A plain `cargo publish --manifest-path <manifest>
+--dry-run` for either provider also cannot resolve the planned but
 unpublished local path dependencies. This command patches those dependencies
 from the checkout, which is the same source set the workspace staging uses,
 runs the packaging step for every standalone manifest, and checks the
 produced package. It deliberately skips Cargo's verification build:
-building BoringSSL stays in the `crypto_boring` workflow, and release
-validation must not need CMake.
+the native provider workflows build AWS-LC and BoringSSL separately.
 """
 
 import json
