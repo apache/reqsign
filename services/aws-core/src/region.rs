@@ -19,6 +19,7 @@ use crate::imds::ImdsClient;
 use bytes::Bytes;
 use futures::future::{Either, select};
 use reqsign_core::{Context, Error, Result};
+use std::pin::pin;
 use std::time::Duration;
 
 /// Discovers an EC2 region without obtaining IAM credentials.
@@ -28,10 +29,13 @@ use std::time::Duration;
 /// explicit endpoint, `AWS_EC2_METADATA_SERVICE_ENDPOINT`, then the IPv4 metadata
 /// endpoint (or IPv6 when `AWS_EC2_METADATA_SERVICE_ENDPOINT_MODE=IPv6`).
 ///
-/// The runtime-independent timer also supports browser timers on wasm32.
-/// The entire discovery has a default two-second deadline with no retries. HTTP
-/// requests use the supplied Context. Timeout cancels the in-flight HTTP future;
-/// the HTTP adapter must cooperate with cancellation and must not block polling.
+/// Both requests share one deadline (two seconds by default) with no retries.
+/// The supplied [`Context`] provides HTTP and the [`reqsign_core::Sleep`] timer.
+/// `reqsign::default_context()` uses `TokioSleep` on native targets. On WASM,
+/// supply a host timer with [`Context::with_sleep`].
+///
+/// Deadline expiry drops the in-flight HTTP future. The HTTP adapter must
+/// cooperate with cancellation and must not block polling.
 #[derive(Debug, Clone)]
 pub struct IMDSv2RegionProvider {
     client: ImdsClient,
@@ -65,17 +69,21 @@ impl IMDSv2RegionProvider {
     /// Return the EC2 region, or `None` when metadata is disabled.
     ///
     /// Transport errors, non-success responses, empty/invalid region responses, and
-    /// deadline expiry return errors. No credentials or instance role are required.
+    /// deadline expiry return errors. A pending request requires a working timer.
+    /// Timer errors propagate directly. Only an elapsed timer produces a retryable
+    /// timeout. No credentials or instance role are required.
     pub async fn resolve_region(&self, ctx: &Context) -> Result<Option<String>> {
         if crate::imds::disabled(ctx) {
             return Ok(None);
         }
-        let discovery = Box::pin(self.discover(ctx));
-        match select(discovery, futures_timer::Delay::new(self.timeout)).await {
+        let discovery = pin!(self.discover(ctx));
+        let timer = pin!(ctx.sleep(self.timeout));
+        match select(discovery, timer).await {
             Either::Left((result, _)) => result.map(Some),
-            Either::Right(_) => {
+            Either::Right((Ok(()), _)) => {
                 Err(Error::unexpected("IMDS region discovery timed out").set_retryable(true))
             }
+            Either::Right((Err(err), _)) => Err(err),
         }
     }
 

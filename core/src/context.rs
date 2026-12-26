@@ -24,6 +24,7 @@ use std::future::Future;
 use std::ops::Deref;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Context provides the context for the request signing.
 ///
@@ -56,6 +57,7 @@ pub struct Context {
     http: Arc<dyn HttpSendDyn>,
     env: Arc<dyn Env>,
     cmd: Arc<dyn CommandExecuteDyn>,
+    sleep: Arc<dyn SleepDyn>,
     crypto: Option<Arc<dyn CryptoProvider>>,
 }
 
@@ -66,6 +68,7 @@ impl Debug for Context {
             .field("http", &self.http)
             .field("env", &self.env)
             .field("cmd", &self.cmd)
+            .field("sleep", &self.sleep)
             .field("crypto", &self.crypto)
             .finish()
     }
@@ -99,6 +102,7 @@ impl Context {
             http: Arc::new(NoopHttpSend),
             env: Arc::new(NoopEnv),
             cmd: Arc::new(NoopCommandExecute),
+            sleep: Arc::new(NoopSleep),
             crypto: None,
         }
     }
@@ -124,6 +128,12 @@ impl Context {
     /// Replace the command executor implementation.
     pub fn with_command_execute(mut self, cmd: impl CommandExecute) -> Self {
         self.cmd = Arc::new(cmd);
+        self
+    }
+
+    /// Replace the timer used for asynchronous waits.
+    pub fn with_sleep(mut self, sleep: impl Sleep) -> Self {
+        self.sleep = Arc::new(sleep);
         self
     }
 
@@ -231,6 +241,13 @@ impl Context {
     /// Returns the command output including exit status, stdout, and stderr.
     pub async fn command_execute(&self, program: &str, args: &[&str]) -> Result<CommandOutput> {
         self.cmd.command_execute_dyn(program, args).await
+    }
+
+    /// Wait for the given duration without blocking the current thread.
+    ///
+    /// Returns an error if no timer is configured or the timer fails.
+    pub async fn sleep(&self, duration: Duration) -> Result<()> {
+        self.sleep.as_ref().sleep_dyn(duration).await
     }
 }
 
@@ -431,6 +448,33 @@ impl<T: CommandExecuteDyn + ?Sized> CommandExecute for Arc<T> {
     }
 }
 
+/// Supplies asynchronous timers for operations with deadlines.
+pub trait Sleep: Debug + Send + Sync + 'static {
+    /// Wait for `duration` without blocking the current thread.
+    ///
+    /// Return `Ok(())` only when the duration has elapsed. Return an error
+    /// if the timer is unavailable or fails. Dropping the future cancels the wait.
+    fn sleep(&self, duration: Duration) -> impl Future<Output = Result<()>> + MaybeSend;
+}
+
+/// SleepDyn is the dyn version of [`Sleep`].
+pub trait SleepDyn: Debug + Send + Sync + 'static {
+    /// Dyn version of [`Sleep::sleep`].
+    fn sleep_dyn(&self, duration: Duration) -> BoxedFuture<'_, Result<()>>;
+}
+
+impl<T: Sleep + ?Sized> SleepDyn for T {
+    fn sleep_dyn(&self, duration: Duration) -> BoxedFuture<'_, Result<()>> {
+        Box::pin(self.sleep(duration))
+    }
+}
+
+impl<T: SleepDyn + ?Sized> Sleep for Arc<T> {
+    async fn sleep(&self, duration: Duration) -> Result<()> {
+        self.deref().sleep_dyn(duration).await
+    }
+}
+
 /// NoopFileRead is a no-op implementation that always returns an error.
 ///
 /// This is used when no file reader is configured.
@@ -491,6 +535,18 @@ impl CommandExecute for NoopCommandExecute {
     async fn command_execute(&self, _program: &str, _args: &[&str]) -> Result<CommandOutput> {
         Err(Error::command_unavailable(
             "command execution not supported: no command executor configured",
+        ))
+    }
+}
+
+/// Returns an error immediately when no sleeper is configured.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct NoopSleep;
+
+impl Sleep for NoopSleep {
+    async fn sleep(&self, _duration: Duration) -> Result<()> {
+        Err(Error::unexpected(
+            "sleep not supported: no sleeper configured",
         ))
     }
 }

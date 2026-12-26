@@ -37,7 +37,7 @@ use reqsign::{aws, default_context};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Create a default runtime context (HTTP client, file reader, OS env, command execution).
+    // Create a default runtime context (HTTP client, file reader, OS env, command execution, timers).
     // It binds RustCrypto when no process-wide provider is installed.
     let ctx = default_context();
     // Create a default signer for S3 in us-east-1 using the supplied context

@@ -16,7 +16,7 @@
 // under the License.
 
 use reqsign::aws::{DefaultCredentialProvider, RequestSigner};
-use reqsign::{Context, OsEnv, Signer};
+use reqsign::{Context, OsEnv, Signer, TokioSleep};
 use reqsign_command_execute_tokio::TokioCommandExecute;
 use reqsign_file_read_tokio::TokioFileRead;
 use reqsign_http_send_reqwest::ReqwestHttpSend;
@@ -27,7 +27,8 @@ fn main() {
         .with_file_read(TokioFileRead)
         .with_http_send(ReqwestHttpSend::default())
         .with_env(OsEnv)
-        .with_command_execute(TokioCommandExecute);
+        .with_command_execute(TokioCommandExecute)
+        .with_sleep(TokioSleep);
     let _signer = Signer::new(
         ctx,
         DefaultCredentialProvider::new(),

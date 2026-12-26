@@ -28,7 +28,7 @@ Everything I/O-shaped in Reqsign flows through
 runtime, add instrumentation, sandbox capabilities — or compile to
 WebAssembly, which is just the strictest custom runtime of all.
 
-## The four traits
+## Runtime traits
 
 | Trait | Method | Used for |
 | --- | --- | --- |
@@ -36,6 +36,7 @@ WebAssembly, which is just the strictest custom runtime of all.
 | `HttpSend` | `http_send(Request<Bytes>) -> Result<Response<Bytes>>` | Metadata endpoints, STS/OIDC exchanges |
 | `Env` | `var(key)`, `vars()`, `home_dir()` | Environment-based sources, path expansion |
 | `CommandExecute` | `command_execute(cmd, args) -> Result<Output>` | CLI-backed sources (e.g. Azure CLI) |
+| `Sleep` | `sleep(duration) -> Result<()>` | IMDSv2 region discovery deadline |
 
 (Signatures abbreviated — see
 [docs.rs/reqsign-core](https://docs.rs/reqsign-core) for the precise forms;
@@ -43,7 +44,12 @@ all futures are `MaybeSend`.)
 
 The ready-made components the facade uses are ordinary implementations of
 these traits: `TokioFileRead`, `ReqwestHttpSend`, `TokioCommandExecute`,
-plus `OsEnv` from `reqsign-core`. Mix them freely with your own.
+`TokioSleep`, and `OsEnv` from `reqsign-core`. Mix them freely with your own.
+
+On native targets, `TokioSleep` requires a Tokio runtime with time enabled.
+On WASM, use `Context::with_sleep` to supply a host timer for IMDSv2 region
+discovery. A timer should return `Ok(())` when the duration elapses and
+`Err` if it cannot wait. Dropping the future cancels the wait.
 
 ## Example: an instrumented HTTP sender
 

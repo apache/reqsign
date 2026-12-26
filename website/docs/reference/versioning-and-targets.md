@@ -29,7 +29,7 @@ Reqsign publishes many crates on five tracks:
 
 | Track | Crates | Scheme |
 | --- | --- | --- |
-| Core + established services | `reqsign-core`, `reqsign-aws-core`, every established `reqsign-<provider>` service crate, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio` | Lockstep major (currently `4.x`) |
+| Core + established services | `reqsign-core`, `reqsign-aws-core`, every established `reqsign-<provider>` service crate, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`, `reqsign-sleep-tokio` | Lockstep major (currently `4.x`) |
 | Provider and shared crates | `reqsign-b2`, `reqsign-aliyun-drive`, `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`, `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`, `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`, and later crates introduced after the lockstep line | Independent major, starting at `1.0.0` |
 | Crypto backends | `reqsign-crypto-rustcrypto`, `reqsign-crypto-boring` | Independent major, starting at `1.0.0` |
 | Reqwest adapter | `reqsign-http-send-reqwest` | Independent major (currently `5.x`), offset from the core major so reqwest major bumps do not force a core major |
@@ -74,7 +74,7 @@ observable changes, not patch-level noise.
 
 **Native.** Reqsign is pure Rust with no C dependencies of its own; CI
 exercises Linux, macOS, and Windows. The default context components (Tokio
-file reading and command execution, reqwest HTTP) run wherever those crates
+file reading, command execution, and timers, reqwest HTTP) run wherever those crates
 do.
 
 **WASM.** `wasm32-unknown-unknown` is a supported, CI-verified target for a

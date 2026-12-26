@@ -41,7 +41,7 @@ Load the reference guides as needed:
 - The release candidate tag `vX.Y.Z-rc.N` (`N >= 1`) must be a signed annotated tag created with the release manager's personal ASF GPG key (listed in `KEYS`) on the reviewed release commit.
 - The formal `vX.Y.Z` tag must point to the exact same commit as the voted RC tag (`git rev-parse vX.Y.Z-rc.N^{commit}`), even if `main` has advanced after the vote started.
 - Never mutate voted artifacts or reuse an RC tag for changed contents; any source or workflow change requires a new reviewed commit and a higher RC number `vX.Y.Z-rc.(N+1)` (which creates a new ATR revision under version `X.Y.Z`).
-- Every crate in the publish plan (currently 31 workspace crates plus 1 standalone crate `crypto/boring/Cargo.toml` = `reqsign-crypto-boring`) must exist on crates.io with the exact `apache/reqsign`, `release.yml`, `release` Trusted Publisher and `trustpub_only` enabled before cutting the RC tag.
+- Every crate in the publish plan (currently 32 workspace crates plus 1 standalone crate `crypto/boring/Cargo.toml` = `reqsign-crypto-boring`) must exist on crates.io with the exact `apache/reqsign`, `release.yml`, `release` Trusted Publisher and `trustpub_only` enabled before cutting the RC tag.
 - `.github/workflows/release.yml` publishes to crates.io only on formal `vX.Y.Z` tags using short-lived GitHub OIDC credentials (`publish.py`), never on `-rc.N` tags, never on `workflow_dispatch`, and never with a long-lived crates.io token.
 - Official source artifacts are staged on ATR during Compose/Vote (`project: reqsign`, `version: X.Y.Z`) and published by ATR Finish to `https://dist.apache.org/repos/dist/release/reqsign/reqsign-X.Y.Z/` (`https://downloads.apache.org/reqsign/reqsign-X.Y.Z/`) via `download_path_suffix: "reqsign-{{VERSION}}"`.
 - If a formal `vX.Y.Z` tag is pushed early by mistake, immediately cancel the `Release` workflow run, delete the remote tag, and audit crates.io to confirm nothing published.
@@ -95,10 +95,10 @@ Prepare a reviewed PR targeting `main` (or the agreed `release/*` / `rel/*` bran
 
 ### Crate and Version-Track Policy
 
-Reqsign publishes 32 crates on five version tracks (31 workspace members plus 1 excluded standalone crate `crypto/boring/Cargo.toml`), with the `reqsign` facade crate (`0.21.0` line) setting the overall project release version `X.Y.Z`:
+Reqsign publishes 33 crates on five version tracks (32 workspace members plus 1 excluded standalone crate `crypto/boring/Cargo.toml`), with the `reqsign` facade crate (`0.21.0` line) setting the overall project release version `X.Y.Z`:
 
 - `reqsign`: patch bump for a compatible release (e.g., `0.21.0 -> 0.21.1`), or next `0.x` minor for a breaking or feature release because `0.x` minors are the facade's breaking channel.
-- Core and the established service line (`reqsign-core`, `reqsign-aws-core`, established `reqsign-<provider>` crates, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`): bump together on the lockstep major (`4.0.0` line) on breaking core changes, or minor for a backwards-compatible new public capability.
+- Core and the established service line (`reqsign-core`, `reqsign-aws-core`, established `reqsign-<provider>` crates, `reqsign-http-message-signatures`, `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`, `reqsign-sleep-tokio`): bump together on the lockstep major (`4.0.0` line) on breaking core changes, or minor for a backwards-compatible new public capability.
 - `reqsign-http-send-reqwest` (`5.0.0` line): patch or minor by its own change, and bump major whenever the core lockstep major changes so it remains one major ahead of core.
 - Provider and shared crates on independent `1.0.0` lines (`reqsign-aliyun-drive`, `reqsign-b2`, `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`, `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`, `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`, and newly added provider crates): `1.0.0` for initial release, then bumped by their own change.
 - `reqsign-crypto-rustcrypto` and `reqsign-crypto-boring`: independent `1.0.0` lines, bumped by their own change.
@@ -118,7 +118,7 @@ python3 .github/scripts/release_rust/standalone.py
 hawkeye check
 ```
 
-`cargo publish --workspace --dry-run` stages the 31 workspace crates together so intra-workspace dependencies resolve locally before publication. Never substitute per-package `cargo publish -p <crate> --dry-run` before the real dependency versions are live on crates.io: it fails with a version-selection error (`failed to select a version for the requirement reqsign-core = "^4.0.0"`), and `0.0.0` bootstrap reservations do not satisfy `^4.0.0`.
+`cargo publish --workspace --dry-run` stages the 32 workspace crates together so intra-workspace dependencies resolve locally before publication. Never substitute per-package `cargo publish -p <crate> --dry-run` before the real dependency versions are live on crates.io: it fails with a version-selection error (`failed to select a version for the requirement reqsign-core = "^4.0.0"`), and `0.0.0` bootstrap reservations do not satisfy `^4.0.0`.
 
 [`standalone.py`](../../../.github/scripts/release_rust/standalone.py) validates standalone entries in `STANDALONE_MANIFESTS` (`crypto/boring/Cargo.toml`) by temporarily patching local path dependencies from the checkout, running `cargo package --no-verify` without requiring a BoringSSL build, checking `LICENSE`/`NOTICE`/`README`/source files, and verifying normalized dependency versions without `path`. BoringSSL compilation and tests are covered by [`.github/workflows/crypto_boring.yml`](../../../.github/workflows/crypto_boring.yml) and `verify.py --full`.
 
@@ -210,7 +210,7 @@ gh run list --repo apache/reqsign --workflow Release --limit 5
 gh run view "<RUN_ID>" --repo apache/reqsign --json status,conclusion,url,jobs
 ```
 
-`publish.py` exchanges short-lived GitHub OIDC tokens (`audience=crates.io`, immediately revoked after each attempt) to publish all 32 crates in topological order, including standalone `reqsign-crypto-boring`. Verify live crates.io versions match `plan.py`:
+`publish.py` exchanges short-lived GitHub OIDC tokens (`audience=crates.io`, immediately revoked after each attempt) to publish all 33 crates in topological order, including standalone `reqsign-crypto-boring`. Verify live crates.io versions match `plan.py`:
 
 ```bash
 python3 - <<'EOF'

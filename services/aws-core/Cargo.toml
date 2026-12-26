@@ -36,7 +36,6 @@ http-bearer = []
 asyncband = { workspace = true }
 bytes = { workspace = true }
 futures = { workspace = true }
-futures-timer = { version = "3", features = ["wasm-bindgen"] }
 form_urlencoded = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
@@ -62,3 +61,4 @@ tokio = { workspace = true, features = ["full"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 reqsign-command-execute-tokio.workspace = true
 reqsign-file-read-tokio.workspace = true
+reqsign-sleep-tokio.workspace = true

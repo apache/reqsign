@@ -34,7 +34,7 @@ Create a GitHub Issue in `apache/reqsign` titled `Tracking Issue to Release ${VE
 ## 1. Pre-flight and Preparation
 
 - [ ] Verify ATR project policy (`https://releases.apache.org/projects/reqsign`) and confirm RM + automated project keys exist in `https://downloads.apache.org/reqsign/KEYS`.
-- [ ] Run read-only crates.io inventory against `.github/scripts/release_rust/plan.py` (31 workspace crates + `crypto/boring/Cargo.toml`).
+- [ ] Run read-only crates.io inventory against `.github/scripts/release_rust/plan.py` (32 workspace crates + `crypto/boring/Cargo.toml`).
 - [ ] Merge release preparation PR (version bumps across changed tracks, `[workspace.dependencies]`, `crypto/boring/Cargo.toml` bounds, `CHANGELOG.md`, and `website/docs/guides/` upgrade notes if applicable); record `COMMIT_SHA`.
 - [ ] Confirm local/CI validation on `COMMIT_SHA`: `release_rust` + `scripts` unit tests, `plan.py`, `cargo publish --workspace --dry-run --allow-dirty`, `standalone.py`, and `hawkeye check`.
 

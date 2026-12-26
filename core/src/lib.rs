@@ -24,7 +24,7 @@
 //!
 //! The crate is built around several key concepts:
 //!
-//! - **Context**: A container that holds implementations for file reading, HTTP sending, and environment access
+//! - **Context**: A container that holds implementations for file reading, HTTP requests, environment access, command execution, and timers
 //! - **Traits**: Abstract interfaces for credential loading (`ProvideCredential`) and request signing (`SignRequest`)
 //! - **Signer**: The main orchestrator that coordinates credential loading and request signing
 //!
@@ -165,6 +165,8 @@
 //! - [`FileRead`]: For asynchronous file reading
 //! - [`HttpSend`]: For sending HTTP requests
 //! - [`Env`]: For environment variable access
+//! - [`CommandExecute`]: For running external commands
+//! - [`Sleep`]: For asynchronous timers
 //! - [`ProvideCredential`]: For loading credentials from various sources
 //! - [`SignRequest`]: For building service-specific signing requests
 //! - [`SigningCredential`]: For validating credentials
@@ -210,7 +212,10 @@ pub use self::context::NoopCommandExecute;
 pub use self::context::NoopEnv;
 pub use self::context::NoopFileRead;
 pub use self::context::NoopHttpSend;
+pub use self::context::NoopSleep;
 pub use self::context::OsEnv;
+pub use self::context::Sleep;
+pub use self::context::SleepDyn;
 pub use self::context::StaticEnv;
 
 mod error;

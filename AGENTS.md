@@ -13,7 +13,7 @@ The codebase is a Cargo workspace with three layers:
 - **`core`** (`reqsign-core`): traits (`ProvideCredential`, `SignRequest`,
   `SigningCredential`) and the runtime-agnostic `Context` / `Signer` types.
 - **`context/*`**: pluggable runtime adapters (`file-read-tokio`,
-  `http-send-reqwest`, `command-execute-tokio`).
+  `http-send-reqwest`, `command-execute-tokio`, `sleep-tokio`).
 - **`services/*`**: per-cloud signing implementations, each its own crate.
   AWS support is split into shared credentials/canonicalization (`aws-core`),
   SigV4 (`aws-v4`), and SigV4a (`aws-v4a`).
@@ -24,7 +24,7 @@ The codebase is a Cargo workspace with three layers:
 
 - **No default implementations in `Context`**: `Context::new()` wires up
   no-op stubs. Users (or `default_context()`) must explicitly plug in
-  `FileRead`, `HttpSend`, `Env`, `CommandExecute`.
+  `FileRead`, `HttpSend`, `Env`, `CommandExecute`, `Sleep`.
 - **`MaybeSend` futures**: core traits use `MaybeSend` instead of `async_trait`
   so that the crate compiles for `wasm32-unknown-unknown`.
 - **Dyn-trait pairs**: every async trait `Foo` has a `FooDyn` counterpart and a
@@ -105,8 +105,8 @@ need a JavaScript host clock.
 - Established service crates and core share a lockstep major version
   (`4.0.0`): `reqsign-core`, `reqsign-aws-core`, every established
   `reqsign-<provider>` service crate, `reqsign-http-message-signatures`,
-  `reqsign-file-read-tokio`, and `reqsign-command-execute-tokio`. A breaking
-  change in core bumps this whole line together.
+  `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`, and
+  `reqsign-sleep-tokio`. A breaking change in core bumps this whole line together.
 - Provider and shared crates (`reqsign-b2`, `reqsign-aliyun-drive`,
   `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`,
   `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`,

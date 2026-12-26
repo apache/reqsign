@@ -30,6 +30,10 @@
       "role": "Context component: command execution backed by Tokio."
     },
     {
+      "name": "reqsign-sleep-tokio",
+      "role": "Tokio timers for operation deadlines on native targets."
+    },
+    {
       "name": "reqsign",
       "role": "Facade crate re-exporting every service behind feature flags, with default_context() and per-service default signers."
     }
