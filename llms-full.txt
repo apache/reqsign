@@ -1955,14 +1955,14 @@ Everything else on this page is the detail behind those steps.
 
 ## Dependency versions[​](#dependency-versions "Direct link to Dependency versions")
 
-| Crate                                                                                                                                                                                                                                               | 0.20 line | 0.21 line |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | --------- |
-| reqsign                                                                                                                                                                                                                                             | 0.20.x    | 0.21.x    |
-| reqsign-core, reqsign-aws-core, every established service crate, reqsign-file-read-tokio, reqsign-command-execute-tokio                                                                                                                             | 3.x       | 4.0.0     |
-| reqsign-http-send-reqwest                                                                                                                                                                                                                           | 4.0.x     | 5.0.0     |
-| reqsign-crypto-rustcrypto                                                                                                                                                                                                                           | —         | 1.0.0     |
-| reqsign-crypto-boring                                                                                                                                                                                                                               | —         | 1.0.0     |
-| reqsign-aliyun-drive, reqsign-baidu-netdisk, reqsign-cloudflare, reqsign-dropbox, reqsign-github, reqsign-koofr, reqsign-oauth2, reqsign-onedrive, reqsign-seafile, reqsign-upyun, reqsign-vercel, reqsign-yandex-disk, and the B2 crate reqsign-b2 | —         | 1.0.0     |
+| Crate                                                                                                                                                                                                                                               | 0.20 line | 0.21 line                                               |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ------------------------------------------------------- |
+| reqsign                                                                                                                                                                                                                                             | 0.20.x    | 0.21.x                                                  |
+| reqsign-core, reqsign-aws-core, every established service crate, reqsign-file-read-tokio, reqsign-command-execute-tokio                                                                                                                             | 3.x       | 4.0.0                                                   |
+| reqsign-http-send-reqwest                                                                                                                                                                                                                           | 4.0.x     | 5.0.0                                                   |
+| reqsign-crypto-rustcrypto                                                                                                                                                                                                                           | —         | 1.0.0 at the 0.21.0 release, 2.x also supports core 4.x |
+| reqsign-crypto-boring                                                                                                                                                                                                                               | —         | 1.0.0                                                   |
+| reqsign-aliyun-drive, reqsign-baidu-netdisk, reqsign-cloudflare, reqsign-dropbox, reqsign-github, reqsign-koofr, reqsign-oauth2, reqsign-onedrive, reqsign-seafile, reqsign-upyun, reqsign-vercel, reqsign-yandex-disk, and the B2 crate reqsign-b2 | —         | 1.0.0                                                   |
 
 Mixing core majors does not compile, because the traits are the compatibility boundary. Upgrade the facade and every directly used `reqsign-*` crate in the same change:
 
@@ -2069,22 +2069,29 @@ let digest = reqsign_core::hash::hex_sha256(ctx.crypto_provider()?, body)?;
 
 ### Backend crates and features[​](#backend-crates-and-features "Direct link to Backend crates and features")
 
-* `reqsign-crypto-rustcrypto` keeps MD5, SHA-1, SHA-256, and HMAC-SHA-1/256/512 unconditional. `rsa`, `p256`, and `aes-gcm` are additive features, all enabled by default. `aes-gcm` also enables `getrandom` for secure random generation. A hash/HMAC-only build uses `default-features = false`.
+The original 0.21.0 release used `reqsign-crypto-rustcrypto` 1.x. Version 2 keeps the core 4.x contract and changes the default algorithms. If you depend on RustCrypto directly, choose the features you need when upgrading.
+
+* SHA-1, SHA-256, and HMAC-SHA-1/256/512 are always available. For AWS SigV4,`reqsign-crypto-rustcrypto = "2"` is sufficient.
+* Enable `all` to retain the 1.x defaults. If you used `default-features = false`in 1.x, keep your algorithm features and add `md5` for any MD5 calls.
+* You can also select service presets. For example,`reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`adds P-256 and MD5 without pulling in the service crates.
 * Disabled operations return `ConfigInvalid` and name the missing feature. On`wasm32-unknown-unknown`, RSA, AES-GCM, and random generation remain unsupported even when their feature is enabled, and report `ConfigInvalid`.
 * `reqsign-crypto-boring` is native-only, excluded from the main workspace, and forwards an optional `fips` feature. It is published to crates.io from the explicit standalone release-plan entry after `reqsign-core`. Bind it explicitly: `Context::new().with_crypto(BoringCryptoProvider::new())`.
 
-The facade has no algorithm features. With `default-crypto`, it disables backend defaults and weakly enables only what each service feature needs:
+If you use both the facade’s `reqsign::RustCryptoProvider` re-export and a direct dependency on `reqsign-crypto-rustcrypto`, match the backend major used by the facade. The 1.x and 2.x providers are distinct concrete types, and Cargo does not unify features across those majors. When the facade re-exports 2.x, upgrade your direct dependency to `"2"` and enable the features you need there.
 
-| Facade feature             | Backend feature         |
-| -------------------------- | ----------------------- |
-| aws-v4a                    | p256                    |
-| azure                      | rsa                     |
-| google                     | rsa                     |
-| oracle                     | rsa                     |
-| http-message-signatures    | rsa                     |
-| all other service features | none (hashes and HMACs) |
+With RustCrypto 2.x and `default-crypto`, the facade selects the following algorithms automatically. Direct users can use the same service names as RustCrypto presets.
 
-`full` therefore selects `rsa` and `p256`, not `aes-gcm`. A service feature without `default-crypto` does not pull the crypto backend. If you need`aes-gcm`, depend on `reqsign-crypto-rustcrypto` directly or use a backend that provides it.
+| Facade feature or RustCrypto preset | Backend feature          |
+| ----------------------------------- | ------------------------ |
+| aws-v4a                             | p256                     |
+| azure                               | rsa                      |
+| google                              | rsa                      |
+| oracle                              | rsa                      |
+| http-message-signatures             | rsa                      |
+| upyun                               | md5                      |
+| all other facade services           | none (SHA and HMAC only) |
+
+The facade's `full` feature selects `md5`, `rsa`, and `p256`. A service feature without `default-crypto` does not pull the crypto backend. If you need`aes-gcm`, depend on `reqsign-crypto-rustcrypto` directly or use a backend that provides it.
 
 The facade's `google-credential-access-boundary-client-side` feature is removed. Enable `reqsign-google/credential-access-boundary-client-side`directly; the facade `google` feature no longer turns it on. Because Cargo unifies features on the single `reqsign-google` package, a graph that also enables the facade `google` feature can still see the type through`reqsign::google` re-exports. That is feature unification, not a facade feature; depend on `reqsign-google` directly for this API.
 
@@ -2098,7 +2105,7 @@ reqsign-core = "4"
 
 reqsign-google = { version = "4", features = ["credential-access-boundary-client-side"] }
 
-reqsign-crypto-rustcrypto = { version = "1", default-features = false, features = ["aes-gcm"] }
+reqsign-crypto-rustcrypto = { version = "2", features = ["aes-gcm"] }
 
 bytes = "1"
 
@@ -4017,7 +4024,7 @@ The signer requires an absolute HTTP or HTTPS URI. `@target-uri` is rebuilt from
 
 Verification, response signing, multiple signatures in one call, component parameters, `@request-target`, and body I/O are out of scope. To cover a body, compute a `Content-Digest` before signing and include it in the component list.
 
-HMAC uses raw shared-key bytes. RSA accepts unencrypted PKCS#1 or PKCS#8 PEM and uses the context's `CryptoProvider`. The RustCrypto provider supports RSA on native targets but returns `ConfigInvalid` for it on `wasm32-unknown-unknown`. The HMAC path runs on `wasm32-unknown-unknown` when hosted by a JavaScript runtime through wasm-bindgen, such as a browser or Node. Jiff reads the clock from that host; a bare WASM runtime without a JavaScript clock is unsupported.
+HMAC uses raw shared-key bytes. RSA accepts unencrypted PKCS#1 or PKCS#8 PEM and uses the context's `CryptoProvider`. For native RSA signing with`reqsign-crypto-rustcrypto` 2.x, enable its `http-message-signatures` preset or its `rsa` feature. RSA returns `ConfigInvalid` on `wasm32-unknown-unknown`. The HMAC path runs on `wasm32-unknown-unknown` when hosted by a JavaScript runtime through wasm-bindgen, such as a browser or Node. Jiff reads the clock from that host; a bare WASM runtime without a JavaScript clock is unsupported.
 
 ## Credentials
 
@@ -4839,6 +4846,8 @@ signer.sign(&mut req, None).await?;
 
 The default chain selects the session for `bucket` from the Upyun CLI (`upx`) configuration at `~/.upx.cfg`. A matching current session is preferred, then the first session for that bucket. The discovered credential is scoped to that bucket: every signature requires the first segment of the request's wire path to exactly equal it, including when a cached credential is reused. This is a local check of the request target and does not assume server-side path rewriting. The file has no account or endpoint scope beyond the bucket. Install`StaticCredentialProvider` directly, or push it in front of the default chain, when credentials come from application configuration; explicit static credentials are unscoped unless the caller sets a bucket. The default source and prepended providers fail closed: a provider error is returned instead of falling through to a lower-priority source.
 
+Upyun signing always requires MD5 for the operator password. The facade selects it with `upyun` and `default-crypto`. If you use`reqsign-crypto-rustcrypto` 2.x directly, enable its `upyun` preset.
+
 The signer adds `Date` and `Authorization`. Set `Content-MD5` before signing when the request body should participate in the signature. The signed URI is the request's wire path and raw query exactly as supplied, so endpoints such as`?usage` and `?metadata=...` are covered; the signer does not decode, reorder, or rebuild those bytes. It does not create presigned URLs or token credentials, and it does not send the request.
 
 ## Credentials
@@ -5278,7 +5287,7 @@ Precise, per-item API documentation lives on docs.rs, generated from the source 
 
 ## Crypto providers[​](#crypto-providers "Direct link to Crypto providers")
 
-* [reqsign-crypto-rustcrypto](https://docs.rs/reqsign-crypto-rustcrypto) — pure-Rust provider with additive `rsa`, `p256`, and `aes-gcm` features and the supported WASM subset
+* [reqsign-crypto-rustcrypto](https://docs.rs/reqsign-crypto-rustcrypto) — pure-Rust provider with SHA and HMAC by default. Version 2 adds optional operations through [service presets](/docs/guides/upgrading-to-0.21/#backend-crates-and-features),`md5`, `rsa`, `p256`, `aes-gcm`, or `all`. WASM supports SHA, HMAC, MD5, and P-256.
 * [reqsign-crypto-aws-lc-rs](https://github.com/apache/reqsign/tree/main/crypto/aws-lc-rs) — native AWS-LC provider with an optional `fips` feature and support for 2048–8192-bit RSA keys. MD5 is unavailable.
 * [reqsign-crypto-boring](https://docs.rs/reqsign-crypto-boring) — native BoringSSL provider, built outside the main workspace and published to crates.io from the explicit standalone release-plan entry
 
@@ -5411,7 +5420,7 @@ Reqsign publishes many crates on five tracks:
 | --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | Core + established services | reqsign-core, reqsign-aws-core, every established reqsign-<provider> service crate, reqsign-http-message-signatures, reqsign-file-read-tokio, reqsign-command-execute-tokio, reqsign-sleep-tokio                                                                                        | Lockstep major (currently 4.x)                                                                                 |
 | Provider and shared crates  | reqsign-b2, reqsign-aliyun-drive, reqsign-baidu-netdisk, reqsign-cloudflare, reqsign-dropbox, reqsign-github, reqsign-koofr, reqsign-oauth2, reqsign-onedrive, reqsign-seafile, reqsign-upyun, reqsign-vercel, reqsign-yandex-disk, and later crates introduced after the lockstep line | Independent major, starting at 1.0.0                                                                           |
-| Crypto backends             | reqsign-crypto-rustcrypto, reqsign-crypto-aws-lc-rs, reqsign-crypto-boring                                                                                                                                                                                                              | Independent major, starting at 1.0.0                                                                           |
+| Crypto backends             | reqsign-crypto-rustcrypto, reqsign-crypto-aws-lc-rs, reqsign-crypto-boring                                                                                                                                                                                                              | Independent majors (RustCrypto 2.x, AWS-LC and BoringSSL 1.x)                                                  |
 | Reqwest adapter             | reqsign-http-send-reqwest                                                                                                                                                                                                                                                               | Independent major (currently 5.x), offset from the core major so reqwest major bumps do not force a core major |
 | Facade                      | reqsign                                                                                                                                                                                                                                                                                 | Independent (currently 0.21.x)                                                                                 |
 
