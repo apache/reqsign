@@ -19,7 +19,7 @@ under the License.
 
 # Operate Apache Reqsign Releases in ATR
 
-Open the [Apache Reqsign ATR project](https://releases.apache.org/projects/reqsign) with an ASF committer or PMC login. Apache Reqsign is a Top-Level Project (TLP) configured with `vote_mode: email` and a minimum 72-hour single-round PMC vote on `dev@reqsign.apache.org`.
+Open the [Apache Reqsign ATR project](https://releases.apache.org/projects/reqsign) with an ASF committer or PMC login. Apache Reqsign is a Top-Level Project (TLP) using a minimum 72-hour single-round PMC vote on `dev@reqsign.apache.org` (email voting by default unless streamlined/trusted voting is enabled for the committee at `https://releases.apache.org/committees/reqsign`).
 
 ## One-Time PMC Onboarding Checklist
 
