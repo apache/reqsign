@@ -105,7 +105,8 @@
 //!
 //! The crate supports loading credentials from multiple sources:
 //!
-//! 1. **Environment Variables**: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+//! 1. **Environment Variables**: `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`,
+//!    optionally `AWS_SESSION_TOKEN` and `AWS_CREDENTIAL_EXPIRATION`
 //! 2. **Credential File**: `~/.aws/credentials`
 //! 3. **IAM Roles**: For EC2 instances and ECS tasks
 //! 4. **AssumeRole**: Via STS AssumeRole operations

@@ -66,6 +66,49 @@ async fn sigv4a_signing_time() -> Result<()> {
     assert_cache_after_time_change(fixed_signer).await
 }
 
+#[tokio::test]
+async fn presigned_urls_must_expire_before_environment_credentials() -> Result<()> {
+    let time = "2030-01-02T03:04:00Z".parse()?;
+    let ctx = Context::new()
+        .with_crypto(RustCryptoProvider::new())
+        .with_env(reqsign::StaticEnv {
+            home_dir: None,
+            envs: [
+                ("AWS_ACCESS_KEY_ID".into(), "test-key".into()),
+                ("AWS_SECRET_ACCESS_KEY".into(), "test-secret-key".into()),
+                ("AWS_SESSION_TOKEN".into(), "test-session-token".into()),
+                (
+                    "AWS_CREDENTIAL_EXPIRATION".into(),
+                    "2030-01-02T03:05:00Z".into(),
+                ),
+            ]
+            .into(),
+        });
+    let v4 = v4::RequestSigner::new("s3", REGION).with_time(time);
+    let v4a = v4a::RequestSigner::new("s3", v4a::SigningRegionSet::new(REGION)?).with_time(time);
+    for signer in [
+        Signer::new(ctx.clone(), v4::DefaultCredentialProvider::new(), v4),
+        Signer::new(ctx, v4a::DefaultCredentialProvider::new(), v4a),
+    ] {
+        let original = request();
+        let mut signed = original.clone();
+        signer
+            .sign(&mut signed, Some(Duration::from_secs(59)))
+            .await?;
+        assert!(signed.uri.query().unwrap().contains("X-Amz-Expires=59"));
+
+        let mut parts = original.clone();
+        let err = signer
+            .sign(&mut parts, Some(Duration::from_secs(60)))
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::CredentialInvalid);
+        assert_eq!(parts.uri, original.uri);
+        assert_eq!(parts.headers, original.headers);
+    }
+    Ok(())
+}
+
 async fn assert_system_clock(signer: impl SignRequest<Credential = Credential>) -> Result<()> {
     let ctx = Context::new().with_crypto(RustCryptoProvider::new());
     let credential = credential("test-key", None);
