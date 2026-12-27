@@ -41,13 +41,6 @@ jiff = { workspace = true }
 log = { workspace = true }
 percent-encoding = { workspace = true }
 
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.101.0", features = [
-  "Win32_Foundation",
-  "Win32_UI_Shell",
-  "Win32_System_Com",
-] }
-
 [dev-dependencies]
 asyncband = { workspace = true, features = ["oneshot"] }
 futures = { workspace = true }
