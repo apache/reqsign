@@ -1465,7 +1465,7 @@ There is no filesystem and no OS environment in a browser, so provide what your 
 
 [dependencies]
 
-reqsign = { version = "0.21", features = ["aws"] }
+reqsign = { version = "0.22", features = ["aws"] }
 
 bytes = "1"
 
@@ -1887,7 +1887,7 @@ url: https://reqsign.apache.org/docs/guides/upgrading-google-credential-model/
 
 # Upgrading the Google credential model
 
-The next major `reqsign-google` release makes `Credential`, `ServiceAccount`,`Token`, and `OAuth2Credentials` non-exhaustive with private fields. Use their constructors and accessors in Rust. Existing ADC JSON files continue to load through the static, file, and default providers.
+`reqsign-google` 5.0.0 (included in `reqsign` 0.22.0) makes `Credential`, `ServiceAccount`,`Token`, and `OAuth2Credentials` non-exhaustive with private fields. Use their constructors and accessors in Rust. Existing ADC JSON files continue to load through the static, file, and default providers.
 
 | Before                                                                             | After                                                              |
 | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -5416,15 +5416,15 @@ url: https://reqsign.apache.org/docs/reference/versioning-and-targets/
 
 Reqsign publishes many crates on five tracks:
 
-| Track                       | Crates                                                                                                                                                                                                                                                                                  | Scheme                                                                                                         |
-| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| Core + established services | reqsign-core, reqsign-aws-core, every established reqsign-<provider> service crate, reqsign-http-message-signatures, reqsign-file-read-tokio, reqsign-command-execute-tokio, reqsign-sleep-tokio                                                                                        | Lockstep major (currently 4.x)                                                                                 |
-| Provider and shared crates  | reqsign-b2, reqsign-aliyun-drive, reqsign-baidu-netdisk, reqsign-cloudflare, reqsign-dropbox, reqsign-github, reqsign-koofr, reqsign-oauth2, reqsign-onedrive, reqsign-seafile, reqsign-upyun, reqsign-vercel, reqsign-yandex-disk, and later crates introduced after the lockstep line | Independent major, starting at 1.0.0                                                                           |
-| Crypto backends             | reqsign-crypto-rustcrypto, reqsign-crypto-aws-lc-rs, reqsign-crypto-boring                                                                                                                                                                                                              | Independent majors (RustCrypto 2.x, AWS-LC and BoringSSL 1.x)                                                  |
-| Reqwest adapter             | reqsign-http-send-reqwest                                                                                                                                                                                                                                                               | Independent major (currently 5.x), offset from the core major so reqwest major bumps do not force a core major |
-| Facade                      | reqsign                                                                                                                                                                                                                                                                                 | Independent (currently 0.21.x)                                                                                 |
+| Track                       | Crates                                                                                                                                                                                                                                                                                  | Scheme                                                                                                                                                                   |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Core + established services | reqsign-core, reqsign-aws-core, established reqsign-<provider> service crates, reqsign-http-message-signatures, reqsign-file-read-tokio, reqsign-command-execute-tokio, reqsign-sleep-tokio                                                                                             | Core 4.x line; breaking core changes bump the line together, while individual service crates may advance their own major independently (for example, reqsign-google 5.x) |
+| Provider and shared crates  | reqsign-b2, reqsign-aliyun-drive, reqsign-baidu-netdisk, reqsign-cloudflare, reqsign-dropbox, reqsign-github, reqsign-koofr, reqsign-oauth2, reqsign-onedrive, reqsign-seafile, reqsign-upyun, reqsign-vercel, reqsign-yandex-disk, and later crates introduced after the lockstep line | Independent major, starting at 1.0.0                                                                                                                                     |
+| Crypto backends             | reqsign-crypto-rustcrypto, reqsign-crypto-aws-lc-rs, reqsign-crypto-boring                                                                                                                                                                                                              | Independent majors (RustCrypto 2.x, AWS-LC and BoringSSL 1.x)                                                                                                            |
+| Reqwest adapter             | reqsign-http-send-reqwest                                                                                                                                                                                                                                                               | Independent major (currently 5.x), offset from the core major so reqwest major bumps do not force a core major                                                           |
+| Facade                      | reqsign                                                                                                                                                                                                                                                                                 | Independent (currently 0.22.x)                                                                                                                                           |
 
-Lockstep means any `4.x` established service crate composes with any `4.x`core. Provider and shared crates start at `1.0.0` and depend on the current core major, so a `1.x` crate composes with `4.x` core. Crypto backends version independently of both, and the reqwest adapter moves to a new major when the core lockstep major changes, one major ahead. Mixing core majors fails to compile — the trait definitions are the compatibility boundary, and Cargo enforces it.
+Any established `4.x` crate, `reqsign-google 5.x`, and every `1.x` provider or shared crate compose with `reqsign-core 4.x` (subject to the minimum minor required for newly added core APIs such as `Sleep` or RSA-PSS). Crypto backends version independently of both, and the reqwest adapter moves to a new major when the core major changes, one major ahead. Mixing core majors fails to compile — the trait definitions are the compatibility boundary, and Cargo enforces it.
 
 Applications should depend on the facade and let it pin compatible components; libraries should depend on `reqsign-core` plus their service crates with major-only bounds, leaving context implementations to the application:
 
@@ -5432,7 +5432,7 @@ Applications should depend on the facade and let it pin compatible components; l
 
 # Application:
 
-reqsign = { version = "0.21", features = ["aws"] }
+reqsign = { version = "0.22", features = ["aws"] }
 
 
 # Library:
