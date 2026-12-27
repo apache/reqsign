@@ -38,6 +38,7 @@ project:
     version_method: semver
   # ATR GitHub Actions upload settings are configured in the ATR web UI:
   # - Committee page (Permissions card): tick "Allow uploads from GitHub Actions" once the automated signing key is in KEYS.
+  # - Committee page (Streamlined voting): request trusted voting in ATR if the PMC wants in-ATR ballots.
   # - Project page (Repositories): ensure project.metadata.repositories lists https://github.com/apache/reqsign.git.
   # - Project page (Actions -> Advanced settings -> GitHub OIDC restrictions): add .github/workflows/release-compose.yml
   #   to Workflow paths, and leave Branches or tags / Branch or tag patterns unrestricted or permitting v* tags.
@@ -61,7 +62,6 @@ project:
       Optional for voters (required for the release manager): independently reproduce the source archive from the voted commit on trusted hardware and compare it byte for byte with this ATR revision (run automatically by scripts/verify.py --atr-revision, or manually with scripts/compose_source.py --compare).
       Run the workspace build, test, and license checks described in .agents/skills/release/references/verification.md.
     download_path_suffix: "reqsign-{{VERSION}}"
-    vote_mode: email
     min_hours: 72
     vote_recipients:
       to: dev@reqsign.apache.org
