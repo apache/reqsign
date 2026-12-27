@@ -44,7 +44,8 @@ impl ProvideCredential for AssumeRoleWithWebIdentityCredentialProvider {
             .or_else(|| ctx.env_var(TKE_REGION));
         let token_file = ctx
             .env_var(TENCENTCLOUD_WEB_IDENTITY_TOKEN_FILE)
-            .or_else(|| ctx.env_var(TKE_IDENTITY_TOKEN_FILE));
+            .or_else(|| ctx.env_var(TKE_WEB_IDENTITY_TOKEN_FILE))
+            .or_else(|| ctx.env_var(LEGACY_TKE_IDENTITY_TOKEN_FILE));
         let role_arn = ctx
             .env_var(TENCENTCLOUD_ROLE_ARN)
             .or_else(|| ctx.env_var(TKE_ROLE_ARN));
@@ -52,8 +53,10 @@ impl ProvideCredential for AssumeRoleWithWebIdentityCredentialProvider {
             .env_var(TENCENTCLOUD_PROVIDER_ID)
             .or_else(|| ctx.env_var(TKE_PROVIDER_ID));
         let role_session_name = ctx
-            .env_var(TENCENTCLOUD_ROLE_SESSSION_NAME)
-            .or_else(|| ctx.env_var(TKE_ROLE_SESSSION_NAME))
+            .env_var(TENCENTCLOUD_ROLE_SESSION_NAME)
+            .or_else(|| ctx.env_var(LEGACY_TENCENTCLOUD_ROLE_SESSION_NAME))
+            .or_else(|| ctx.env_var(TKE_ROLE_SESSION_NAME))
+            .or_else(|| ctx.env_var(LEGACY_TKE_ROLE_SESSION_NAME))
             .unwrap_or_else(|| "reqsign".to_string());
 
         let (region, token_file, role_arn, provider_id) = match (
@@ -239,6 +242,75 @@ mod tests {
         }
     }
 
+    fn mock_sts() -> CaptureHttpSend {
+        CaptureHttpSend::new(
+            r#"{
+                "Response": {
+                    "Credentials": {
+                        "Token": "temporary-security-token",
+                        "TmpSecretId": "temporary-secret-id",
+                        "TmpSecretKey": "temporary-secret-key"
+                    },
+                    "Expiration": "2030-01-02T03:04:05Z",
+                    "RequestId": "synthetic-request-id"
+                }
+            }"#,
+        )
+    }
+
+    #[tokio::test]
+    async fn tke_web_identity_supports_current_and_legacy_names() -> Result<()> {
+        for (token_file, session_key) in [
+            ("TKE_WEB_IDENTITY_TOKEN_FILE", Some("TKE_ROLE_SESSION_NAME")),
+            ("TKE_IDENTITY_TOKEN_FILE", Some("TKE_ROLE_SESSSION_NAME")),
+            (
+                "TKE_IDENTITY_TOKEN_FILE",
+                Some("TENCENTCLOUD_ROLE_SESSSION_NAME"),
+            ),
+            ("TKE_WEB_IDENTITY_TOKEN_FILE", None),
+        ] {
+            let mut envs = HashMap::from([
+                ("TKE_REGION".into(), "ap-shanghai".into()),
+                (
+                    "TKE_ROLE_ARN".into(),
+                    "qcs::cam::uin/123:roleName/test".into(),
+                ),
+                ("TKE_PROVIDER_ID".into(), "123".into()),
+                (token_file.into(), "/mock/token".into()),
+            ]);
+            if let Some(key) = session_key {
+                envs.insert(key.into(), "tke-session".into());
+            }
+            let http_send = mock_sts();
+            let ctx = crate::test_context()
+                .with_env(StaticEnv {
+                    home_dir: None,
+                    envs,
+                })
+                .with_file_read(TestFileRead {
+                    expected_path: "/mock/token".into(),
+                    content: b"synthetic-token".to_vec(),
+                })
+                .with_http_send(http_send.clone());
+            AssumeRoleWithWebIdentityCredentialProvider::new()
+                .provide_credential(&ctx)
+                .await?
+                .expect("TKE environment should configure web identity");
+
+            let requests = http_send.requests();
+            assert_eq!(requests.len(), 1);
+            let body: Value = serde_json::from_slice(requests[0].body()).unwrap();
+            let expected = if session_key.is_some() {
+                "tke-session"
+            } else {
+                "reqsign"
+            };
+            assert_eq!(body["RoleSessionName"], expected);
+            assert_eq!(body["WebIdentityToken"], "synthetic-token");
+        }
+        Ok(())
+    }
+
     // Exercises the full provider path with a synthetic token and STS fixture, without network
     // access or cloud credentials.
     #[tokio::test]
@@ -251,20 +323,7 @@ mod tests {
         let role_session_name = "reqsign-test-session";
         let expiration = "2030-01-02T03:04:05Z";
 
-        let http_send = CaptureHttpSend::new(
-            r#"{
-                "Response": {
-                    "Credentials": {
-                        "Token": "temporary-security-token",
-                        "TmpSecretId": "temporary-secret-id",
-                        "TmpSecretKey": "temporary-secret-key"
-                    },
-                    "Expiration": "2030-01-02T03:04:05Z",
-                    "RequestId": "synthetic-request-id"
-                }
-            }"#,
-        );
-
+        let http_send = mock_sts();
         let ctx = crate::test_context()
             .with_file_read(TestFileRead {
                 expected_path: token_path.to_string(),
@@ -284,8 +343,11 @@ mod tests {
                         TENCENTCLOUD_PROVIDER_ID.to_string(),
                         provider_id.to_string(),
                     ),
+                    ("TKE_WEB_IDENTITY_TOKEN_FILE".into(), "/mock/other".into()),
+                    ("TKE_ROLE_SESSION_NAME".into(), "tke-session".into()),
+                    ("TENCENTCLOUD_ROLE_SESSSION_NAME".into(), "legacy".into()),
                     (
-                        TENCENTCLOUD_ROLE_SESSSION_NAME.to_string(),
+                        "TENCENTCLOUD_ROLE_SESSION_NAME".into(),
                         role_session_name.to_string(),
                     ),
                 ]),

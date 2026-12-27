@@ -44,6 +44,12 @@ Web identity credentials use `TENCENTCLOUD_ROLE_ARN`, `TENCENTCLOUD_PROVIDER_ID`
 `sts.tencentcloudapi.com` for temporary credentials and returns no credential
 until all four values are configured.
 
+On TKE, the corresponding variables are `TKE_ROLE_ARN`, `TKE_PROVIDER_ID`,
+`TKE_REGION`, and `TKE_WEB_IDENTITY_TOKEN_FILE`. Set `TENCENTCLOUD_ROLE_SESSION_NAME`
+or `TKE_ROLE_SESSION_NAME` to override the default session name (`reqsign`).
+`TENCENTCLOUD_*` takes precedence over `TKE_*`. The older `TKE_IDENTITY_TOKEN_FILE`
+and `*_ROLE_SESSSION_NAME` spellings remain supported as fallbacks.
+
 See [tests/README.md](./tests/README.md) for the live web identity test setup and
 its CI trust boundary.
 
