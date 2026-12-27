@@ -16,7 +16,7 @@
 // under the License.
 
 use crate::{Credential, constants::*};
-use reqsign_core::{Context, ProvideCredential, Result};
+use reqsign_core::{Context, Error, ProvideCredential, Result};
 
 /// EnvCredentialProvider loads AWS credentials from environment variables.
 ///
@@ -24,6 +24,10 @@ use reqsign_core::{Context, ProvideCredential, Result};
 /// - `AWS_ACCESS_KEY_ID`: The AWS access key ID
 /// - `AWS_SECRET_ACCESS_KEY`: The AWS secret access key
 /// - `AWS_SESSION_TOKEN`: The AWS session token (optional)
+/// - `AWS_CREDENTIAL_EXPIRATION`: The absolute expiration exported by the AWS CLI (optional)
+///
+/// With both keys present, a non-empty expiration must be an ISO 8601 timestamp
+/// with a UTC offset or `Z`. Missing or empty values leave the expiration unknown.
 #[derive(Debug, Default, Clone)]
 pub struct EnvCredentialProvider;
 
@@ -37,27 +41,36 @@ impl ProvideCredential for EnvCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, ctx: &Context) -> Result<Option<Self::Credential>> {
-        let envs = ctx.env_vars();
+        let mut envs = ctx.env_vars();
+        let (Some(access_key_id), Some(secret_access_key)) = (
+            envs.remove(AWS_ACCESS_KEY_ID),
+            envs.remove(AWS_SECRET_ACCESS_KEY),
+        ) else {
+            return Ok(None);
+        };
 
-        let access_key_id = envs.get(AWS_ACCESS_KEY_ID);
-        let secret_access_key = envs.get(AWS_SECRET_ACCESS_KEY);
+        let expires_in = envs
+            .get(AWS_CREDENTIAL_EXPIRATION)
+            .filter(|value| !value.is_empty())
+            .map(|value| value.parse())
+            .transpose()
+            .map_err(|_| {
+                Error::config_invalid("AWS_CREDENTIAL_EXPIRATION must be an ISO 8601 timestamp")
+            })?;
 
-        match (access_key_id, secret_access_key) {
-            (Some(ak), Some(sk)) => Ok(Some(Credential {
-                access_key_id: ak.clone(),
-                secret_access_key: sk.clone(),
-                session_token: envs.get(AWS_SESSION_TOKEN).cloned(),
-                expires_in: None,
-            })),
-            _ => Ok(None),
-        }
+        Ok(Some(Credential {
+            access_key_id,
+            secret_access_key,
+            session_token: envs.remove(AWS_SESSION_TOKEN),
+            expires_in,
+        }))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqsign_core::{OsEnv, StaticEnv};
+    use reqsign_core::{ErrorKind, OsEnv, StaticEnv};
     use reqsign_file_read_tokio::TokioFileRead;
     use reqsign_http_send_reqwest::ReqwestHttpSend;
     use std::collections::HashMap;
@@ -93,38 +106,53 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test]
-    async fn test_env_credential_provider_with_session_token() -> anyhow::Result<()> {
-        let envs = HashMap::from([
-            (AWS_ACCESS_KEY_ID.to_string(), "test_access_key".to_string()),
-            (
-                AWS_SECRET_ACCESS_KEY.to_string(),
-                "test_secret_key".to_string(),
-            ),
-            (
-                AWS_SESSION_TOKEN.to_string(),
-                "test_session_token".to_string(),
-            ),
+    async fn load_session(expiration: Option<&str>) -> Result<Credential> {
+        let mut envs = HashMap::from([
+            (AWS_ACCESS_KEY_ID.into(), "test_access_key".into()),
+            (AWS_SECRET_ACCESS_KEY.into(), "test_secret_key".into()),
+            (AWS_SESSION_TOKEN.into(), "test_session_token".into()),
         ]);
+        if let Some(value) = expiration {
+            envs.insert("AWS_CREDENTIAL_EXPIRATION".into(), value.into());
+        }
+        let ctx = Context::new().with_env(StaticEnv {
+            home_dir: None,
+            envs,
+        });
+        Ok(EnvCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?
+            .expect("environment credentials must be loaded"))
+    }
 
-        let ctx = crate::test_context()
-            .with_file_read(TokioFileRead)
-            .with_http_send(ReqwestHttpSend::default())
-            .with_env(OsEnv)
-            .with_env(StaticEnv {
-                home_dir: None,
-                envs,
-            });
-
-        let provider = EnvCredentialProvider::new();
-        let cred = provider.provide_credential(&ctx).await?;
-        assert!(cred.is_some());
-        let cred = cred.unwrap();
+    #[tokio::test]
+    async fn test_env_credential_provider_with_session_token() -> Result<()> {
+        let cred = load_session(None).await?;
         assert_eq!(cred.access_key_id, "test_access_key");
         assert_eq!(cred.secret_access_key, "test_secret_key");
-        assert_eq!(cred.session_token, Some("test_session_token".to_string()));
-
+        assert_eq!(cred.session_token.as_deref(), Some("test_session_token"));
+        assert_eq!(cred.expires_in, None);
+        assert_eq!(load_session(Some("")).await?.expires_in, None);
         Ok(())
+    }
+
+    #[tokio::test]
+    async fn honors_aws_cli_credential_expiration() -> Result<()> {
+        let deadline = "2030-01-02T03:04:05Z".parse()?;
+        for value in ["2030-01-02T03:04:05Z", "2030-01-02T05:04:05+02:00"] {
+            let cred = load_session(Some(value)).await?;
+            assert_eq!(cred.expires_in, Some(deadline));
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_expiration_without_echoing_the_value() {
+        let value = "invalid-private-value";
+        let err = load_session(Some(value)).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert!(err.to_string().contains("AWS_CREDENTIAL_EXPIRATION"));
+        assert!(!format!("{err:?}").contains(value));
     }
 
     #[tokio::test]
@@ -144,8 +172,11 @@ mod tests {
 
     #[tokio::test]
     async fn test_env_credential_provider_partial_credentials() -> anyhow::Result<()> {
-        // Only access key ID
-        let envs = HashMap::from([(AWS_ACCESS_KEY_ID.to_string(), "test_access_key".to_string())]);
+        // An incomplete key pair must not trigger expiration parsing.
+        let envs = HashMap::from([
+            (AWS_ACCESS_KEY_ID.into(), "test_access_key".into()),
+            ("AWS_CREDENTIAL_EXPIRATION".into(), "invalid".into()),
+        ]);
 
         let ctx = crate::test_context()
             .with_file_read(TokioFileRead)
