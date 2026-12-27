@@ -2034,6 +2034,24 @@ mod tests {
     }
 
     #[test]
+    fn v4_trims_metadata_only_in_the_canonical_request() -> Result<()> {
+        let mut parts = http::Request::put("https://bucket.oss-cn-hangzhou.aliyuncs.com/object")
+            .header("x-oss-meta-empty", "   ")
+            .header("x-oss-meta-name", "\t report  one \t")
+            .body(())?
+            .into_parts()
+            .0;
+        let request = SigningRequest::build(&mut parts)?;
+        let canonical =
+            RequestSigner::new("bucket").build_v4_canonical_request(&request, &[], false, &[])?;
+        assert!(canonical.contains("\nx-oss-meta-empty:\nx-oss-meta-name:report  one\n"));
+        request.apply(&mut parts)?;
+        assert_eq!(parts.headers["x-oss-meta-empty"], "   ");
+        assert_eq!(parts.headers["x-oss-meta-name"], "\t report  one \t");
+        Ok(())
+    }
+
+    #[test]
     fn test_v4_header_signature_matches_golden_output() {
         let credential = Credential {
             access_key_id: "testid".to_string(),
