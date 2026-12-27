@@ -1,7 +1,7 @@
 ---
 title: Upgrading the Google credential model
 sidebar_label: Google credential model migration
-description: Migrate Google credentials and callers to the next major reqsign-google API.
+description: Migrate Google credentials and callers to reqsign-google 5.0.0 (included in reqsign 0.22.0).
 ---
 
 <!--
@@ -25,7 +25,7 @@ description: Migrate Google credentials and callers to the next major reqsign-go
 
 # Upgrading the Google credential model
 
-The next major `reqsign-google` release makes `Credential`, `ServiceAccount`,
+`reqsign-google` 5.0.0 (included in `reqsign` 0.22.0) makes `Credential`, `ServiceAccount`,
 `Token`, and `OAuth2Credentials` non-exhaustive with private fields. Use their
 constructors and accessors in Rust. Existing ADC JSON files continue to load
 through the static, file, and default providers.

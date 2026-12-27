@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-seafile"
-version = "1.0.0"
+version = "1.0.1"
 
 description = "Seafile token authentication and request signing for reqsign."
 

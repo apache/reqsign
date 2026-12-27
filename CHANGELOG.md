@@ -1,25 +1,152 @@
 # Apache Reqsign Changelog
 
 Release notes for Apache Reqsign. The facade `reqsign` version names the
-release; every other crate keeps its own line. Migration steps for the current
-major are in
-[Upgrading to Reqsign 0.21](website/docs/guides/upgrading-to-0.21.md).
+release; every other crate keeps its own line. Migration guides are under
+[website/docs/guides/](website/docs/guides/) (including
+[Upgrading the Google credential model](website/docs/guides/upgrading-google-credential-model.md)
+and [Upgrading to Reqsign 0.21](website/docs/guides/upgrading-to-0.21.md)).
 
-## Unreleased
+## 0.22.0 - 2026-12-27
 
-- **Breaking change in `reqsign-crypto-rustcrypto 2.0.0`.** The default build
-  provides SHA-1, SHA-256, and HMAC-SHA-1/256/512. Enable `all` to retain the
-  1.x defaults, or select `md5`, `rsa`, `p256`, and `aes-gcm` individually.
-  MD5 now requires `md5` even if you disabled defaults in 1.x. Disabled
-  operations return `ConfigInvalid` and name the missing feature.
-- Direct RustCrypto users can select `aws-v4a`, `azure`, `google`,
-  `http-message-signatures`, `oracle`, or `upyun` as service presets.
-  With `default-crypto`, the facade enables MD5 only for `upyun` and `full`.
-  The provider continues to use `reqsign-core` 4.x.
-- `reqsign::RustCryptoProvider` now re-exports the 2.x type. If you also
-  depend on `reqsign-crypto-rustcrypto` directly, upgrade it to 2.x and select
-  the features you need. The 1.x and 2.x types are distinct and Cargo does
-  not unify their features.
+0.22 ships `reqsign-core 4.1.0`, the `reqsign-google 5.0.0` credential-model
+major, `reqsign-crypto-rustcrypto 2.0.0`, and the first crates.io releases of
+`reqsign-sleep-tokio 4.1.0` and `reqsign-crypto-aws-lc-rs 1.0.0`. Because
+`reqsign-core` and all other established crates remain backwards-compatible,
+they stay on the `4.x` line while `reqsign-google` advances to `5.0.0`
+independently. Unchanged crates receive a patch bump to align dependency floors
+on `reqsign-core 4.1.0`.
+
+### Breaking changes
+
+- **`reqsign-google 5.0.0` models credentials by authentication kind.**
+  `Credential`, `ServiceAccount`, `Token`, and `OAuth2Credentials` are now
+  `#[non_exhaustive]` with private fields, constructors, and accessors. One
+  credential model covers OAuth access tokens, GCS V4 signing, audience-bound
+  ID tokens, opt-in self-signed JWTs, explicit API keys, and ADC metadata. See
+  [Upgrading the Google credential model](website/docs/guides/upgrading-google-credential-model.md)
+  for before-and-after examples.
+- **`reqsign-crypto-rustcrypto 2.0.0` slims default features.** The default
+  build provides SHA-1, SHA-256, and HMAC-SHA-1/256/512. Enable `all` to retain
+  the 1.x defaults, or select `md5`, `rsa`, `p256`, and `aes-gcm` individually
+  or via service presets (`aws-v4a`, `azure`, `google`,
+  `http-message-signatures`, `oracle`, `upyun`). MD5 now requires `md5` even if
+  you disabled defaults in 1.x. Disabled operations return `ConfigInvalid` and
+  name the missing feature.
+- **`reqsign::RustCryptoProvider` now re-exports the 2.x type.** Callers that
+  also depend on `reqsign-crypto-rustcrypto` directly should upgrade to `2.x`
+  and enable the features they need. With `default-crypto`, the facade enables
+  MD5 only for `upyun` and `full`.
+
+### Added
+
+- **Injectable timer abstraction and Tokio adapter**: `Sleep`, `SleepDyn`,
+  `NoopSleep`, `Context::with_sleep`, and `Context::sleep` in `reqsign-core
+  4.1.0`, plus the new `reqsign-sleep-tokio 4.1.0` crate wired into `reqsign`'s
+  `default-context`.
+- **AWS-LC crypto backend**: standalone `reqsign-crypto-aws-lc-rs 1.0.0` crate
+  with an optional `fips` feature.
+- **RSA-PSS SHA-256 signing**: `CryptoProvider::rsa_pss_sha256_sign` (defaulted
+  on the trait) implemented in `reqsign-crypto-rustcrypto 2.0.0`,
+  `reqsign-crypto-aws-lc-rs 1.0.0`, and `reqsign-crypto-boring 1.1.0`.
+- **Core and context safety controls**: `Timestamp::checked_sub` and
+  `utils::append_query_fragment` in `reqsign-core 4.1.0`; credential command
+  timeouts in `reqsign-command-execute-tokio 4.1.0`; buffered file read limits
+  in `reqsign-file-read-tokio 4.1.0`; buffered HTTP response limits in
+  `reqsign-http-send-reqwest 5.1.0`.
+- **AWS (`reqsign-aws-core` / `reqsign-aws-v4` / `reqsign-aws-v4a` 4.1.0)**:
+  S3 POST policy SigV4 signing, SigV4 streaming signing primitives, decoupled
+  payload hash and checksum modes, opt-in HTTP Bearer authentication (facade
+  feature `aws-bearer`), opt-in URI path normalization, configurable session
+  token signing, fixed signing times, configured role credential sources,
+  SigV4a region set resolution from shared config, and `AWS_CREDENTIAL_EXPIRATION`
+  support for environment credentials.
+- **Azure (`reqsign-azure-storage 4.1.0`)**: PS256 default for Microsoft Entra
+  client-certificate assertions (with `.with_legacy_rs256()` opt-in fallback),
+  storage connection string loading, Account SAS granting, expanded Service SAS
+  resources and signed fields, path-style endpoints and Table Shared Key
+  signing, configurable Entra ID targets, Managed Identity endpoint protocols,
+  Azure CLI token options and `azd` credentials, and explicit API key header
+  authentication (`api_key`).
+- **Google (`reqsign-google 5.0.0`)**: GCS V4 POST policy signing, GCS V4
+  signing options and trusted endpoints, workforce federation and ADC
+  discovery, and ADC impersonation source credentials.
+- **Other providers**: configurable header signature lifetimes in
+  `reqsign-tencent-cos 4.1.0`; user/project domain IDs and absolute Swift
+  TempURL expiration in `reqsign-openstack-keystone 4.1.0`; single-use refresh
+  token rotation in `reqsign-baidu-netdisk 1.1.0`; token exchange HTTP status
+  exposure (`LoginResponseError`) in `reqsign-koofr 1.1.0`.
+
+### Changed
+
+- **`reqsign-core 4.1.0` removes `windows-sys` and custom unsafe Win32 code**,
+  delegating Windows home-directory lookup to `std::env::home_dir`, and
+  disables unused Jiff time zone features.
+- **`reqsign-aws-core 4.1.0` replaces `rust-ini` with a built-in AWS INI
+  parser**, trims signing dependencies, updates `quick-xml` to `0.43`, and uses
+  `Context::sleep` for IMDS retries.
+- **Behavior note for `reqsign-azure-storage 4.1.0`**: Entra client-certificate
+  assertions now default to `PS256`. Callers using a custom `CryptoProvider`
+  without `rsa_pss_sha256_sign` or an older `reqsign-crypto-rustcrypto 1.0.0`
+  will receive `ConfigInvalid` unless they upgrade the backend or call
+  `.with_legacy_rs256()`.
+
+### Fixed
+
+- Separate signing query parameters cleanly when existing query values end in
+  `?` across AWS, Azure, Google, Aliyun OSS, Huawei Cloud OBS, Tencent COS, and
+  Volcengine TOS.
+- Trim whitespace-only header values during canonicalization in `reqsign-core`
+  and `reqsign-aliyun-oss`.
+- AWS: honor `[profile default]` and property name case in shared config,
+  refresh SigV4/SigV4a authentication on retry, and canonicalize repeated
+  headers and default `Host` ports.
+- Azure: handle PEM certificate chains in client-certificate assertions,
+  canonicalize Shared Key headers and queries, and preserve blob names in SAS
+  presigning.
+- Google: fix GCS V4 signed URLs, split OAuth scopes for service-account
+  impersonation, and reject overflowing STS token expirations.
+- Tencent COS: recognize `TENCENTCLOUD_ROLE_SESSION_NAME`,
+  `TKE_ROLE_SESSION_NAME`, and `TKE_WEB_IDENTITY_TOKEN_FILE` while retaining
+  legacy spellings as fallbacks.
+
+### Crate versions
+
+| Crate | 0.22.0 |
+| --- | --- |
+| `reqsign` | 0.22.0 |
+| `reqsign-core` | 4.1.0 |
+| `reqsign-sleep-tokio` | 4.1.0 |
+| `reqsign-command-execute-tokio` | 4.1.0 |
+| `reqsign-file-read-tokio` | 4.1.0 |
+| `reqsign-http-send-reqwest` | 5.1.0 |
+| `reqsign-aws-core` | 4.1.0 |
+| `reqsign-aws-v4` | 4.1.0 |
+| `reqsign-aws-v4a` | 4.1.0 |
+| `reqsign-aliyun-oss` | 4.0.1 |
+| `reqsign-azure-storage` | 4.1.0 |
+| `reqsign-google` | 5.0.0 |
+| `reqsign-huaweicloud-obs` | 4.0.1 |
+| `reqsign-http-message-signatures` | 4.0.1 |
+| `reqsign-openstack-keystone` | 4.1.0 |
+| `reqsign-oracle` | 4.0.1 |
+| `reqsign-tencent-cos` | 4.1.0 |
+| `reqsign-volcengine-tos` | 4.0.1 |
+| `reqsign-crypto-rustcrypto` | 2.0.0 |
+| `reqsign-crypto-aws-lc-rs` | 1.0.0 |
+| `reqsign-crypto-boring` | 1.1.0 |
+| `reqsign-aliyun-drive` | 1.0.1 |
+| `reqsign-b2` | 1.0.1 |
+| `reqsign-baidu-netdisk` | 1.1.0 |
+| `reqsign-cloudflare` | 1.0.1 |
+| `reqsign-dropbox` | 1.0.1 |
+| `reqsign-github` | 1.0.1 |
+| `reqsign-koofr` | 1.1.0 |
+| `reqsign-oauth2` | 1.0.1 |
+| `reqsign-onedrive` | 1.0.1 |
+| `reqsign-seafile` | 1.0.1 |
+| `reqsign-upyun` | 1.0.1 |
+| `reqsign-vercel` | 1.0.1 |
+| `reqsign-yandex-disk` | 1.0.1 |
 
 ## 0.21.0 - 2026-11-25
 

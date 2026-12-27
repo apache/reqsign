@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-yandex-disk"
-version = "1.0.0"
+version = "1.0.1"
 
 description = "Yandex Disk OAuth access-token credentials and request signing for reqsign."
 

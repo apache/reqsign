@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-google"
-version = "4.0.0"
+version = "5.0.0"
 
 description = "Google Cloud Platform signing implementation for reqsign."
 

@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-huaweicloud-obs"
-version = "4.0.0"
+version = "4.0.1"
 
 description = "Huawei Cloud OBS signing implementation for reqsign."
 

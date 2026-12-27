@@ -49,7 +49,7 @@ the `aes-gcm` backend feature is required:
 ```toml
 [dependencies]
 reqsign-core = "4"
-reqsign-google = { version = "4", features = ["credential-access-boundary-client-side"] }
+reqsign-google = { version = "5", features = ["credential-access-boundary-client-side"] }
 reqsign-crypto-rustcrypto = { version = "2", features = ["aes-gcm"] }
 bytes = "1"
 http = "1"

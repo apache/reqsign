@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-vercel"
-version = "1.0.0"
+version = "1.0.1"
 
 description = "Vercel Blob and Artifacts token discovery and request signing for reqsign."
 

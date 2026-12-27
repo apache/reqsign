@@ -103,23 +103,29 @@ need a JavaScript host clock.
 
 ## Versioning
 
-- Established service crates and core share a lockstep major version
-  (`4.0.0`): `reqsign-core`, `reqsign-aws-core`, every established
-  `reqsign-<provider>` service crate, `reqsign-http-message-signatures`,
-  `reqsign-file-read-tokio`, `reqsign-command-execute-tokio`, and
-  `reqsign-sleep-tokio`. A breaking change in core bumps this whole line together.
+- `reqsign-core` and the established service/context crates follow the `4.x`
+  core line (`reqsign-core`, `reqsign-aws-core`, `reqsign-aws-v4`,
+  `reqsign-aws-v4a`, `reqsign-aliyun-oss`, `reqsign-azure-storage`,
+  `reqsign-huaweicloud-obs`, `reqsign-http-message-signatures`,
+  `reqsign-openstack-keystone`, `reqsign-oracle`, `reqsign-tencent-cos`,
+  `reqsign-volcengine-tos`, `reqsign-file-read-tokio`,
+  `reqsign-command-execute-tokio`, and `reqsign-sleep-tokio`). A breaking
+  change in `reqsign-core` bumps the core-dependent line together; an
+  established service crate with its own breaking change may advance its major
+  independently while still depending on `reqsign-core` `4.x` (for example,
+  `reqsign-google` at `5.0.0`).
 - Provider and shared crates (`reqsign-b2`, `reqsign-aliyun-drive`,
   `reqsign-baidu-netdisk`, `reqsign-cloudflare`, `reqsign-dropbox`,
   `reqsign-github`, `reqsign-koofr`, `reqsign-oauth2`, `reqsign-onedrive`,
   `reqsign-seafile`, `reqsign-upyun`, `reqsign-vercel`, `reqsign-yandex-disk`)
-  start independent `1.0.0` version lines and depend on the current core major.
-- `reqsign-http-send-reqwest` has its own major (`5.0.0`), one major ahead of
-  the core lockstep. It moves when the core lockstep major changes, so a
+  follow independent `1.x` version lines and depend on the current core major.
+- `reqsign-http-send-reqwest` has its own major (`5.x`), one major ahead of
+  the core major. It moves to a new major when the core major changes, so a
   reqwest major bump never forces a core major.
 - `reqsign-crypto-rustcrypto`, `reqsign-crypto-aws-lc-rs`, and
-  `reqsign-crypto-boring` have independent version lines (`2.0.0`, `1.0.0`,
-  and `1.0.0`, respectively).
-- The facade `reqsign` crate follows an independent scheme (`0.21.0`).
+  `reqsign-crypto-boring` have independent version lines (`2.x`, `1.x`,
+  and `1.x`, respectively).
+- The facade `reqsign` crate follows an independent scheme (`0.22.0`).
 - Release is triggered by pushing a `v*.*.*` tag. `plan.py` is the
   authoritative crates.io package set: the root workspace members plus the
   standalone manifests `crypto/aws-lc-rs/Cargo.toml` and

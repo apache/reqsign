@@ -167,7 +167,7 @@ your credential flows and signer actually need:
 
 ```toml
 [dependencies]
-reqsign = { version = "0.21", features = ["aws"] }
+reqsign = { version = "0.22", features = ["aws"] }
 bytes = "1"
 http = "1"
 

@@ -21,7 +21,7 @@ for. The example also needs `anyhow`, `http`, and `tokio`:
 
 ```toml
 [dependencies]
-reqsign = { version = "0.21", features = ["aws"] }
+reqsign = { version = "0.22", features = ["aws"] }
 anyhow = "1"
 http = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
@@ -68,7 +68,7 @@ This example uses the AWS signer and native context crates directly:
 
 ```toml
 [dependencies]
-reqsign = "0.21"
+reqsign = "0.22"
 reqsign-aws-v4 = "4"
 reqsign-file-read-tokio = "4"
 reqsign-http-send-reqwest = "5"

@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-upyun"
-version = "1.0.0"
+version = "1.0.1"
 
 description = "Upyun signing implementation for reqsign."
 
