@@ -285,21 +285,21 @@ impl SigningRequest {
         }
     }
 
-    /// Normalize a header value for canonicalization.
+    /// Trim leading and trailing spaces and tabs for canonicalization.
     ///
     /// Normalize a clone when the protocol does not require changing the wire header;
     /// mutating a value inside [`Self::headers`] changes the header committed by
     /// [`Self::apply`].
     pub fn header_value_normalize(v: &mut HeaderValue) {
-        let bs = v.as_bytes();
+        let trimmed = v.as_bytes().trim_ascii();
+        if trimmed.len() == v.len() {
+            return;
+        }
 
-        let starting_index = bs.iter().position(|b| *b != b' ').unwrap_or(0);
-        let ending_offset = bs.iter().rev().position(|b| *b != b' ').unwrap_or(0);
-        let ending_index = bs.len() - ending_offset;
-
-        // This can't fail because we started with a valid HeaderValue and then only trimmed spaces
-        *v = HeaderValue::from_bytes(&bs[starting_index..ending_index])
-            .expect("invalid header value")
+        let mut normalized = HeaderValue::from_bytes(trimmed)
+            .expect("trimming whitespace preserves header value validity");
+        normalized.set_sensitive(v.is_sensitive());
+        *v = normalized;
     }
 
     /// Get header names as sorted vector.
@@ -381,6 +381,31 @@ mod tests {
             .expect("request must build")
             .into_parts()
             .0
+    }
+
+    #[test]
+    fn header_value_normalize_trims_only_surrounding_whitespace() {
+        for (input, expected) in [
+            ("", ""),
+            ("   ", ""),
+            (" \t\t ", ""),
+            ("\t a  b\tc \t", "a  b\tc"),
+            ("unchanged", "unchanged"),
+        ] {
+            let mut value = HeaderValue::from_static(input);
+            SigningRequest::header_value_normalize(&mut value);
+            assert_eq!(value, expected);
+            assert!(!value.is_sensitive());
+        }
+    }
+
+    #[test]
+    fn header_value_normalize_preserves_opaque_bytes_and_sensitivity() {
+        let mut value = HeaderValue::from_bytes(b" \xff ").unwrap();
+        value.set_sensitive(true);
+        SigningRequest::header_value_normalize(&mut value);
+        assert_eq!(value.as_bytes(), b"\xff");
+        assert!(value.is_sensitive());
     }
 
     #[test]
