@@ -25,10 +25,12 @@ This crate provides a unified interface for signing HTTP requests across multipl
 
 ## Upgrading
 
-0.21 moves the core and the established service crates to `4.0.0` and makes
-cryptography and the runtime `Context` explicit. The migration steps, including
-`default_signer(ctx, ...)` and the `CryptoProvider` binding, are in
-[Upgrading to Reqsign 0.21](https://github.com/apache/reqsign/blob/main/website/docs/guides/upgrading-to-0.21.md).
+0.22 ships `reqsign-google 5.0.0` (see
+[Upgrading the Google credential model](https://github.com/apache/reqsign/blob/main/website/docs/guides/upgrading-google-credential-model.md))
+and `reqsign-crypto-rustcrypto 2.0.0` (which slims default features to hash and
+HMAC operations and adds per-service presets). If you are upgrading from 0.20,
+see [Upgrading to Reqsign 0.21](https://github.com/apache/reqsign/blob/main/website/docs/guides/upgrading-to-0.21.md)
+for the `4.0.0` context and `CryptoProvider` migration.
 
 ## Request URI Contract
 
@@ -56,7 +58,7 @@ and `tokio`:
 
 ```toml
 [dependencies]
-reqsign = { version = "0.21", features = ["aws"] }
+reqsign = { version = "0.22", features = ["aws"] }
 anyhow = "1"
 http = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
@@ -76,7 +78,7 @@ To use specific services only:
 
 ```toml
 [dependencies]
-reqsign = { version = "0.21", default-features = false, features = ["aws", "default-context", "default-crypto"] }
+reqsign = { version = "0.22", default-features = false, features = ["aws", "default-context", "default-crypto"] }
 anyhow = "1"
 http = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
@@ -123,7 +125,7 @@ example also uses the native context adapters directly:
 
 ```toml
 [dependencies]
-reqsign = { version = "0.21", features = ["aws"] }
+reqsign = { version = "0.22", features = ["aws"] }
 reqsign-file-read-tokio = "4"
 reqsign-http-send-reqwest = "5"
 anyhow = "1"
@@ -335,7 +337,7 @@ For current-time SigV4 or SigV4a signing on WASM, enable Jiff's JavaScript clock
 
 ```toml
 [dependencies]
-reqsign = { version = "0.21", features = ["aws"] }
+reqsign = { version = "0.22", features = ["aws"] }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 jiff = { version = "1.0.1", features = ["js"] }

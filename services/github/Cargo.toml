@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-github"
-version = "1.0.0"
+version = "1.0.1"
 
 description = "GitHub token discovery and request signing for reqsign."
 

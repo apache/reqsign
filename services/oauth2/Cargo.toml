@@ -17,7 +17,7 @@
 
 [package]
 name = "reqsign-oauth2"
-version = "1.0.0"
+version = "1.0.1"
 
 description = "Shared RFC 6749 refresh-token grants and Bearer tokens for reqsign."
 
