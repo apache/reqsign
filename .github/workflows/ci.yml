@@ -156,6 +156,9 @@ jobs:
           persist-credentials: false
       - name: Build
         run: cargo build --workspace
+      - name: Run core unit tests on Windows
+        if: runner.os == 'Windows'
+        run: cargo test -p reqsign-core --lib
 
   # Keep the facade wasm build focused on services with supported wasm signing paths.
   build_under_wasm:
