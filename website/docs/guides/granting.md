@@ -60,8 +60,10 @@ service and the directory bucket's zonal endpoint:
 ```
 
 When passing a manually granted credential to another component, retain the
-entire credential, including `expires_in`. Reconstructing it with AWS's
-`StaticCredentialProvider` loses the expiration and automatic refresh behavior.
+entire credential, including `expires_in`. If you use `StaticCredentialProvider`,
+pass the session token to `with_session_token` and the original expiration to
+`with_expires_at`. This preserves the fixed deadline. Automatic renewal requires
+a provider that can request a new session, such as `S3ExpressSessionProvider`.
 Keep granted keys and session tokens out of logs.
 
 ## Semantics to rely on
