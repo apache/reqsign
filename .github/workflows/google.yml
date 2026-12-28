@@ -118,7 +118,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT: op://reqsign/google/service_account_email
       - name: Authenticate probe writer through workload identity
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           create_credentials_file: false
           token_format: access_token
@@ -422,7 +422,7 @@ jobs:
           echo "REQSIGN_GOOGLE_WORKLOAD_IDENTITY_AUDIENCE=$audience" >> "$GITHUB_ENV"
       - name: Authenticate to Google Cloud through workload identity
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           create_credentials_file: true
           token_format: access_token
@@ -465,7 +465,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT: op://reqsign/google/service_account_email
       - name: Authenticate to Google Cloud through workload identity
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           create_credentials_file: false
           token_format: access_token
@@ -508,7 +508,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT: op://reqsign/google/service_account_email
       - name: Authenticate to Google Cloud through workload identity
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           create_credentials_file: false
           token_format: access_token
@@ -551,7 +551,7 @@ jobs:
           GOOGLE_SERVICE_ACCOUNT: op://reqsign/google/service_account_email
       - name: Authenticate to Google Cloud through workload identity
         id: auth
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           create_credentials_file: false
           token_format: access_token
@@ -664,7 +664,7 @@ jobs:
           GOOGLE_WORKLOAD_IDENTITY_PROVIDER: op://reqsign/google/workload_identity_provider
           GOOGLE_SERVICE_ACCOUNT: op://reqsign/google/service_account_email
       - name: Authenticate Google control plane through workload identity
-        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
         with:
           create_credentials_file: true
           workload_identity_provider: ${{ env.GOOGLE_WORKLOAD_IDENTITY_PROVIDER }}
