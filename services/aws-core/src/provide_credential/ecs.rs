@@ -20,6 +20,7 @@ use http::{HeaderValue, Method, Request, StatusCode};
 use log::debug;
 use reqsign_core::{Context, Error, ProvideCredential, Result};
 use serde::Deserialize;
+use std::fmt::{Debug, Formatter};
 
 const AWS_CONTAINER_CREDENTIALS_RELATIVE_URI: &str = "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI";
 const AWS_CONTAINER_CREDENTIALS_FULL_URI: &str = "AWS_CONTAINER_CREDENTIALS_FULL_URI";
@@ -71,13 +72,28 @@ const ECS_METADATA_ENDPOINT: &str = "http://169.254.170.2";
 ///     .with_endpoint("http://169.254.170.2/v2/credentials/task-role")
 ///     .with_auth_token_file("/tmp/auth-token");
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ECSCredentialProvider {
     endpoint: Option<String>,
     auth_token: Option<String>,
     auth_token_file: Option<String>,
     relative_uri: Option<String>,
     metadata_uri_override: Option<String>,
+}
+
+impl Debug for ECSCredentialProvider {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ECSCredentialProvider")
+            .field("endpoint", &self.endpoint)
+            .field(
+                "auth_token",
+                &self.auth_token.as_ref().map(|_| "<redacted>"),
+            )
+            .field("auth_token_file", &self.auth_token_file)
+            .field("relative_uri", &self.relative_uri)
+            .field("metadata_uri_override", &self.metadata_uri_override)
+            .finish()
+    }
 }
 
 impl Default for ECSCredentialProvider {
@@ -567,5 +583,18 @@ mod tests {
 
         let token = provider.load_auth_token(&ctx).await.unwrap();
         assert_eq!(token, Some("file-token".to_string()));
+    }
+
+    #[test]
+    fn debug_redacts_auth_token() {
+        let provider = ECSCredentialProvider::new()
+            .with_relative_uri("/v2/credentials/task-role")
+            .with_auth_token("test_auth_token");
+        assert_eq!(
+            format!("{provider:?}"),
+            "ECSCredentialProvider { endpoint: None, auth_token: Some(\"<redacted>\"), \
+             auth_token_file: None, relative_uri: Some(\"/v2/credentials/task-role\"), \
+             metadata_uri_override: None }"
+        );
     }
 }

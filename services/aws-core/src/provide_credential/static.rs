@@ -117,4 +117,15 @@ mod tests {
         }
         Ok(())
     }
+
+    #[test]
+    fn debug_redacts_static_credentials() {
+        let provider = StaticCredentialProvider::new("test_access_key", "test_secret_key")
+            .with_session_token("test_session_token");
+        for rendered in [format!("{provider:?}"), format!("{provider:#?}")] {
+            for secret in ["test_access_key", "test_secret_key", "test_session_token"] {
+                assert!(!rendered.contains(secret), "{rendered}");
+            }
+        }
+    }
 }

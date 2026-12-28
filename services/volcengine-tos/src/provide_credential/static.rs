@@ -27,24 +27,20 @@ use super::super::credential::Credential;
 /// directly and want to use them without any dynamic loading.
 #[derive(Debug, Clone)]
 pub struct StaticCredentialProvider {
-    access_key_id: String,
-    access_key_secret: String,
-    security_token: Option<String>,
+    credential: Credential,
 }
 
 impl StaticCredentialProvider {
     /// Create a new StaticCredentialProvider with access key ID and secret access key.
     pub fn new(access_key_id: &str, access_key_secret: &str) -> Self {
         Self {
-            access_key_id: access_key_id.to_string(),
-            access_key_secret: access_key_secret.to_string(),
-            security_token: None,
+            credential: Credential::new(access_key_id, access_key_secret),
         }
     }
 
     /// Set the security token.
     pub fn with_security_token(mut self, token: &str) -> Self {
-        self.security_token = Some(token.to_string());
+        self.credential = self.credential.with_session_token(token);
         self
     }
 }
@@ -52,11 +48,7 @@ impl ProvideCredential for StaticCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, _ctx: &Context) -> Result<Option<Self::Credential>> {
-        let mut cred = Credential::new(&self.access_key_id, &self.access_key_secret);
-        if let Some(token) = &self.security_token {
-            cred = cred.with_session_token(token);
-        }
-        Ok(Some(cred))
+        Ok(Some(self.credential.clone()))
     }
 }
 
@@ -93,5 +85,16 @@ mod tests {
         assert_eq!(cred.session_token, Some("test_security_token".to_string()));
 
         Ok(())
+    }
+
+    #[test]
+    fn debug_redacts_static_credentials() {
+        let provider = StaticCredentialProvider::new("test_access_key", "test_secret_key")
+            .with_security_token("test_security_token");
+        for rendered in [format!("{provider:?}"), format!("{provider:#?}")] {
+            for secret in ["test_access_key", "test_secret_key", "test_security_token"] {
+                assert!(!rendered.contains(secret), "{rendered}");
+            }
+        }
     }
 }

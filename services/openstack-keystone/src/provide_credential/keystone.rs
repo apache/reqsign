@@ -17,6 +17,7 @@
 
 use http::header;
 use log::debug;
+use std::fmt::{Debug, Formatter};
 
 use reqsign_core::{Context, ProvideCredential, Result, time::Timestamp};
 
@@ -27,7 +28,7 @@ use crate::credential::keystone_v3;
 ///
 /// This provider performs a POST to `{auth_url}/auth/tokens` with password credentials
 /// and extracts the token from the `X-Subject-Token` response header.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct KeystoneCredentialProvider {
     auth_url: String,
     username: String,
@@ -37,6 +38,21 @@ pub struct KeystoneCredentialProvider {
     project_name: Option<String>,
     project_domain_name: Option<String>,
     project_domain_id: Option<String>,
+}
+
+impl Debug for KeystoneCredentialProvider {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("KeystoneCredentialProvider")
+            .field("auth_url", &self.auth_url)
+            .field("username", &self.username)
+            .field("password", &"<redacted>")
+            .field("user_domain_name", &self.user_domain_name)
+            .field("user_domain_id", &self.user_domain_id)
+            .field("project_name", &self.project_name)
+            .field("project_domain_name", &self.project_domain_name)
+            .field("project_domain_id", &self.project_domain_id)
+            .finish()
+    }
 }
 
 impl KeystoneCredentialProvider {
@@ -272,6 +288,20 @@ mod tests {
         assert_eq!(
             json["auth"]["scope"]["project"]["domain"]["name"],
             "Default"
+        );
+    }
+
+    #[test]
+    fn debug_redacts_password() {
+        let provider = KeystoneCredentialProvider::new("https://keystone.example.com/v3")
+            .with_username("testuser")
+            .with_password("testpass");
+        assert_eq!(
+            format!("{provider:?}"),
+            "KeystoneCredentialProvider { auth_url: \"https://keystone.example.com/v3\", \
+             username: \"testuser\", password: \"<redacted>\", user_domain_name: \"Default\", \
+             user_domain_id: None, project_name: None, project_domain_name: None, \
+             project_domain_id: None }"
         );
     }
 }
