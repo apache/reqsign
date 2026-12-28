@@ -28,6 +28,8 @@ use reqsign_core::utils::append_query_fragment;
 use reqsign_core::{Context, Result, SignRequest, SigningCredential, SigningRequest};
 use std::time::Duration;
 
+const COS_AUTH_PREFIX: &str = "q-sign-algorithm=sha1&q-ak=";
+
 /// RequestSigner that implements Tencent COS signing.
 ///
 /// - [Tencent COS Signature](https://cloud.tencent.com/document/product/436/7778)
@@ -133,13 +135,23 @@ impl SignRequest for RequestSigner {
         let original_uri = req.uri.clone();
         let mut signing_req = SigningRequest::build(req)?;
 
+        // These headers are added after signing. Do not canonicalize values that
+        // will be replaced, or carry a previous COS session into a retry.
+        let previous_cos_auth = signing_req
+            .headers
+            .get(AUTHORIZATION)
+            .is_some_and(|value| value.as_bytes().starts_with(COS_AUTH_PREFIX.as_bytes()));
+        signing_req.headers.remove(DATE);
+        if previous_cos_auth || expires_in.is_none() {
+            signing_req.headers.remove(AUTHORIZATION);
+            if previous_cos_auth || cred.security_token.is_some() {
+                signing_req.headers.remove("x-cos-security-token");
+            }
+        }
+
         let final_uri = if let Some(expires) = expires_in {
             // Query signing
             let signature = build_signature(provider, &signing_req, cred, now, expires)?;
-
-            signing_req
-                .headers
-                .insert(DATE, now.format_http_date().parse()?);
             let mut authentication = signature;
 
             if let Some(token) = &cred.security_token {
@@ -159,9 +171,6 @@ impl SignRequest for RequestSigner {
             }
             let signature = build_signature(provider, &signing_req, cred, now, lifetime)?;
 
-            signing_req
-                .headers
-                .insert(DATE, now.format_http_date().parse()?);
             signing_req.headers.insert(AUTHORIZATION, {
                 let mut value: http::HeaderValue = signature.parse()?;
                 value.set_sensitive(true);
@@ -178,6 +187,9 @@ impl SignRequest for RequestSigner {
             None
         };
 
+        signing_req
+            .headers
+            .insert(DATE, now.format_http_date().parse()?);
         signing_req.apply(req)?;
         if let Some(uri) = final_uri {
             req.uri = uri;
@@ -254,7 +266,7 @@ fn build_signature(
     let signature = hex_hmac_sha1(provider, sign_key.as_bytes(), string_to_sign.as_bytes())?;
 
     Ok(format!(
-        "q-sign-algorithm=sha1&q-ak={}&q-sign-time={}&q-key-time={}&q-header-list={}&q-url-param-list={}&q-signature={}",
+        "{COS_AUTH_PREFIX}{}&q-sign-time={}&q-key-time={}&q-header-list={}&q-url-param-list={}&q-signature={}",
         cred.secret_id, key_time, key_time, header_list, param_list, signature
     ))
 }
@@ -322,6 +334,116 @@ mod tests {
         assert_eq!(actual.uri, expected.uri);
         assert_eq!(actual.version, expected.version);
         assert_eq!(actual.headers, expected.headers);
+    }
+
+    #[tokio::test]
+    async fn retrying_header_authentication_matches_fresh_signing() -> Result<()> {
+        let ctx = crate::test_context();
+        let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
+        let original = http::Request::get("https://example.com/a%2Fb?tag=a%2Bb&tag=two")
+            .header("x-cos-meta-name", "report")
+            .body(())?
+            .into_parts()
+            .0;
+        let mut signed = original.clone();
+        let previous = Credential {
+            secret_id: "previous-id".into(),
+            security_token: Some("previous-token".into()),
+            ..test_credential()
+        };
+        RequestSigner::new()
+            .with_time(now - Duration::from_secs(60))
+            .sign_request(&ctx, &mut signed, Some(&previous), None)
+            .await?;
+
+        let signer = RequestSigner::new().with_time(now);
+        let mut failed = signed.clone();
+        let invalid = Credential {
+            security_token: Some("invalid\ntoken".into()),
+            ..test_credential()
+        };
+        signer
+            .sign_request(&ctx, &mut failed, Some(&invalid), None)
+            .await
+            .expect_err("invalid token must fail before replacing the original headers");
+        assert_parts_unchanged(&failed, &signed);
+
+        for security_token in [Some("current-token".to_string()), None] {
+            let current = Credential {
+                security_token,
+                ..test_credential()
+            };
+            for lifetime in [None, Some(Duration::from_secs(60))] {
+                let mut retry = signed.clone();
+                let mut fresh = original.clone();
+                signer
+                    .sign_request(&ctx, &mut retry, Some(&current), lifetime)
+                    .await?;
+                signer
+                    .sign_request(&ctx, &mut fresh, Some(&current), lifetime)
+                    .await?;
+                assert_eq!(retry.uri, fresh.uri);
+                assert_eq!(retry.headers, fresh.headers);
+                assert_eq!(retry.headers[DATE], now.format_http_date());
+                assert_eq!(retry.headers["x-cos-meta-name"], "report");
+                if lifetime.is_none() {
+                    let auth = &retry.headers[AUTHORIZATION];
+                    assert!(auth.is_sensitive());
+                    assert!(
+                        auth.to_str()
+                            .unwrap()
+                            .contains("q-header-list=x-cos-meta-name&")
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn replaced_date_does_not_affect_the_signature() -> Result<()> {
+        let ctx = crate::test_context();
+        let signer = RequestSigner::new().with_time("2026-07-22T00:00:00Z".parse()?);
+        let credential = test_credential();
+        for lifetime in [None, Some(Duration::from_secs(60))] {
+            let mut fresh = http::Request::get("https://example.com/object")
+                .body(())?
+                .into_parts()
+                .0;
+            let mut dated = fresh.clone();
+            dated
+                .headers
+                .insert(DATE, "Tue, 21 Jul 2026 23:59:00 GMT".parse()?);
+            signer
+                .sign_request(&ctx, &mut fresh, Some(&credential), lifetime)
+                .await?;
+            signer
+                .sign_request(&ctx, &mut dated, Some(&credential), lifetime)
+                .await?;
+            assert_eq!(dated.uri, fresh.uri);
+            assert_eq!(dated.headers, fresh.headers);
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn presigning_preserves_unrelated_authorization() -> Result<()> {
+        let mut parts = http::Request::get("https://example.com/object")
+            .header(AUTHORIZATION, "Custom example")
+            .body(())?
+            .into_parts()
+            .0;
+        RequestSigner::new()
+            .with_time("2026-07-22T00:00:00Z".parse()?)
+            .sign_request(
+                &crate::test_context(),
+                &mut parts,
+                Some(&test_credential()),
+                Some(Duration::from_secs(60)),
+            )
+            .await?;
+        assert_eq!(parts.headers[AUTHORIZATION], "Custom example");
+        Ok(())
     }
 
     #[tokio::test]
