@@ -541,6 +541,15 @@ Examples:
   `Some(duration)` selects query signing and uses that duration independently
   of the header lifetime. In both modes, the credential must remain valid
   beyond the end of the interval in `q-sign-time` and `q-key-time`.
+- For requests previously signed with Tencent COS headers by Reqsign, callers
+  can re-sign on retry, after credential rotation, or to switch to query signing.
+  Before computing the new signature, the signer removes `Date`, the COS
+  `Authorization` header, and any `x-cos-security-token` header. Both modes
+  set a fresh `Date`. Header signing writes the new `Authorization` header
+  and includes `x-cos-security-token` only if the current credential has a
+  token. Query signing puts the signature and any current token in the query.
+  Re-signing a presigned COS URI is unsupported. Start from the unsigned URI
+  because the signer does not remove previous authentication parameters.
 - Azure Account SAS issuance takes a Shared Key for the configured account
   and locally signs the caller-selected services, resource types, permissions,
   and validity window. The signed protocol, IP range, and encryption scope
