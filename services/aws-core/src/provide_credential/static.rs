@@ -16,45 +16,52 @@
 // under the License.
 
 use crate::Credential;
+use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, ProvideCredential, Result};
 
 /// StaticCredentialProvider provides static AWS credentials.
 ///
-/// This provider is used when you have the access key ID and secret access key
-/// directly and want to use them without any dynamic loading.
+/// For temporary credentials, use [`Self::with_session_token`] and
+/// [`Self::with_expires_at`] with values from the same session. This provider
+/// does not refresh the session or extend its lifetime when reloaded.
 #[derive(Debug, Clone)]
 pub struct StaticCredentialProvider {
-    access_key_id: String,
-    secret_access_key: String,
-    session_token: Option<String>,
+    credential: Credential,
 }
 
 impl StaticCredentialProvider {
     /// Create a new StaticCredentialProvider with access key ID and secret access key.
     pub fn new(access_key_id: &str, secret_access_key: &str) -> Self {
         Self {
-            access_key_id: access_key_id.to_string(),
-            secret_access_key: secret_access_key.to_string(),
-            session_token: None,
+            credential: Credential {
+                access_key_id: access_key_id.to_string(),
+                secret_access_key: secret_access_key.to_string(),
+                ..Default::default()
+            },
         }
     }
 
     /// Set the session token.
     pub fn with_session_token(mut self, token: &str) -> Self {
-        self.session_token = Some(token.to_string());
+        self.credential.session_token = Some(token.to_string());
+        self
+    }
+
+    /// Set the absolute expiration of the supplied credentials.
+    ///
+    /// Without this setting, the expiration is unknown. When set, the credentials
+    /// must outlast the requested signing operation, including any presigned URL.
+    pub fn with_expires_at(mut self, expires_at: Timestamp) -> Self {
+        self.credential.expires_in = Some(expires_at);
         self
     }
 }
+
 impl ProvideCredential for StaticCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, _: &Context) -> Result<Option<Self::Credential>> {
-        Ok(Some(Credential {
-            access_key_id: self.access_key_id.clone(),
-            secret_access_key: self.secret_access_key.clone(),
-            session_token: self.session_token.clone(),
-            expires_in: None,
-        }))
+        Ok(Some(self.credential.clone()))
     }
 }
 
@@ -80,6 +87,7 @@ mod tests {
         assert_eq!(cred.access_key_id, "test_access_key");
         assert_eq!(cred.secret_access_key, "test_secret_key");
         assert!(cred.session_token.is_none());
+        assert!(cred.expires_in.is_none());
 
         // Test with session token
         let provider = StaticCredentialProvider::new("test_access_key", "test_secret_key")
@@ -90,7 +98,23 @@ mod tests {
         assert_eq!(cred.access_key_id, "test_access_key");
         assert_eq!(cred.secret_access_key, "test_secret_key");
         assert_eq!(cred.session_token, Some("test_session_token".to_string()));
+        assert!(cred.expires_in.is_none());
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn static_expiration_is_absolute_across_loads() -> Result<()> {
+        let expires_at = "2030-01-02T03:04:05Z".parse()?;
+        let provider = StaticCredentialProvider::new("test_access_key", "test_secret_key")
+            .with_expires_at(expires_at)
+            .with_session_token("test_session_token");
+        let ctx = Context::new();
+        for _ in 0..2 {
+            let cred = provider.provide_credential(&ctx).await?.unwrap();
+            assert_eq!(cred.expires_in, Some(expires_at));
+            assert_eq!(cred.session_token.as_deref(), Some("test_session_token"));
+        }
         Ok(())
     }
 }

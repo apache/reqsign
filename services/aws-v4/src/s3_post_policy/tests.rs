@@ -18,11 +18,11 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use reqsign_core::ErrorKind;
 use reqsign_core::hash::base64_decode;
+use reqsign_core::{Context, ErrorKind, ProvideCredential};
 use reqsign_crypto_rustcrypto::RustCryptoProvider;
 
-use crate::{Credential, sign_s3_post_policy};
+use crate::{Credential, StaticCredentialProvider, sign_s3_post_policy};
 
 #[test]
 fn signs_the_aws_post_policy_example() -> reqsign_core::Result<()> {
@@ -89,6 +89,35 @@ fn fixture_credential() -> Credential {
         secret_access_key: "fixture-secret-access-key".to_string(),
         ..Default::default()
     }
+}
+
+#[tokio::test]
+async fn static_session_can_sign_a_shorter_post_policy() -> reqsign_core::Result<()> {
+    let policy = format!(r#"{{"expiration":"{EXPIRATION}","conditions":[]}}"#);
+    let session = StaticCredentialProvider::new("fixture-access-key", "fixture-secret-access-key")
+        .with_session_token(SESSION_TOKEN);
+    let ctx = Context::new();
+    let provider = RustCryptoProvider::new();
+    let signing_time = SIGNING_TIME.parse()?;
+
+    let credential = session.provide_credential(&ctx).await?.unwrap();
+    let err =
+        sign_s3_post_policy(&provider, &policy, &credential, REGION, signing_time).unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::CredentialInvalid);
+
+    let credential = session
+        .with_expires_at("2026-01-01T00:01:00Z".parse()?)
+        .provide_credential(&ctx)
+        .await?
+        .unwrap();
+    let fields = sign_s3_post_policy(&provider, &policy, &credential, REGION, signing_time)?;
+    assert!(
+        fields
+            .into_fields()
+            .iter()
+            .any(|(name, value)| { *name == "X-Amz-Security-Token" && value == SESSION_TOKEN })
+    );
+    Ok(())
 }
 
 #[test]

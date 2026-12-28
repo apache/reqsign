@@ -59,12 +59,12 @@ impl fmt::Debug for S3PostPolicyFields {
 /// must be strictly later than the policy expiration. Long-term credentials can
 /// omit both the session token and expiration.
 ///
-/// A session token requires a known credential expiration. For environment
-/// credentials, supply `AWS_CREDENTIAL_EXPIRATION` from the same session.
-/// For shared profiles with static keys or
-/// [`StaticCredentialProvider`](crate::StaticCredentialProvider), set
-/// [`Credential::expires_in`] to the absolute expiration from the same
-/// credential issuance, or use a provider that preserves it, such as ECS or IMDS.
+/// A session token requires a known credential expiration. Supply the expiration
+/// from the same session through `AWS_CREDENTIAL_EXPIRATION` for environment
+/// credentials or [`StaticCredentialProvider::with_expires_at`](crate::StaticCredentialProvider::with_expires_at)
+/// for static credentials. For shared profiles with static keys, set
+/// [`Credential::expires_in`] directly or use a provider that preserves it,
+/// such as ECS or IMDS.
 ///
 /// Pass the [`CryptoProvider`] selected for this operation. Callers using a
 /// [`Context`](reqsign_core::Context) can pass `context.crypto_provider()?`.
