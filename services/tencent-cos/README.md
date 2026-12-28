@@ -33,6 +33,11 @@ For short-lived credentials, set a shorter lifetime in whole seconds with
 that interval. Passing `Some(expires_in)` still signs the query using the
 supplied duration.
 
+To retry a header-authenticated request, sign it again with the current
+credentials. The signer removes the previous COS authentication headers
+before computing the new signature. For a previously presigned request,
+start from the unsigned URI instead.
+
 Environment credentials use `TENCENTCLOUD_SECRET_ID` and
 `TENCENTCLOUD_SECRET_KEY`, with an optional token in
 `TENCENTCLOUD_TOKEN` or `TENCENTCLOUD_SECURITY_TOKEN`. TKE aliases are also
