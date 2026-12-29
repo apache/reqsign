@@ -1356,13 +1356,13 @@ Everything I/O-shaped in Reqsign flows through[Context](/docs/architecture/#cont
 
 ## Runtime traits[​](#runtime-traits "Direct link to Runtime traits")
 
-| Trait          | Method                                                | Used for                                  |
-| -------------- | ----------------------------------------------------- | ----------------------------------------- |
-| FileRead       | file\_read(path) -> Result<Vec<u8>>                   | Config files, key files, token files      |
-| HttpSend       | http\_send(Request<Bytes>) -> Result<Response<Bytes>> | Metadata endpoints, STS/OIDC exchanges    |
-| Env            | var(key), vars(), home\_dir()                         | Environment-based sources, path expansion |
-| CommandExecute | command\_execute(cmd, args) -> Result<Output>         | CLI-backed sources (e.g. Azure CLI)       |
-| Sleep          | sleep(duration) -> Result<()>                         | IMDSv2 region discovery deadline          |
+| Trait          | Method                                                | Used for                                                              |
+| -------------- | ----------------------------------------------------- | --------------------------------------------------------------------- |
+| FileRead       | file\_read(path) -> Result<Vec<u8>>                   | Config files, key files, token files                                  |
+| HttpSend       | http\_send(Request<Bytes>) -> Result<Response<Bytes>> | Metadata endpoints, STS/OIDC exchanges                                |
+| Env            | var(key), vars(), home\_dir()                         | Environment-based sources, path expansion                             |
+| CommandExecute | command\_execute(cmd, args) -> Result<Output>         | Azure CLI and Google external account commands                        |
+| Sleep          | sleep(duration) -> Result<()>                         | IMDSv2 region discovery and Google external account command deadlines |
 
 (Signatures abbreviated — see[docs.rs/reqsign-core](https://docs.rs/reqsign-core) for the precise forms; all futures are `MaybeSend`.)
 
@@ -1375,6 +1375,21 @@ The ready-made components the facade uses are ordinary implementations of these 
 On native targets, `reqsign::default_context()` installs `TokioSleep`. Polling it panics unless the Tokio runtime has time enabled. If you build the runtime manually, call `Builder::enable_time()` or `Builder::enable_all()`.
 
 A custom timer should return `Ok(())` when the duration elapses and`Err` if it cannot wait. Dropping the future cancels the wait.
+
+### Migrating Google executable external accounts[​](#migrating-google-executable-external-accounts "Direct link to Migrating Google executable external accounts")
+
+After `reqsign-google` 5.0.0, executable external accounts use the context for both command execution (`CommandExecute`) and the timeout (`Sleep`). Native `reqsign::default_context()` supplies both. If your custom Tokio context already has a command executor, enable Tokio's time driver and add the timer:
+
+```
+
+let ctx = ctx.with_sleep(reqsign_sleep_tokio::TokioSleep);
+
+
+```
+
+On other runtimes, pair `.with_command_execute(executor)` with`.with_sleep(timer)`. A valid, unexpired `output_file` cache hit skips both adapters. On a cache miss, Reqsign polls the command first and only polls the timer if the command is pending. Dropping the command future on timeout or cancellation does not guarantee that the child process terminates.
+
+Without a timer, a pending command causes a direct `FileCredentialProvider`call to return `Unexpected` with `no sleeper configured`. Google's default ADC chain continues to later providers and may authenticate as a different identity.
 
 ## Example: an instrumented HTTP sender[​](#example-an-instrumented-http-sender "Direct link to Example: an instrumented HTTP sender")
 
