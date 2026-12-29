@@ -18,14 +18,16 @@
 mod common;
 
 use bytes::Bytes;
-use futures_util::FutureExt;
 use reqsign_aws_core::{IMDSv2RegionProvider, ProfileCredentialProvider, SharedConfig};
 use reqsign_core::{
     Context, Error, ErrorKind, FileRead, HttpSend, ProvideCredential, Result, Sleep, SleepDyn,
     StaticEnv,
 };
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context as TaskContext, Poll, Waker};
 use std::time::Duration;
 
 #[derive(Debug, Clone, Default)]
@@ -573,15 +575,22 @@ async fn disabled_metadata_and_missing_region() -> Result<()> {
     Ok(())
 }
 
+fn now_or_never<F: Future>(fut: F) -> Option<F::Output> {
+    let mut fut = pin!(fut);
+    let mut cx = TaskContext::from_waker(Waker::noop());
+    match fut.as_mut().poll(&mut cx) {
+        Poll::Ready(output) => Some(output),
+        Poll::Pending => None,
+    }
+}
+
 #[test]
 fn metadata_reports_a_missing_timer_immediately() {
     let ctx = Context::new().with_http_send(Metadata {
         pending_at: Some("/latest/api/token"),
         ..Default::default()
     });
-    let err = IMDSv2RegionProvider::new()
-        .resolve_region(&ctx)
-        .now_or_never()
+    let err = now_or_never(IMDSv2RegionProvider::new().resolve_region(&ctx))
         .expect("a missing timer must not leave discovery pending")
         .unwrap_err();
     assert_eq!(err.kind(), ErrorKind::Unexpected);
@@ -606,12 +615,13 @@ fn metadata_uses_the_configured_timer_and_timeout() {
         pending_at: Some("/latest/meta-data/placement/region"),
         ..Default::default()
     });
-    let err = IMDSv2RegionProvider::new()
-        .with_timeout(Duration::from_secs(17))
-        .resolve_region(&ctx)
-        .now_or_never()
-        .expect("the injected timer has already elapsed")
-        .unwrap_err();
+    let err = now_or_never(
+        IMDSv2RegionProvider::new()
+            .with_timeout(Duration::from_secs(17))
+            .resolve_region(&ctx),
+    )
+    .expect("the injected timer has already elapsed")
+    .unwrap_err();
     assert!(err.to_string().contains("timed out"));
     assert!(err.is_retryable());
 }

@@ -17,9 +17,10 @@
 
 use crate::imds::ImdsClient;
 use bytes::Bytes;
-use futures_util::future::{Either, select};
 use reqsign_core::{Context, Error, Result};
+use std::future::{Future, poll_fn};
 use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
 /// Discovers an EC2 region without obtaining IAM credentials.
@@ -78,15 +79,22 @@ impl IMDSv2RegionProvider {
         if crate::imds::disabled(ctx) {
             return Ok(None);
         }
-        let discovery = pin!(self.discover(ctx));
-        let timer = pin!(ctx.sleep(self.timeout));
-        match select(discovery, timer).await {
-            Either::Left((result, _)) => result.map(Some),
-            Either::Right((Ok(()), _)) => {
-                Err(Error::unexpected("IMDS region discovery timed out").set_retryable(true))
+        let mut discovery = pin!(self.discover(ctx));
+        let mut timer = pin!(ctx.sleep(self.timeout));
+        poll_fn(|cx| {
+            if let Poll::Ready(result) = discovery.as_mut().poll(cx) {
+                return Poll::Ready(result.map(Some));
             }
-            Either::Right((Err(err), _)) => Err(err),
-        }
+            match timer.as_mut().poll(cx) {
+                Poll::Ready(Ok(())) => Poll::Ready(Err(Error::unexpected(
+                    "IMDS region discovery timed out",
+                )
+                .set_retryable(true))),
+                Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
+                Poll::Pending => Poll::Pending,
+            }
+        })
+        .await
     }
 
     async fn discover(&self, ctx: &Context) -> Result<String> {
