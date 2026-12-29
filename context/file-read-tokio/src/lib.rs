@@ -53,7 +53,7 @@
 //! use reqsign_core::Context;
 //! use reqsign_file_read_tokio::TokioFileRead;
 //!
-//! # async fn example() -> anyhow::Result<()> {
+//! # async fn example() -> reqsign_core::Result<()> {
 //! // Many cloud services require reading credentials from files
 //! let ctx = Context::new()
 //!     .with_file_read(TokioFileRead::default());

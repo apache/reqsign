@@ -15,13 +15,12 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use anyhow::Result;
 use reqsign_core::{Context, OsEnv};
 use reqsign_file_read_tokio::TokioFileRead;
 use std::env;
 
 #[tokio::main]
-async fn main() -> Result<()> {
+async fn main() {
     // Create a context with Tokio file reader
     let ctx = Context::new().with_file_read(TokioFileRead).with_env(OsEnv);
 
@@ -60,6 +59,4 @@ async fn main() -> Result<()> {
             eprintln!("Make sure the file exists and you have permission to read it.");
         }
     }
-
-    Ok(())
 }

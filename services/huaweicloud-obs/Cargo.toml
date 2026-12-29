@@ -27,7 +27,6 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-anyhow = { workspace = true }
 http = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }
@@ -37,6 +36,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 
 [dev-dependencies]
+anyhow = { workspace = true }
 reqsign-crypto-rustcrypto = { workspace = true }
 bytes = { workspace = true }
 env_logger = { workspace = true }
