@@ -17,6 +17,9 @@
 
 use std::collections::BTreeMap;
 use std::fmt::{Debug, Formatter};
+use std::future::{Future, poll_fn};
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 
 use form_urlencoded::Serializer;
@@ -1245,21 +1248,28 @@ async fn execute_command_with_env(
     };
 
     let args = [flag, script.as_str()];
-    tokio::time::timeout(timeout, ctx.command_execute(program, &args))
-        .await
-        .map_err(|_| {
-            Error::credential_invalid(format!(
+    let mut execution = pin!(ctx.command_execute(program, &args));
+    let mut timer = pin!(ctx.sleep(timeout));
+    poll_fn(|cx| {
+        if let Poll::Ready(result) = execution.as_mut().poll(cx) {
+            return Poll::Ready(result.map_err(|err| {
+                Error::new(
+                    err.kind(),
+                    "could not execute external account credential command",
+                )
+                .set_retryable(err.is_retryable())
+            }));
+        }
+        match timer.as_mut().poll(cx) {
+            Poll::Ready(Ok(())) => Poll::Ready(Err(Error::credential_invalid(format!(
                 "executable credential source timed out after {}ms",
                 timeout.as_millis()
-            ))
-        })?
-        .map_err(|err| {
-            Error::new(
-                err.kind(),
-                "could not execute external account credential command",
-            )
-            .set_retryable(err.is_retryable())
-        })
+            )))),
+            Poll::Ready(Err(err)) => Poll::Ready(Err(err)),
+            Poll::Pending => Poll::Pending,
+        }
+    })
+    .await
 }
 
 fn sts_expiration(expires_in: Option<u64>, started_at: Timestamp) -> Result<Option<Timestamp>> {
@@ -2396,7 +2406,8 @@ mod tests {
         let external_account = executable_account(source, TOKEN_TYPE_ID_TOKEN);
         let ctx = crate::test_context()
             .with_env(MockEnv::default().with_var(GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES, "1"))
-            .with_command_execute(SlowCommandExecute);
+            .with_command_execute(SlowCommandExecute)
+            .with_sleep(reqsign_sleep_tokio::TokioSleep);
 
         let provider = ExternalAccountCredentialProvider::new(external_account);
         let err = provider
@@ -2404,6 +2415,29 @@ mod tests {
             .await
             .expect_err("slow executable must time out");
         assert!(err.to_string().contains("timed out"));
+    }
+
+    #[tokio::test]
+    async fn test_executable_source_pending_without_sleep_returns_timer_error() {
+        let source = external_account::ExecutableSource {
+            executable: external_account::ExecutableConfig {
+                command: "/bin/example".to_string(),
+                timeout_millis: Some(100),
+                output_file: None,
+            },
+        };
+        let external_account = executable_account(source, TOKEN_TYPE_ID_TOKEN);
+        let ctx = crate::test_context()
+            .with_env(MockEnv::default().with_var(GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES, "1"))
+            .with_command_execute(SlowCommandExecute);
+
+        let provider = ExternalAccountCredentialProvider::new(external_account);
+        let err = provider
+            .load_oidc_token(&ctx)
+            .await
+            .expect_err("pending executable without configured sleep must fail");
+        assert_eq!(err.kind(), reqsign_core::ErrorKind::Unexpected);
+        assert!(err.to_string().contains("no sleeper configured"), "{err}");
     }
 
     #[tokio::test]

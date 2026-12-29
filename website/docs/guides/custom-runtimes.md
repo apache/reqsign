@@ -35,8 +35,8 @@ WebAssembly, which is just the strictest custom runtime of all.
 | `FileRead` | `file_read(path) -> Result<Vec<u8>>` | Config files, key files, token files |
 | `HttpSend` | `http_send(Request<Bytes>) -> Result<Response<Bytes>>` | Metadata endpoints, STS/OIDC exchanges |
 | `Env` | `var(key)`, `vars()`, `home_dir()` | Environment-based sources, path expansion |
-| `CommandExecute` | `command_execute(cmd, args) -> Result<Output>` | CLI-backed sources (e.g. Azure CLI) |
-| `Sleep` | `sleep(duration) -> Result<()>` | IMDSv2 region discovery deadline |
+| `CommandExecute` | `command_execute(cmd, args) -> Result<Output>` | Azure CLI and Google external account commands |
+| `Sleep` | `sleep(duration) -> Result<()>` | IMDSv2 region discovery and Google external account command deadlines |
 
 (Signatures abbreviated — see
 [docs.rs/reqsign-core](https://docs.rs/reqsign-core) for the precise forms;
@@ -60,6 +60,27 @@ the runtime manually, call `Builder::enable_time()` or `Builder::enable_all()`.
 
 A custom timer should return `Ok(())` when the duration elapses and
 `Err` if it cannot wait. Dropping the future cancels the wait.
+
+### Migrating Google executable external accounts
+
+After `reqsign-google` 5.0.0, executable external accounts use the context
+for both command execution (`CommandExecute`) and the timeout (`Sleep`).
+Native `reqsign::default_context()` supplies both. If your custom Tokio context
+already has a command executor, enable Tokio's time driver and add the timer:
+
+```rust
+let ctx = ctx.with_sleep(reqsign_sleep_tokio::TokioSleep);
+```
+
+On other runtimes, pair `.with_command_execute(executor)` with
+`.with_sleep(timer)`. A valid, unexpired `output_file` cache hit skips both
+adapters. On a cache miss, Reqsign polls the command first and only polls the
+timer if the command is pending. Dropping the command future on timeout or
+cancellation does not guarantee that the child process terminates.
+
+Without a timer, a pending command causes a direct `FileCredentialProvider`
+call to return `Unexpected` with `no sleeper configured`. Google's default ADC
+chain continues to later providers and may authenticate as a different identity.
 
 ## Example: an instrumented HTTP sender
 
