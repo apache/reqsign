@@ -202,12 +202,65 @@ async fn wait_for_output(child: &mut Child) -> std::io::Result<Output> {
     let stderr = child.stderr.take();
     // Drain both pipes while waiting so a full pipe cannot block the child.
     let (status, stdout, stderr) =
-        tokio::try_join!(child.wait(), drain_pipe(stdout), drain_pipe(stderr))?;
+        try_join3(child.wait(), drain_pipe(stdout), drain_pipe(stderr)).await?;
     Ok(Output {
         status,
         stdout,
         stderr,
     })
+}
+
+#[cfg(not(target_family = "wasm"))]
+async fn try_join3<A, B, C, E>(
+    fut_a: impl std::future::Future<Output = std::result::Result<A, E>>,
+    fut_b: impl std::future::Future<Output = std::result::Result<B, E>>,
+    fut_c: impl std::future::Future<Output = std::result::Result<C, E>>,
+) -> std::result::Result<(A, B, C), E> {
+    let mut fut_a = std::pin::pin!(fut_a);
+    let mut fut_b = std::pin::pin!(fut_b);
+    let mut fut_c = std::pin::pin!(fut_c);
+
+    let mut out_a = None;
+    let mut out_b = None;
+    let mut out_c = None;
+
+    std::future::poll_fn(|cx| {
+        if out_a.is_none() {
+            if let std::task::Poll::Ready(res) = fut_a.as_mut().poll(cx) {
+                match res {
+                    Ok(val) => out_a = Some(val),
+                    Err(err) => return std::task::Poll::Ready(Err(err)),
+                }
+            }
+        }
+        if out_b.is_none() {
+            if let std::task::Poll::Ready(res) = fut_b.as_mut().poll(cx) {
+                match res {
+                    Ok(val) => out_b = Some(val),
+                    Err(err) => return std::task::Poll::Ready(Err(err)),
+                }
+            }
+        }
+        if out_c.is_none() {
+            if let std::task::Poll::Ready(res) = fut_c.as_mut().poll(cx) {
+                match res {
+                    Ok(val) => out_c = Some(val),
+                    Err(err) => return std::task::Poll::Ready(Err(err)),
+                }
+            }
+        }
+
+        if out_a.is_some() && out_b.is_some() && out_c.is_some() {
+            std::task::Poll::Ready(Ok((
+                out_a.take().expect("value must be present"),
+                out_b.take().expect("value must be present"),
+                out_c.take().expect("value must be present"),
+            )))
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await
 }
 
 #[cfg(not(target_family = "wasm"))]
