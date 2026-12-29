@@ -28,7 +28,8 @@ use reqsign_core::{Context, ProvideCredential, Result};
 ///
 /// A complete access key and secret key pair in the credentials file takes
 /// precedence. Otherwise, the provider tries the config file without combining
-/// credentials across files.
+/// credentials across files. In the selected section, `aws_session_token` takes
+/// precedence over the legacy `aws_security_token`. Empty legacy tokens are ignored.
 ///
 /// The profile to use is determined by:
 /// 1. The profile specified via `with_profile()`
@@ -101,7 +102,14 @@ fn credential_from_properties(props: &crate::config::Properties) -> Option<Crede
     Some(Credential {
         access_key_id: props.get("aws_access_key_id")?.to_owned(),
         secret_access_key: props.get("aws_secret_access_key")?.to_owned(),
-        session_token: props.get("aws_session_token").cloned(),
+        session_token: props
+            .get("aws_session_token")
+            .or_else(|| {
+                props
+                    .get("aws_security_token")
+                    .filter(|token| !token.is_empty())
+            })
+            .cloned(),
         expires_in: None,
     })
 }
@@ -242,6 +250,61 @@ mod tests {
         assert_eq!(cred.secret_access_key, "PROFILE1SECRETACCESSKEY");
         assert!(cred.session_token.is_none());
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn legacy_security_token_stays_with_its_key_pair() -> anyhow::Result<()> {
+        let dir = tempdir()?;
+        let credentials = dir.path().join("credentials");
+        let config = dir.path().join("config");
+        std::fs::write(
+            &credentials,
+            "\
+[default]
+aws_access_key_id = credentials-id
+aws_secret_access_key = credentials-secret
+aws_security_token = legacy-credentials
+[preferred]
+aws_access_key_id = preferred-id
+aws_secret_access_key = preferred-secret
+aws_session_token = current
+aws_security_token = legacy
+",
+        )?;
+        std::fs::write(
+            &config,
+            "\
+[default]
+aws_session_token = unrelated
+[profile config-only]
+aws_access_key_id = config-id
+aws_secret_access_key = config-secret
+aws_security_token = legacy-config
+[profile empty]
+aws_access_key_id = empty-id
+aws_secret_access_key = empty-secret
+aws_security_token =
+",
+        )?;
+        let ctx = Context::new().with_file_read(TokioFileRead);
+        let provider = ProfileCredentialProvider::new()
+            .with_credentials_file(credentials.to_string_lossy())
+            .with_config_file(config.to_string_lossy());
+        for (profile, expected) in [
+            ("default", Some("legacy-credentials")),
+            ("preferred", Some("current")),
+            ("config-only", Some("legacy-config")),
+            ("empty", None),
+        ] {
+            let cred = provider
+                .clone()
+                .with_profile(profile)
+                .provide_credential(&ctx)
+                .await?
+                .unwrap();
+            assert_eq!(cred.session_token.as_deref(), expected);
+        }
         Ok(())
     }
 
