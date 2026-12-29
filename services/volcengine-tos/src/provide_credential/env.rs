@@ -28,6 +28,10 @@ use super::super::credential::Credential;
 /// - `VOLCENGINE_ACCESS_KEY_ID`: The Volcengine access key ID
 /// - `VOLCENGINE_SECRET_ACCESS_KEY`: The Volcengine secret access key
 /// - `VOLCENGINE_SESSION_TOKEN`: The Volcengine session token (optional)
+///
+/// If either key is missing, the provider tries `TOS_ACCESS_KEY` and
+/// `TOS_SECRET_KEY` with an optional `TOS_SECURITY_TOKEN`. The TOS SDK values
+/// are trimmed and blank values are ignored. The two sets are never mixed.
 #[derive(Debug, Default, Clone)]
 pub struct EnvCredentialProvider;
 
@@ -42,20 +46,24 @@ impl ProvideCredential for EnvCredentialProvider {
 
     async fn provide_credential(&self, ctx: &Context) -> Result<Option<Self::Credential>> {
         let env = ctx.env_vars();
-        let access_key_id = env.get(ENV_ACCESS_KEY_ID).cloned();
-        let secret_access_key = env.get(ENV_SECRET_ACCESS_KEY).cloned();
-        let security_token = env.get(ENV_SESSION_TOKEN).cloned();
-
-        match (access_key_id, secret_access_key) {
-            (Some(ak), Some(sk)) => {
-                let mut cred = Credential::new(&ak, &sk);
-                if let Some(token) = security_token {
-                    cred = cred.with_session_token(&token);
-                }
-                Ok(Some(cred))
+        let get = |key: &str| env.get(key).map(String::as_str);
+        // Select a complete pair and its own optional token, never individual aliases.
+        let (ak, sk, token) = match (get(ENV_ACCESS_KEY_ID), get(ENV_SECRET_ACCESS_KEY)) {
+            (Some(ak), Some(sk)) => (ak, sk, get(ENV_SESSION_TOKEN)),
+            _ => {
+                let tos = |key: &str| get(key).map(str::trim).filter(|s| !s.is_empty());
+                let (Some(ak), Some(sk)) = (tos(ENV_TOS_ACCESS_KEY), tos(ENV_TOS_SECRET_KEY))
+                else {
+                    return Ok(None);
+                };
+                (ak, sk, tos(ENV_TOS_SECURITY_TOKEN))
             }
-            _ => Ok(None),
+        };
+        let mut cred = Credential::new(ak, sk);
+        if let Some(token) = token {
+            cred = cred.with_session_token(token);
         }
+        Ok(Some(cred))
     }
 }
 
@@ -118,6 +126,74 @@ mod tests {
         assert_eq!(cred.secret_access_key, "test_secret_key");
         assert_eq!(cred.session_token, Some("test_session_token".to_string()));
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn tos_sdk_variables_work_through_the_environment_slot() -> Result<()> {
+        let ctx = Context::new().with_env(StaticEnv {
+            home_dir: None,
+            envs: HashMap::from([
+                ("TOS_ACCESS_KEY".into(), " tos-id ".into()),
+                ("TOS_SECRET_KEY".into(), "tos-secret".into()),
+                ("TOS_SECURITY_TOKEN".into(), "tos-token".into()),
+            ]),
+        });
+        let cred = crate::DefaultCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?
+            .expect("the TOS SDK key pair should be recognized");
+        assert_eq!(cred.access_key_id, "tos-id");
+        assert_eq!(cred.secret_access_key, "tos-secret");
+        assert_eq!(cred.session_token.as_deref(), Some("tos-token"));
+
+        let disabled = crate::DefaultCredentialProvider::builder().no_env().build();
+        assert!(disabled.provide_credential(&ctx).await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn environment_credentials_never_mix_variable_sets() -> Result<()> {
+        async fn load(vars: &[(&str, &str)]) -> Result<Option<Credential>> {
+            let ctx = Context::new().with_env(StaticEnv {
+                home_dir: None,
+                envs: vars.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+            });
+            EnvCredentialProvider::new().provide_credential(&ctx).await
+        }
+
+        let mixed = [
+            (ENV_ACCESS_KEY_ID, "primary-id"),
+            ("TOS_SECRET_KEY", "tos-secret"),
+        ];
+        assert!(load(&mixed).await?.is_none());
+        let blank = [("TOS_ACCESS_KEY", "  "), ("TOS_SECRET_KEY", "tos-secret")];
+        assert!(load(&blank).await?.is_none());
+
+        let fallback = load(&[
+            (ENV_ACCESS_KEY_ID, "primary-id"),
+            (ENV_SESSION_TOKEN, "primary-token"),
+            ("TOS_ACCESS_KEY", "tos-id"),
+            ("TOS_SECRET_KEY", "tos-secret"),
+        ])
+        .await?
+        .unwrap();
+        assert_eq!(fallback.access_key_id, "tos-id");
+        assert_eq!(fallback.secret_access_key, "tos-secret");
+        assert!(fallback.session_token.is_none());
+
+        let primary = load(&[
+            (ENV_ACCESS_KEY_ID, "primary-id"),
+            (ENV_SECRET_ACCESS_KEY, "primary-secret"),
+            ("TOS_ACCESS_KEY", "tos-id"),
+            ("TOS_SECRET_KEY", "tos-secret"),
+            ("TOS_SECURITY_TOKEN", "tos-token"),
+        ])
+        .await?
+        .unwrap();
+        assert_eq!(primary.access_key_id, "primary-id");
+        assert_eq!(primary.secret_access_key, "primary-secret");
+        assert!(primary.session_token.is_none());
         Ok(())
     }
 
