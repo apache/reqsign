@@ -15,16 +15,18 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::ini::Ini;
 use crate::Credential;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::constants::{ALIBABA_CLOUD_CREDENTIALS_FILE, ALIBABA_CLOUD_PROFILE};
-#[cfg(not(target_arch = "wasm32"))]
-use ini::Ini;
 #[cfg(not(target_arch = "wasm32"))]
 use log::debug;
 use reqsign_core::{Context, ProvideCredential, Result};
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_core::{Error, ErrorKind};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
 
 /// CredentialsFileCredentialProvider loads credentials from Alibaba Cloud shared credential files.
 ///
@@ -95,11 +97,11 @@ impl CredentialsFileCredentialProvider {
             }
         };
 
-        let conf = Ini::load_from_str(&String::from_utf8_lossy(&content)).map_err(|e| {
+        let conf = Ini::parse(&String::from_utf8_lossy(&content)).map_err(|e| {
             Error::config_invalid("failed to parse Alibaba shared credentials file").with_source(e)
         })?;
 
-        let props = match conf.section(Some(profile)) {
+        let props = match conf.section(profile) {
             Some(props) => props,
             None => {
                 debug!("profile {profile} not found in shared credentials file");
@@ -107,12 +109,12 @@ impl CredentialsFileCredentialProvider {
             }
         };
 
-        if !is_enabled(props.get("enable")) {
+        if !is_enabled(props.get("enable").map(String::as_str)) {
             debug!("profile {profile} is disabled in shared credentials file");
             return Ok(None);
         }
 
-        match props.get("type") {
+        match props.get("type").map(String::as_str) {
             Some(mode) if !is_supported_credentials_mode(mode) => {
                 debug!("shared credentials profile {profile} uses unsupported type {mode}");
                 Ok(None)
@@ -181,18 +183,18 @@ fn is_supported_credentials_mode(mode: &str) -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn parse_static_credential(props: &ini::Properties) -> Result<Option<Credential>> {
+fn parse_static_credential(props: &BTreeMap<String, String>) -> Result<Option<Credential>> {
     let access_key_id = props.get("access_key_id");
     let access_key_secret = props.get("access_key_secret");
 
     match (access_key_id, access_key_secret) {
         (Some(ak), Some(sk)) => Ok(Some(Credential {
-            access_key_id: ak.to_string(),
-            access_key_secret: sk.to_string(),
+            access_key_id: ak.clone(),
+            access_key_secret: sk.clone(),
             security_token: props
                 .get("security_token")
                 .or_else(|| props.get("sts_token"))
-                .map(ToString::to_string),
+                .cloned(),
             expires_in: None,
         })),
         _ => Ok(None),

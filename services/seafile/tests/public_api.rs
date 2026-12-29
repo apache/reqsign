@@ -324,7 +324,7 @@ async fn account_exchange_rejects_invalid_servers_before_io() {
 async fn default_provider_reads_the_seaf_cli_account_token() -> Result<()> {
     let files = MockFileRead::with_file(
         "/home/seafile/.seafile.conf",
-        "[account]\nserver = https://files.example.com\nuser = user@example.com\ntoken = cli-token\n",
+        "[account]\nserver : https://files.example.com\nuser = user@example.com\ntoken : cli-token==\n",
     );
     let http = MockHttpSend::default();
     let signer = Signer::new(
@@ -336,7 +336,7 @@ async fn default_provider_reads_the_seaf_cli_account_token() -> Result<()> {
 
     signer.sign(&mut parts, None).await?;
 
-    assert_eq!(parts.headers[header::AUTHORIZATION], "Token cli-token");
+    assert_eq!(parts.headers[header::AUTHORIZATION], "Token cli-token==");
     assert!(http.requests().is_empty());
 
     Ok(())
@@ -418,6 +418,30 @@ async fn config_file_rejects_ambiguous_server_paths_and_duplicate_account_fields
         assert!(!debug.contains("first-token"));
         assert!(!debug.contains("second-token"));
         assert!(!debug.contains("duplicate-"));
+    }
+}
+
+#[tokio::test]
+async fn mixed_separators_still_reject_duplicate_accounts_and_keys() {
+    for (entry, reason) in [
+        (
+            "[account]\ntoken: second-token==",
+            "repeats the [account] section",
+        ),
+        ("Token: second-token==", "repeats [account] token"),
+    ] {
+        let content = format!("[account]\ntoken = first-token\n{entry}\n");
+        let files = MockFileRead::with_file("/home/seafile/.seafile.conf", content);
+        let ctx = context("/home/seafile", MockHttpSend::default(), files);
+        let error = ConfigFileCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+        assert!(error.to_string().contains(reason));
+        let debug = format!("{error:?}");
+        assert!(!debug.contains("first-token"));
+        assert!(!debug.contains("second-token"));
     }
 }
 

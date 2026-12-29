@@ -150,6 +150,16 @@ async fn named_profile_inherits_each_missing_field() {
 }
 
 #[tokio::test]
+async fn first_profile_and_first_key_determine_overrides() {
+    let config =
+        defaults() + "[ADMIN]\nuser: first\nuser = second\n[ADMIN]\nkey_file = /later.pem\n";
+    let (ctx, _) = context(&config, Some("ADMIN"));
+    let mut expected = DEFAULT_VALUES;
+    expected[1] = "first";
+    assert_eq!(values(&load(&ctx).await), expected);
+}
+
+#[tokio::test]
 async fn empty_named_profile_inherits_all_defaults() {
     let (ctx, _) = context(&(defaults() + "[ADMIN]\n"), Some("ADMIN"));
     assert_eq!(values(&load(&ctx).await), DEFAULT_VALUES);

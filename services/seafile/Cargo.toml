@@ -32,7 +32,6 @@ form_urlencoded = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
 reqsign-core = { workspace = true }
-rust-ini = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 

@@ -39,6 +39,9 @@ pub use ecs_ram_role::EcsRamRoleCredentialProvider;
 mod env;
 pub use env::EnvCredentialProvider;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod ini;
+
 mod oss_profile;
 pub use oss_profile::OssProfileCredentialProvider;
 

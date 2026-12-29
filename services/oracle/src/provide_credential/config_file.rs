@@ -80,18 +80,10 @@ impl ProvideCredential for ConfigFileCredentialProvider {
             .unwrap_or(ORACLE_DEFAULT_PROFILE);
 
         // OCI paths are literal, including Windows backslashes and embedded quotes.
-        let ini = ini::Ini::load_from_str_opt(
-            &content,
-            ini::ParseOption {
-                enabled_escape: false,
-                enabled_quote: false,
-                ..Default::default()
-            },
-        )
-        .map_err(|e| {
+        let ini = crate::ini::Ini::parse(&content).map_err(|e| {
             reqsign_core::Error::config_invalid(format!("Failed to parse config file: {e}"))
         })?;
-        let section = match ini.section(Some(profile)) {
+        let section = match ini.section(profile) {
             Some(section) => section,
             None => {
                 debug!("Profile {profile} not found in config file");
@@ -100,11 +92,12 @@ impl ProvideCredential for ConfigFileCredentialProvider {
         };
 
         // Only absent fields inherit; a missing selected profile must not load defaults.
-        let defaults = ini.section(Some(ORACLE_DEFAULT_PROFILE));
+        let defaults = ini.section(ORACLE_DEFAULT_PROFILE);
         let value = |key: &str| {
             section
                 .get(key)
-                .or_else(|| defaults.and_then(|defaults| defaults.get(key)))
+                .map(String::as_str)
+                .or_else(|| defaults.and_then(|defaults| defaults.get(key).map(String::as_str)))
         };
         match (
             value("tenancy"),
