@@ -22,6 +22,7 @@ use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, ProvideCredential, Result};
 use serde::Deserialize;
 use serde_json::json;
+use std::fmt::{Debug, Formatter};
 
 /// Cognito Identity Credentials Provider
 ///
@@ -47,12 +48,27 @@ use serde_json::json;
 ///     .with_identity_pool_id("us-east-1:12345678-1234-1234-1234-123456789012")
 ///     .with_region("us-east-1");
 /// ```
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct CognitoIdentityCredentialProvider {
     identity_pool_id: Option<String>,
     region: Option<String>,
     identity_id: Option<String>,
     logins: Option<std::collections::HashMap<String, String>>,
+}
+
+impl Debug for CognitoIdentityCredentialProvider {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CognitoIdentityCredentialProvider")
+            .field("identity_pool_id", &self.identity_pool_id)
+            .field("region", &self.region)
+            .field("identity_id", &self.identity_id)
+            // The keys name the login providers, the values are their tokens.
+            .field(
+                "logins",
+                &self.logins.as_ref().map(|l| l.keys().collect::<Vec<_>>()),
+            )
+            .finish()
+    }
 }
 
 impl Default for CognitoIdentityCredentialProvider {
@@ -341,5 +357,20 @@ mod tests {
 
         let fractional = serde_json::from_str("1786124131.5").unwrap();
         assert!(parse_expiration(&fractional).is_err());
+    }
+
+    #[test]
+    fn debug_redacts_login_tokens() {
+        let provider = CognitoIdentityCredentialProvider::new()
+            .with_region("us-east-1")
+            .with_logins(std::collections::HashMap::from([(
+                "accounts.google.com".to_string(),
+                "test_login_token".to_string(),
+            )]));
+        assert_eq!(
+            format!("{provider:?}"),
+            "CognitoIdentityCredentialProvider { identity_pool_id: None, \
+             region: Some(\"us-east-1\"), identity_id: None, logins: Some([\"accounts.google.com\"]) }"
+        );
     }
 }

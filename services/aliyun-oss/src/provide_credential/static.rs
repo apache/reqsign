@@ -24,24 +24,24 @@ use reqsign_core::{Context, ProvideCredential, Result};
 /// directly and want to use them without any dynamic loading.
 #[derive(Debug, Clone)]
 pub struct StaticCredentialProvider {
-    access_key_id: String,
-    access_key_secret: String,
-    security_token: Option<String>,
+    credential: Credential,
 }
 
 impl StaticCredentialProvider {
     /// Create a new StaticCredentialProvider with access key ID and access key secret.
     pub fn new(access_key_id: &str, access_key_secret: &str) -> Self {
         Self {
-            access_key_id: access_key_id.to_string(),
-            access_key_secret: access_key_secret.to_string(),
-            security_token: None,
+            credential: Credential {
+                access_key_id: access_key_id.to_string(),
+                access_key_secret: access_key_secret.to_string(),
+                ..Default::default()
+            },
         }
     }
 
     /// Set the security token.
     pub fn with_security_token(mut self, token: &str) -> Self {
-        self.security_token = Some(token.to_string());
+        self.credential.security_token = Some(token.to_string());
         self
     }
 }
@@ -49,12 +49,7 @@ impl ProvideCredential for StaticCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, _: &Context) -> Result<Option<Self::Credential>> {
-        Ok(Some(Credential {
-            access_key_id: self.access_key_id.clone(),
-            access_key_secret: self.access_key_secret.clone(),
-            security_token: self.security_token.clone(),
-            expires_in: None,
-        }))
+        Ok(Some(self.credential.clone()))
     }
 }
 
@@ -92,5 +87,16 @@ mod tests {
         assert_eq!(cred.security_token, Some("test_security_token".to_string()));
 
         Ok(())
+    }
+
+    #[test]
+    fn debug_redacts_static_credentials() {
+        let provider = StaticCredentialProvider::new("test_access_key", "test_secret_key")
+            .with_security_token("test_security_token");
+        for rendered in [format!("{provider:?}"), format!("{provider:#?}")] {
+            for secret in ["test_access_key", "test_secret_key", "test_security_token"] {
+                assert!(!rendered.contains(secret), "{rendered}");
+            }
+        }
     }
 }
