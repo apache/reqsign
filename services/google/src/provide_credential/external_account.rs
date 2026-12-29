@@ -2437,6 +2437,7 @@ mod tests {
             .await
             .expect_err("pending executable without configured sleep must fail");
         assert_eq!(err.kind(), reqsign_core::ErrorKind::Unexpected);
+        assert!(err.to_string().contains("no sleeper configured"), "{err}");
     }
 
     #[tokio::test]

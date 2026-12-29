@@ -143,6 +143,26 @@ sets `userProject` in the STS `options` field. The workforce principal needs
 external-account files, which select the STS endpoint and subject token source.
 [Google's workforce token exchange guide](https://cloud.google.com/iam/docs/workforce-obtaining-short-lived-credentials)
 
+### Executable external accounts
+
+For a trusted `external_account` file with `credential_source.executable`, set
+`GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES=1`. A valid, unexpired `output_file`
+cache hit skips both the command and its timer. Otherwise, Reqsign uses
+`CommandExecute` to run the command and polls `Sleep` if the command is pending.
+A timeout or cancellation stops waiting but does not guarantee that the child
+process terminates.
+
+When upgrading from `reqsign-google` 5.0.0, add
+`.with_sleep(reqsign_sleep_tokio::TokioSleep)` to a custom Tokio context
+alongside `.with_command_execute(...)` and enable Tokio's time driver. Native
+`reqsign::default_context()` already installs both adapters.
+
+If a command is pending without a timer, `FileCredentialProvider` returns
+`Unexpected` with `no sleeper configured`. The Application Default Credentials
+(ADC) chain continues after this error and may select a different
+identity, such as the VM's service account. Use `FileCredentialProvider`
+directly when only the specified file may supply credentials.
+
 ## ADC service-account impersonation
 
 An `impersonated_service_account` credential file accepts `authorized_user`,
