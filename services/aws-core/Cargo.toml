@@ -36,7 +36,6 @@ http-bearer = []
 asyncband = { workspace = true }
 bytes = { workspace = true }
 form_urlencoded = { workspace = true }
-futures-util = { version = "0.3", default-features = false }
 http = { workspace = true }
 log = { workspace = true }
 percent-encoding = { workspace = true }
