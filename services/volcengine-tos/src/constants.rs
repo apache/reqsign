@@ -20,6 +20,9 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC};
 pub const ENV_ACCESS_KEY_ID: &str = "VOLCENGINE_ACCESS_KEY_ID";
 pub const ENV_SECRET_ACCESS_KEY: &str = "VOLCENGINE_SECRET_ACCESS_KEY";
 pub const ENV_SESSION_TOKEN: &str = "VOLCENGINE_SESSION_TOKEN";
+pub const ENV_TOS_ACCESS_KEY: &str = "TOS_ACCESS_KEY";
+pub const ENV_TOS_SECRET_KEY: &str = "TOS_SECRET_KEY";
+pub const ENV_TOS_SECURITY_TOKEN: &str = "TOS_SECURITY_TOKEN";
 
 pub static VOLCENGINE_URI_ENCODE_SET: AsciiSet = NON_ALPHANUMERIC
     .remove(b'-')

@@ -48,8 +48,11 @@ let signer = Signer::new(
 ```
 
 Set `VOLCENGINE_ACCESS_KEY_ID` and `VOLCENGINE_SECRET_ACCESS_KEY`, and
-optionally `VOLCENGINE_SESSION_TOKEN`. Use `StaticCredentialProvider` when the
-credentials are supplied directly by an application.
+optionally `VOLCENGINE_SESSION_TOKEN`. If either key is missing, the provider
+checks the TOS SDK variables `TOS_ACCESS_KEY`, `TOS_SECRET_KEY`, and optional
+`TOS_SECURITY_TOKEN`. Keys and tokens from different sets are never combined.
+
+Use `StaticCredentialProvider` when the application supplies credentials directly.
 
 ## License
 
