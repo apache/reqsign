@@ -23,7 +23,8 @@ use reqsign_core::{Context, Error, ProvideCredential, Result};
 /// This provider looks for the following environment variables:
 /// - `AWS_ACCESS_KEY_ID`: The AWS access key ID
 /// - `AWS_SECRET_ACCESS_KEY`: The AWS secret access key
-/// - `AWS_SESSION_TOKEN`: The AWS session token (optional)
+/// - `AWS_SESSION_TOKEN`: The AWS session token (optional). If absent, a non-empty
+///   legacy `AWS_SECURITY_TOKEN` is used instead.
 /// - `AWS_CREDENTIAL_EXPIRATION`: The absolute expiration exported by the AWS CLI (optional)
 ///
 /// With both keys present, a non-empty expiration must be an ISO 8601 timestamp
@@ -61,7 +62,10 @@ impl ProvideCredential for EnvCredentialProvider {
         Ok(Some(Credential {
             access_key_id,
             secret_access_key,
-            session_token: envs.remove(AWS_SESSION_TOKEN),
+            session_token: envs.remove(AWS_SESSION_TOKEN).or_else(|| {
+                envs.remove(AWS_SECURITY_TOKEN)
+                    .filter(|token| !token.is_empty())
+            }),
             expires_in,
         }))
     }
@@ -133,6 +137,32 @@ mod tests {
         assert_eq!(cred.session_token.as_deref(), Some("test_session_token"));
         assert_eq!(cred.expires_in, None);
         assert_eq!(load_session(Some("")).await?.expires_in, None);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn legacy_security_token_is_a_fallback_for_session_token() -> Result<()> {
+        let provider = EnvCredentialProvider::new();
+        for (session_token, legacy_token, expected) in [
+            (None, "legacy", Some("legacy")),
+            (Some("current"), "legacy", Some("current")),
+            (None, "", None),
+        ] {
+            let mut envs = HashMap::from([
+                (AWS_ACCESS_KEY_ID.into(), "test_access_key".into()),
+                (AWS_SECRET_ACCESS_KEY.into(), "test_secret_key".into()),
+                ("AWS_SECURITY_TOKEN".into(), legacy_token.into()),
+            ]);
+            if let Some(token) = session_token {
+                envs.insert("AWS_SESSION_TOKEN".into(), token.into());
+            }
+            let ctx = Context::new().with_env(StaticEnv {
+                home_dir: None,
+                envs,
+            });
+            let cred = provider.provide_credential(&ctx).await?.unwrap();
+            assert_eq!(cred.session_token.as_deref(), expected);
+        }
         Ok(())
     }
 

@@ -28,6 +28,7 @@ pub const X_AMZ_S3_SESSION_TOKEN: &str = "x-amz-s3session-token";
 pub const AWS_ACCESS_KEY_ID: &str = "AWS_ACCESS_KEY_ID";
 pub const AWS_SECRET_ACCESS_KEY: &str = "AWS_SECRET_ACCESS_KEY";
 pub const AWS_SESSION_TOKEN: &str = "AWS_SESSION_TOKEN";
+pub const AWS_SECURITY_TOKEN: &str = "AWS_SECURITY_TOKEN";
 pub const AWS_CREDENTIAL_EXPIRATION: &str = "AWS_CREDENTIAL_EXPIRATION";
 #[cfg(not(target_arch = "wasm32"))]
 pub const AWS_PROFILE: &str = "AWS_PROFILE";
