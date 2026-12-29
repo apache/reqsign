@@ -121,7 +121,7 @@ fn parse_ini(input: &str) -> std::result::Result<Vec<IniSection>, ()> {
             continue;
         }
 
-        let Some((raw_key, raw_value)) = line.split_once('=') else {
+        let Some((raw_key, raw_value)) = line.split_once([':', '=']) else {
             return Err(());
         };
         let key = raw_key.trim();

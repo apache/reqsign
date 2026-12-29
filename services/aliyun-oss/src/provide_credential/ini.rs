@@ -16,12 +16,13 @@
 // under the License.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt;
 
 /// Parsed INI configuration for Alibaba Cloud and OSS credential files.
 #[derive(Debug, Default)]
 pub(crate) struct Ini {
-    sections: BTreeMap<Option<String>, BTreeMap<String, String>>,
+    sections: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Syntax error returned when parsing an INI credentials file.
@@ -45,8 +46,8 @@ impl std::error::Error for ParseError {}
 impl Ini {
     pub(crate) fn parse(input: &str) -> Result<Self, ParseError> {
         let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-        let mut sections: BTreeMap<Option<String>, BTreeMap<String, String>> = BTreeMap::new();
-        let mut current_section: Option<String> = None;
+        let mut ini = Self::default();
+        let mut current_section = None;
 
         for (index, raw_line) in input.lines().enumerate() {
             let line_no = index + 1;
@@ -77,15 +78,18 @@ impl Ini {
                         reason: "empty section header",
                     });
                 }
-                current_section = Some(name.to_string());
-                sections.entry(current_section.clone()).or_default();
+                // Only the first section is visible. Still validate lines in later sections.
+                current_section = match ini.sections.entry(name.to_string()) {
+                    Entry::Vacant(entry) => Some(entry.insert(BTreeMap::new())),
+                    Entry::Occupied(_) => None,
+                };
                 continue;
             }
 
-            let Some((raw_key, raw_value)) = line.split_once('=') else {
+            let Some((raw_key, raw_value)) = line.split_once([':', '=']) else {
                 return Err(ParseError {
                     line: line_no,
-                    reason: "expected key = value entry",
+                    reason: "expected key = value or key: value entry",
                 });
             };
             let key = raw_key.trim();
@@ -96,17 +100,18 @@ impl Ini {
                 });
             }
             let value = strip_matching_quotes(raw_value.trim());
-            sections
-                .entry(current_section.clone())
-                .or_default()
-                .insert(key.to_string(), value.to_string());
+            if let Some(properties) = &mut current_section {
+                properties
+                    .entry(key.to_string())
+                    .or_insert_with(|| value.to_string());
+            }
         }
 
-        Ok(Self { sections })
+        Ok(ini)
     }
 
     pub(crate) fn section(&self, name: &str) -> Option<&BTreeMap<String, String>> {
-        self.sections.get(&Some(name.to_string()))
+        self.sections.get(name)
     }
 }
 
@@ -134,7 +139,7 @@ mod tests {
             enable = true\r\n\
             access_key_id = \"ak_quoted\"\r\n\
             access_key_secret = 'sk_quoted'\r\n\
-            session_token = a=b==c\r\n";
+            session_token : a=b==c\r\n";
 
         let ini = Ini::parse(input).expect("valid ini must parse");
         let default = ini.section("default").expect("default section must exist");
@@ -154,6 +159,17 @@ mod tests {
     }
 
     #[test]
+    fn selects_the_first_section_and_first_key() {
+        let ini = Ini::parse(
+            "[oss]\naccessKeyId=first\naccessKeyId:second\n[oss]\naccessKeySecret=later\n",
+        )
+        .unwrap();
+        let oss = ini.section("oss").unwrap();
+        assert_eq!(oss["accessKeyId"], "first");
+        assert!(!oss.contains_key("accessKeySecret"));
+    }
+
+    #[test]
     fn rejects_malformed_lines_without_leaking_values() {
         for (input, expected_line) in [
             ("[default\naccess_key_secret=top-secret\n", 1),
@@ -161,6 +177,7 @@ mod tests {
             ("[]\naccess_key_secret=top-secret\n", 1),
             ("[default]\ninvalid-top-secret-line\n", 2),
             ("[default]\n=top-secret\n", 2),
+            ("[default]\n:top-secret==\n", 2),
         ] {
             let err = Ini::parse(input).expect_err("malformed ini must fail");
             assert_eq!(err.line, expected_line);

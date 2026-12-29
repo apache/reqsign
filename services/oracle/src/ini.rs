@@ -16,12 +16,13 @@
 // under the License.
 
 use std::collections::BTreeMap;
+use std::collections::btree_map::Entry;
 use std::fmt;
 
 /// Parsed OCI INI configuration with literal property values.
 #[derive(Debug, Default)]
 pub(crate) struct Ini {
-    sections: BTreeMap<Option<String>, BTreeMap<String, String>>,
+    sections: BTreeMap<String, BTreeMap<String, String>>,
 }
 
 /// Syntax error returned when parsing an OCI INI configuration file.
@@ -46,8 +47,8 @@ impl Ini {
     /// Parse an OCI INI file preserving literal backslashes and quotes in values.
     pub(crate) fn parse(input: &str) -> Result<Self, ParseError> {
         let input = input.strip_prefix('\u{feff}').unwrap_or(input);
-        let mut sections: BTreeMap<Option<String>, BTreeMap<String, String>> = BTreeMap::new();
-        let mut current_section: Option<String> = None;
+        let mut ini = Self::default();
+        let mut current_section = None;
 
         for (index, raw_line) in input.lines().enumerate() {
             let line_no = index + 1;
@@ -78,15 +79,18 @@ impl Ini {
                         reason: "empty section header",
                     });
                 }
-                current_section = Some(name.to_string());
-                sections.entry(current_section.clone()).or_default();
+                // Only the first section is visible. Still validate lines in later sections.
+                current_section = match ini.sections.entry(name.to_string()) {
+                    Entry::Vacant(entry) => Some(entry.insert(BTreeMap::new())),
+                    Entry::Occupied(_) => None,
+                };
                 continue;
             }
 
-            let Some((raw_key, raw_value)) = line.split_once('=') else {
+            let Some((raw_key, raw_value)) = line.split_once([':', '=']) else {
                 return Err(ParseError {
                     line: line_no,
-                    reason: "expected key = value entry",
+                    reason: "expected key = value or key: value entry",
                 });
             };
             let key = raw_key.trim();
@@ -97,17 +101,18 @@ impl Ini {
                 });
             }
             let value = raw_value.trim();
-            sections
-                .entry(current_section.clone())
-                .or_default()
-                .insert(key.to_string(), value.to_string());
+            if let Some(properties) = &mut current_section {
+                properties
+                    .entry(key.to_string())
+                    .or_insert_with(|| value.to_string());
+            }
         }
 
-        Ok(Self { sections })
+        Ok(ini)
     }
 
     pub(crate) fn section(&self, name: &str) -> Option<&BTreeMap<String, String>> {
-        self.sections.get(&Some(name.to_string()))
+        self.sections.get(name)
     }
 }
 
@@ -122,7 +127,7 @@ mod tests {
             ; semicolon comment\r\n\
             [DEFAULT] # inline section comment\r\n\
             user = ocid1.user\r\n\
-            key_file = C:\\new\\test\\api_key.pem\r\n\
+            key_file : C:\\new\\test\\api_key.pem\r\n\
             empty_value =\r\n\
             [ADMIN]\r\n\
             user = admin-user\r\n";
@@ -156,18 +161,6 @@ mod tests {
     }
 
     #[test]
-    fn merges_duplicate_sections_and_uses_last_key() {
-        let input = "[DEFAULT]\nuser = first\n[DEFAULT]\nuser = second\nregion = us-phoenix-1\n";
-        let ini = Ini::parse(input).expect("valid ini must parse");
-        let default = ini.section("DEFAULT").unwrap();
-        assert_eq!(default.get("user").map(String::as_str), Some("second"));
-        assert_eq!(
-            default.get("region").map(String::as_str),
-            Some("us-phoenix-1")
-        );
-    }
-
-    #[test]
     fn rejects_malformed_lines_without_leaking_values() {
         for (input, expected_line) in [
             ("[DEFAULT\nuser=secret-value\n", 1),
@@ -175,6 +168,7 @@ mod tests {
             ("[]\nuser=secret-value\n", 1),
             ("[DEFAULT]\nnot-a-key-value-secret\n", 2),
             ("[DEFAULT]\n=secret-value\n", 2),
+            ("[DEFAULT]\n:secret-value==\n", 2),
         ] {
             let err = Ini::parse(input).expect_err("malformed ini must fail");
             assert_eq!(err.line, expected_line);
