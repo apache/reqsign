@@ -15,16 +15,18 @@
 // specific language governing permissions and limitations
 // under the License.
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::ini::Ini;
 use crate::Credential;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::constants::{OSS_CREDENTIAL_PROFILES_FILE, OSS_PROFILE};
-#[cfg(not(target_arch = "wasm32"))]
-use ini::Ini;
 #[cfg(not(target_arch = "wasm32"))]
 use log::debug;
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_core::Error;
 use reqsign_core::{Context, ProvideCredential, Result};
+#[cfg(not(target_arch = "wasm32"))]
+use std::collections::BTreeMap;
 
 /// OssProfileCredentialProvider loads credentials from OSS profile files.
 ///
@@ -94,11 +96,11 @@ impl OssProfileCredentialProvider {
             }
         };
 
-        let conf = Ini::load_from_str(&String::from_utf8_lossy(&content)).map_err(|e| {
+        let conf = Ini::parse(&String::from_utf8_lossy(&content)).map_err(|e| {
             Error::config_invalid("failed to parse OSS credentials file").with_source(e)
         })?;
 
-        let props = match conf.section(Some(profile)) {
+        let props = match conf.section(profile) {
             Some(props) => props,
             None => {
                 debug!("profile {profile} not found in OSS credentials file");
@@ -147,8 +149,9 @@ impl ProvideCredential for OssProfileCredentialProvider {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn get_profile_value<'a>(props: &'a ini::Properties, keys: &[&str]) -> Option<&'a str> {
-    keys.iter().find_map(|key| props.get(key))
+fn get_profile_value<'a>(props: &'a BTreeMap<String, String>, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|key| props.get(*key).map(String::as_str))
 }
 
 #[cfg(test)]

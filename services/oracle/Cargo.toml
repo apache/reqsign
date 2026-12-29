@@ -32,7 +32,6 @@ base64 = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
 reqsign-core = { workspace = true }
-rust-ini = { workspace = true }
 
 [dev-dependencies]
 env_logger = "0.11"

@@ -85,15 +85,91 @@ impl ConfigFileCredentialProvider {
     }
 }
 
+struct IniSection {
+    name: Option<String>,
+    properties: Vec<(String, String)>,
+}
+
+fn parse_ini(input: &str) -> std::result::Result<Vec<IniSection>, ()> {
+    let input = input.strip_prefix('\u{feff}').unwrap_or(input);
+    let mut sections: Vec<IniSection> = Vec::new();
+    let mut current_index: Option<usize> = None;
+
+    for raw_line in input.lines() {
+        let line = raw_line.trim_end_matches('\r').trim();
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+
+        if let Some(rest) = line.strip_prefix('[') {
+            let Some((name, trailing)) = rest.split_once(']') else {
+                return Err(());
+            };
+            let trailing = trailing.trim();
+            if !trailing.is_empty() && !trailing.starts_with('#') && !trailing.starts_with(';') {
+                return Err(());
+            }
+            let name = name.trim();
+            if name.is_empty() {
+                return Err(());
+            }
+            sections.push(IniSection {
+                name: Some(name.to_string()),
+                properties: Vec::new(),
+            });
+            current_index = Some(sections.len() - 1);
+            continue;
+        }
+
+        let Some((raw_key, raw_value)) = line.split_once('=') else {
+            return Err(());
+        };
+        let key = raw_key.trim();
+        if key.is_empty() {
+            return Err(());
+        }
+        let value = strip_matching_quotes(raw_value.trim());
+        let index = match current_index {
+            Some(index) => index,
+            None => {
+                sections.push(IniSection {
+                    name: None,
+                    properties: Vec::new(),
+                });
+                let index = sections.len() - 1;
+                current_index = Some(index);
+                index
+            }
+        };
+        sections[index]
+            .properties
+            .push((key.to_string(), value.to_string()));
+    }
+
+    Ok(sections)
+}
+
+fn strip_matching_quotes(value: &str) -> &str {
+    if value.len() >= 2 {
+        if let Some(inner) = value.strip_prefix('"').and_then(|s| s.strip_suffix('"')) {
+            return inner;
+        }
+        if let Some(inner) = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+            return inner;
+        }
+    }
+    value
+}
+
 fn unique_property<'a>(
-    section: &'a ini::Properties,
+    section: &'a [(String, String)],
     key: &str,
     path: &str,
 ) -> Result<Option<&'a str>> {
     let mut values = section
         .iter()
         .filter(|(name, _)| name.eq_ignore_ascii_case(key))
-        .map(|(_, value)| value);
+        .map(|(_, value)| value.as_str());
     let value = values.next();
     if values.next().is_some() {
         return Err(Error::config_invalid(format!(
@@ -130,13 +206,16 @@ impl ProvideCredential for ConfigFileCredentialProvider {
             }
         };
 
-        let ini = ini::Ini::load_from_str(&content).map_err(|_| {
+        let sections = parse_ini(&content).map_err(|()| {
             Error::config_invalid(format!(
                 "failed to parse the Seafile CLI config file at {path}"
             ))
         })?;
 
-        let mut account_sections = ini.section_all(Some(CLI_CONFIG_SECTION));
+        let mut account_sections = sections
+            .iter()
+            .filter(|section| section.name.as_deref() == Some(CLI_CONFIG_SECTION))
+            .map(|section| section.properties.as_slice());
         let Some(section) = account_sections.next() else {
             debug!("Seafile CLI config file has no [account] section");
             return Ok(None);
