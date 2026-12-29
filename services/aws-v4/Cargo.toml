@@ -33,7 +33,6 @@ name = "aws"
 [dependencies]
 bytes = { workspace = true }
 http = { workspace = true }
-log = { workspace = true }
 quick-xml = { workspace = true }
 reqsign-aws-core = { workspace = true }
 reqsign-core = { workspace = true }
@@ -50,6 +49,7 @@ dotenvy = { workspace = true }
 env_logger = { workspace = true }
 form_urlencoded = { workspace = true }
 hex = { workspace = true }
+log = { workspace = true }
 percent-encoding = { workspace = true }
 pretty_assertions = { workspace = true }
 reqsign-http-send-reqwest = { workspace = true }

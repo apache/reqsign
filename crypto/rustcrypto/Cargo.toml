@@ -46,13 +46,13 @@ aes-gcm = ["dep:aes-gcm", "dep:getrandom"]
 
 [dependencies]
 hmac = "0.13"
-md-5 = { version = "0.11", optional = true }
+md-5 = { version = "0.11", default-features = false, optional = true }
 p256 = { version = "0.14.0", default-features = false, features = [
   "ecdsa",
 ], optional = true }
 reqsign-core = { workspace = true }
-sha1 = "0.11"
-sha2 = { version = "0.11", features = ["oid"] }
+sha1 = { version = "0.11", default-features = false }
+sha2 = { version = "0.11", default-features = false }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 aes-gcm = { version = "0.11", default-features = false, features = [

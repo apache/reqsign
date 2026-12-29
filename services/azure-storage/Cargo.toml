@@ -27,13 +27,11 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-anyhow = { workspace = true }
 asyncband = { workspace = true, features = ["singleflight"] }
 base64 = { workspace = true }
 bytes = { workspace = true }
 form_urlencoded = { workspace = true }
 http = { workspace = true }
-log = { workspace = true }
 percent-encoding = { workspace = true }
 reqsign-core = { workspace = true }
 serde = { workspace = true }
@@ -43,6 +41,7 @@ serde_json = { workspace = true }
 pem = { workspace = true }
 
 [dev-dependencies]
+anyhow = { workspace = true }
 asyncband = { workspace = true, features = ["semaphore"] }
 env_logger = { workspace = true }
 reqsign-command-execute-tokio = { workspace = true }
