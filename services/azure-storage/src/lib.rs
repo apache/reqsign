@@ -76,6 +76,8 @@
 //!
 //! For Shared Key, `AZURE_STORAGE_ACCOUNT` is an alias for the account name
 //! when `AZBLOB_ACCOUNT_NAME` and `AZURE_STORAGE_ACCOUNT_NAME` are unset.
+//! The Azure CLI's `AZURE_STORAGE_KEY` supplies the key when `AZBLOB_ACCOUNT_KEY`
+//! and `AZURE_STORAGE_ACCOUNT_KEY` are unset. Blank CLI keys are ignored.
 //!
 //! ```bash
 //! # For Shared Key authentication

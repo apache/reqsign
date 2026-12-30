@@ -84,8 +84,11 @@ export AZURE_STORAGE_ACCOUNT_NAME=mystorageaccount
 export AZURE_STORAGE_ACCOUNT_KEY=base64encodedkey==
 ```
 
-`AZURE_STORAGE_ACCOUNT` supplies the Shared Key account name when neither
-`AZBLOB_ACCOUNT_NAME` nor `AZURE_STORAGE_ACCOUNT_NAME` is set.
+The Azure CLI variables `AZURE_STORAGE_ACCOUNT` and `AZURE_STORAGE_KEY` also
+work for Shared Key authentication. The account name falls back to the CLI
+variable after `AZBLOB_ACCOUNT_NAME` and `AZURE_STORAGE_ACCOUNT_NAME`. The key
+falls back to a nonblank `AZURE_STORAGE_KEY` after `AZBLOB_ACCOUNT_KEY` and
+`AZURE_STORAGE_ACCOUNT_KEY`.
 
 SAS token:
 

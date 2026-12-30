@@ -23,6 +23,8 @@ use crate::credential::Credential;
 ///
 /// For Shared Key, the account name is selected from `AZBLOB_ACCOUNT_NAME`,
 /// `AZURE_STORAGE_ACCOUNT_NAME`, and `AZURE_STORAGE_ACCOUNT` in that order.
+/// The key is selected from `AZBLOB_ACCOUNT_KEY`, `AZURE_STORAGE_ACCOUNT_KEY`,
+/// then the Azure CLI's `AZURE_STORAGE_KEY` if it is nonblank.
 ///
 /// When dedicated variables provide no credential, this provider reads
 /// `AZURE_STORAGE_CONNECTION_STRING` for either `AccountName` and `AccountKey`
@@ -55,6 +57,10 @@ impl ProvideCredential for EnvCredentialProvider {
         if let Some(account_key) = envs
             .get("AZBLOB_ACCOUNT_KEY")
             .or_else(|| envs.get("AZURE_STORAGE_ACCOUNT_KEY"))
+            .or_else(|| {
+                envs.get("AZURE_STORAGE_KEY")
+                    .filter(|key| !key.trim().is_empty())
+            })
             && let Some(account_name) = account_name
         {
             return Ok(Some(Credential::with_shared_key(
@@ -177,6 +183,7 @@ mod tests {
             let envs = [
                 ("AZURE_STORAGE_ACCOUNT", "alias-account"),
                 ("AZURE_STORAGE_ACCOUNT_KEY", "example-key"),
+                ("AZURE_STORAGE_KEY", "cli-key"),
                 ("AZURE_STORAGE_SAS_TOKEN", "example-sas"),
                 ("AZURE_STORAGE_BEARER_TOKEN", "example-bearer"),
                 ("AZURE_STORAGE_CONNECTION_STRING", "malformed-setting"),
@@ -199,6 +206,41 @@ mod tests {
             assert_eq!(account_name, expected_name);
             assert_eq!(account_key, expected_key);
         }
+    }
+
+    #[tokio::test]
+    async fn azure_cli_shared_key_requires_an_account_and_a_nonblank_key() -> Result<()> {
+        let ctx = env_context(&[
+            ("AZURE_STORAGE_ACCOUNT", "cliaccount"),
+            ("AZURE_STORAGE_KEY", "YWJjZA=="),
+            ("AZURE_STORAGE_SAS_TOKEN", "example-sas"),
+        ]);
+        let Some(Credential::SharedKey {
+            account_name,
+            account_key,
+        }) = DefaultCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?
+        else {
+            panic!("expected a Shared Key credential from the Azure CLI variables");
+        };
+        assert_eq!(account_name, "cliaccount");
+        assert_eq!(account_key, "YWJjZA==");
+
+        let provider = EnvCredentialProvider::new();
+        let ctx = env_context(&[("AZURE_STORAGE_KEY", "YWJjZA==")]);
+        assert!(provider.provide_credential(&ctx).await?.is_none());
+
+        let ctx = env_context(&[
+            ("AZURE_STORAGE_ACCOUNT", "cliaccount"),
+            ("AZURE_STORAGE_KEY", "  "),
+            ("AZURE_STORAGE_SAS_TOKEN", "example-sas"),
+        ]);
+        assert!(matches!(
+            provider.provide_credential(&ctx).await?,
+            Some(Credential::SasToken { .. })
+        ));
+        Ok(())
     }
 
     #[tokio::test]
