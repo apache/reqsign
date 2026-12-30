@@ -81,18 +81,17 @@ impl SsoSession {
         // Only this session is locked across I/O. Clones share refresh state,
         // while other sessions can load or refresh their tokens independently.
         let mut state = self.token.lock().await;
-        if let Some(token) = state.as_ref() {
-            if token.is_valid_at(now()) {
-                return Ok(token.access_token.clone());
-            }
+        if let Some(token) = state.as_ref()
+            && token.is_valid_at(now())
+        {
+            return Ok(token.access_token.clone());
         }
-        if let Some(disk) = SessionToken::read(ctx, &self.key.path).await? {
-            if state
+        if let Some(disk) = SessionToken::read(ctx, &self.key.path).await?
+            && state
                 .as_ref()
                 .is_none_or(|current| disk.expires_at > current.expires_at)
-            {
-                *state = Some(disk);
-            }
+        {
+            *state = Some(disk);
         }
         let token = state
             .as_mut()

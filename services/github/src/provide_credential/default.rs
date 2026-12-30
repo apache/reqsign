@@ -124,15 +124,15 @@ impl ProvideCredential for DefaultCredentialProvider {
                 gh_cli,
                 anonymous,
             } => {
-                if let Some(provider) = env {
-                    if let Some(credential) = provider.provide_credential(ctx).await? {
-                        return Ok(Some(credential));
-                    }
+                if let Some(provider) = env
+                    && let Some(credential) = provider.provide_credential(ctx).await?
+                {
+                    return Ok(Some(credential));
                 }
-                if let Some(provider) = gh_cli {
-                    if let Some(credential) = provider.provide_credential(ctx).await? {
-                        return Ok(Some(credential));
-                    }
+                if let Some(provider) = gh_cli
+                    && let Some(credential) = provider.provide_credential(ctx).await?
+                {
+                    return Ok(Some(credential));
                 }
                 if let Some(provider) = anonymous {
                     return provider.provide_credential(ctx).await;

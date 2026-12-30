@@ -225,28 +225,28 @@ async fn try_join3<A, B, C, E>(
     let mut out_c = None;
 
     std::future::poll_fn(|cx| {
-        if out_a.is_none() {
-            if let std::task::Poll::Ready(res) = fut_a.as_mut().poll(cx) {
-                match res {
-                    Ok(val) => out_a = Some(val),
-                    Err(err) => return std::task::Poll::Ready(Err(err)),
-                }
+        if out_a.is_none()
+            && let std::task::Poll::Ready(res) = fut_a.as_mut().poll(cx)
+        {
+            match res {
+                Ok(val) => out_a = Some(val),
+                Err(err) => return std::task::Poll::Ready(Err(err)),
             }
         }
-        if out_b.is_none() {
-            if let std::task::Poll::Ready(res) = fut_b.as_mut().poll(cx) {
-                match res {
-                    Ok(val) => out_b = Some(val),
-                    Err(err) => return std::task::Poll::Ready(Err(err)),
-                }
+        if out_b.is_none()
+            && let std::task::Poll::Ready(res) = fut_b.as_mut().poll(cx)
+        {
+            match res {
+                Ok(val) => out_b = Some(val),
+                Err(err) => return std::task::Poll::Ready(Err(err)),
             }
         }
-        if out_c.is_none() {
-            if let std::task::Poll::Ready(res) = fut_c.as_mut().poll(cx) {
-                match res {
-                    Ok(val) => out_c = Some(val),
-                    Err(err) => return std::task::Poll::Ready(Err(err)),
-                }
+        if out_c.is_none()
+            && let std::task::Poll::Ready(res) = fut_c.as_mut().poll(cx)
+        {
+            match res {
+                Ok(val) => out_c = Some(val),
+                Err(err) => return std::task::Poll::Ready(Err(err)),
             }
         }
 
