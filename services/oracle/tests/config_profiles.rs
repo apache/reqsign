@@ -197,6 +197,75 @@ async fn default_profile_is_selected_implicitly_or_explicitly() {
 }
 
 #[tokio::test]
+async fn oci_cli_selectors_use_the_config_file_slot() -> Result<()> {
+    let (ctx, files) = context(&(defaults() + "[CLI]\nuser=cli-user\n"), None);
+    let ctx = ctx.with_env(StaticEnv {
+        home_dir: None,
+        envs: HashMap::from([
+            ("OCI_CLI_CONFIG_FILE".into(), CONFIG_PATH.into()),
+            ("OCI_CLI_PROFILE".into(), "CLI".into()),
+        ]),
+    });
+    let disabled = DefaultCredentialProvider::builder()
+        .no_config_file()
+        .build();
+    assert!(disabled.provide_credential(&ctx).await?.is_none());
+    assert!(files.reads().is_empty());
+
+    let credential = DefaultCredentialProvider::new()
+        .provide_credential(&ctx)
+        .await?
+        .expect("expected the profile selected by the OCI CLI variables");
+    assert_eq!(credential.user, "cli-user");
+    assert_eq!(credential.tenancy, "default-tenancy");
+    assert_eq!(files.reads(), [CONFIG_PATH]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn oci_cli_selectors_are_independent_fallbacks() {
+    for (path_var, profile_var) in [
+        ("OCI_CONFIG_FILE", "OCI_CLI_PROFILE"),
+        ("OCI_CLI_CONFIG_FILE", "OCI_PROFILE"),
+        ("OCI_CONFIG_FILE", "OCI_PROFILE"),
+    ] {
+        let (ctx, files) = context(&(defaults() + "[ADMIN]\nuser=admin-user\n"), None);
+        let mut envs = HashMap::from([
+            ("OCI_CLI_CONFIG_FILE".into(), "/unused/config".into()),
+            ("OCI_CLI_PROFILE".into(), "DEFAULT".into()),
+        ]);
+        envs.insert(path_var.into(), CONFIG_PATH.into());
+        envs.insert(profile_var.into(), "ADMIN".into());
+        let ctx = ctx.with_env(StaticEnv {
+            home_dir: None,
+            envs,
+        });
+        assert_eq!(load(&ctx).await.user, "admin-user");
+        assert_eq!(files.reads(), [CONFIG_PATH]);
+    }
+}
+
+#[tokio::test]
+async fn missing_selection_does_not_retry_with_oci_cli_variables() -> Result<()> {
+    for (path, profile) in [("/missing/config", "DEFAULT"), (CONFIG_PATH, "MISSING")] {
+        let (ctx, files) = context(&defaults(), None);
+        let ctx = ctx.with_env(StaticEnv {
+            home_dir: None,
+            envs: HashMap::from([
+                ("OCI_CONFIG_FILE".into(), path.into()),
+                ("OCI_PROFILE".into(), profile.into()),
+                ("OCI_CLI_CONFIG_FILE".into(), CONFIG_PATH.into()),
+                ("OCI_CLI_PROFILE".into(), "DEFAULT".into()),
+            ]),
+        });
+        let provider = ConfigFileCredentialProvider::new();
+        assert!(provider.provide_credential(&ctx).await?.is_none());
+        assert_eq!(files.reads(), [path]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn missing_profile_does_not_fall_back_to_default_or_other_profiles() -> Result<()> {
     let config = defaults() + "[ADMIN]\nuser=other-user\n";
     for profile in ["MISSING", "admin", "default"] {

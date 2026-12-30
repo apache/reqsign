@@ -4,7 +4,10 @@ Oracle Cloud Infrastructure request signing implementation for reqsign.
 
 The default credential provider checks OCI environment variables and then the
 OCI configuration file at `~/.oci/config`. The config path and profile can be
-selected with `OCI_CONFIG_FILE` and `OCI_PROFILE`.
+selected with `OCI_CONFIG_FILE` and `OCI_PROFILE`. If either is unset, the file
+provider checks the corresponding OCI CLI variable: `OCI_CLI_CONFIG_FILE` for
+the path or `OCI_CLI_PROFILE` for the profile. The defaults are `~/.oci/config`
+and `DEFAULT`, respectively.
 
 > Signing needs a `CryptoProvider` resolved through the `Context`: bind one with
 > `Context::with_crypto`, install a process-wide default, or use a facade

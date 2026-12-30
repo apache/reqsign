@@ -28,3 +28,5 @@ pub const ORACLE_KEY_FILE: &str = "OCI_KEY_FILE";
 pub const ORACLE_FINGERPRINT: &str = "OCI_FINGERPRINT";
 pub const ORACLE_CONFIG_FILE: &str = "OCI_CONFIG_FILE";
 pub const ORACLE_PROFILE: &str = "OCI_PROFILE";
+pub const ORACLE_CLI_CONFIG_FILE: &str = "OCI_CLI_CONFIG_FILE";
+pub const ORACLE_CLI_PROFILE: &str = "OCI_CLI_PROFILE";

@@ -17,7 +17,8 @@
 
 use crate::Credential;
 use crate::constants::{
-    ORACLE_CONFIG_FILE, ORACLE_CONFIG_PATH, ORACLE_DEFAULT_PROFILE, ORACLE_PROFILE,
+    ORACLE_CLI_CONFIG_FILE, ORACLE_CLI_PROFILE, ORACLE_CONFIG_FILE, ORACLE_CONFIG_PATH,
+    ORACLE_DEFAULT_PROFILE, ORACLE_PROFILE,
 };
 use log::debug;
 use reqsign_core::time::Timestamp;
@@ -26,10 +27,11 @@ use std::time::Duration;
 
 /// ConfigFileCredentialProvider loads credentials from Oracle config file (~/.oci/config).
 ///
-/// This provider reads credentials from the Oracle config file, typically located at `~/.oci/config`.
-/// The config file path and profile name can be overridden using environment variables:
-/// - `OCI_CONFIG_FILE`: Override the config file path
-/// - `OCI_PROFILE`: Override the profile name (default is "DEFAULT")
+/// The config file path and profile are selected independently, in order:
+/// - Path: `OCI_CONFIG_FILE`, then `OCI_CLI_CONFIG_FILE`, then `~/.oci/config`.
+/// - Profile: `OCI_PROFILE`, then `OCI_CLI_PROFILE`, then `DEFAULT`.
+///
+/// A missing file or profile does not trigger a retry with another selector.
 ///
 /// An existing named profile inherits missing credential fields from `[DEFAULT]`.
 /// Explicit values, including empty strings, take precedence over defaults. A missing
@@ -56,7 +58,8 @@ impl ProvideCredential for ConfigFileCredentialProvider {
         // Determine config file path from env or use default
         let config_file = envs
             .get(ORACLE_CONFIG_FILE)
-            .map(|s| s.as_str())
+            .or_else(|| envs.get(ORACLE_CLI_CONFIG_FILE))
+            .map(String::as_str)
             .unwrap_or(ORACLE_CONFIG_PATH);
 
         // Expand home directory if needed
@@ -76,7 +79,8 @@ impl ProvideCredential for ConfigFileCredentialProvider {
         // Determine profile from env or use default
         let profile = envs
             .get(ORACLE_PROFILE)
-            .map(|s| s.as_str())
+            .or_else(|| envs.get(ORACLE_CLI_PROFILE))
+            .map(String::as_str)
             .unwrap_or(ORACLE_DEFAULT_PROFILE);
 
         // OCI paths are literal, including Windows backslashes and embedded quotes.
