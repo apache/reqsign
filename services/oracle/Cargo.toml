@@ -27,7 +27,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-base64 = { workspace = true }
+bases = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
 reqsign-core = { workspace = true }

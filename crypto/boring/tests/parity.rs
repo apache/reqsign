@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use bases::Base16Lower;
 use boring::hash::MessageDigest;
 use boring::pkey::PKey;
 use boring::rsa::Padding;
@@ -120,7 +121,7 @@ fn md5_and_hmac_sha512_match_published_vectors() {
         );
     } else {
         assert_eq!(
-            hex::encode(provider.md5(b"abc").expect("BoringSSL MD5 must succeed")),
+            Base16Lower::encode(&provider.md5(b"abc").expect("BoringSSL MD5 must succeed")),
             "900150983cd24fb0d6963f7d28e17f72"
         );
         assert_eq!(
@@ -132,8 +133,8 @@ fn md5_and_hmac_sha512_match_published_vectors() {
     }
 
     assert_eq!(
-        hex::encode(
-            provider
+        Base16Lower::encode(
+            &provider
                 .hmac_sha512(b"Jefe", b"what do ya want for nothing?")
                 .expect("BoringSSL HMAC-SHA512 must succeed")
         ),
@@ -258,8 +259,9 @@ fn invalid_key_material_maps_to_credential_invalid() {
         );
     }
 
-    let order = hex::decode("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
-        .expect("P-256 order must decode");
+    let order =
+        Base16Lower::decode("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+            .expect("P-256 order must decode");
     let mut order_bytes = [0u8; 32];
     order_bytes.copy_from_slice(&order);
     for scalar in [[0u8; 32], order_bytes, [0xffu8; 32]] {
@@ -334,7 +336,7 @@ async fn aws_sigv4_end_to_end_matches_an_independent_hmac_implementation() {
     let scope = format!("{}/{}/{}/aws4_request", &date[..8], "test-region", "s3");
     let string_to_sign = format!(
         "AWS4-HMAC-SHA256\n{date}\n{scope}\n{}",
-        hex::encode(Sha256::digest(canonical_request.as_bytes()))
+        Base16Lower::encode(&Sha256::digest(canonical_request.as_bytes()))
     );
     let date_key = hmac_sha256(
         format!("AWS4{}", credential.secret_access_key).as_bytes(),
@@ -343,7 +345,7 @@ async fn aws_sigv4_end_to_end_matches_an_independent_hmac_implementation() {
     let region_key = hmac_sha256(&date_key, b"test-region");
     let service_key = hmac_sha256(&region_key, b"s3");
     let signing_key = hmac_sha256(&service_key, b"aws4_request");
-    let signature = hex::encode(hmac_sha256(&signing_key, string_to_sign.as_bytes()));
+    let signature = Base16Lower::encode(&hmac_sha256(&signing_key, string_to_sign.as_bytes()));
 
     let authorization = parts.headers[http::header::AUTHORIZATION]
         .to_str()

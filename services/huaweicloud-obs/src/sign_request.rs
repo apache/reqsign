@@ -201,12 +201,12 @@ fn presign_expiration(now: Timestamp, expires: Duration) -> Result<Timestamp> {
         ));
     }
 
-    if let Some(bound) = twenty_year_bound(signing_time)? {
-        if encoded_expiration >= bound {
-            return Err(reqsign_core::Error::request_invalid(
-                "OBS signature expiration must be less than 20 UTC calendar years after the signing time",
-            ));
-        }
+    if let Some(bound) = twenty_year_bound(signing_time)?
+        && encoded_expiration >= bound
+    {
+        return Err(reqsign_core::Error::request_invalid(
+            "OBS signature expiration must be less than 20 UTC calendar years after the signing time",
+        ));
     }
 
     Ok(expiration)

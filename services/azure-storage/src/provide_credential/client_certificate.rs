@@ -23,8 +23,7 @@ use crate::provide_credential::entra::{
     EntraTokenResponse, client_credentials_scope, parse_token_response, token_endpoint,
     token_request_error,
 };
-use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use bases::{Base64, Base64UrlUnpadded};
 use reqsign_core::crypto::CryptoProvider;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, ProvideCredential, hash};
@@ -218,12 +217,14 @@ impl ClientCertificateCredentialProvider {
         claims: &ClientAssertionClaims,
         private_key_pem: &[u8],
     ) -> Result<String, reqsign_core::Error> {
-        let encoded_header = URL_SAFE_NO_PAD.encode(serde_json::to_vec(header).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to serialize JWT JSON").with_source(e)
-        })?);
-        let encoded_claims = URL_SAFE_NO_PAD.encode(serde_json::to_vec(claims).map_err(|e| {
-            reqsign_core::Error::unexpected("failed to serialize JWT JSON").with_source(e)
-        })?);
+        let encoded_header =
+            Base64UrlUnpadded::encode(&serde_json::to_vec(header).map_err(|e| {
+                reqsign_core::Error::unexpected("failed to serialize JWT JSON").with_source(e)
+            })?);
+        let encoded_claims =
+            Base64UrlUnpadded::encode(&serde_json::to_vec(claims).map_err(|e| {
+                reqsign_core::Error::unexpected("failed to serialize JWT JSON").with_source(e)
+            })?);
         let signing_input = format!("{encoded_header}.{encoded_claims}");
         let signature = match header.alg {
             ClientAssertionAlgorithm::Ps256 => {
@@ -236,7 +237,7 @@ impl ClientCertificateCredentialProvider {
 
         Ok(format!(
             "{signing_input}.{}",
-            URL_SAFE_NO_PAD.encode(signature)
+            Base64UrlUnpadded::encode(&signature)
         ))
     }
 
@@ -268,10 +269,16 @@ impl ClientCertificateCredentialProvider {
         let (x5t, x5t_s256) = match self.assertion_algorithm {
             ClientAssertionAlgorithm::Ps256 => (
                 None,
-                Some(URL_SAFE_NO_PAD.encode(hash::sha256(provider, &certificate.leaf_der)?)),
+                Some(Base64UrlUnpadded::encode(&hash::sha256(
+                    provider,
+                    &certificate.leaf_der,
+                )?)),
             ),
             ClientAssertionAlgorithm::Rs256 => (
-                Some(URL_SAFE_NO_PAD.encode(hash::sha1(provider, &certificate.leaf_der)?)),
+                Some(Base64UrlUnpadded::encode(&hash::sha1(
+                    provider,
+                    &certificate.leaf_der,
+                )?)),
                 None,
             ),
         };
@@ -283,7 +290,7 @@ impl ClientCertificateCredentialProvider {
             x5c: send_certificate_chain.then(|| {
                 std::iter::once(&certificate.leaf_der)
                     .chain(&certificate.issuer_chain_der)
-                    .map(|der| STANDARD.encode(der))
+                    .map(|der| Base64::encode(der))
                     .collect()
             }),
         };
@@ -488,16 +495,12 @@ mod tests {
             let encoded_header = segments.next().expect("JWS must have a header");
             let encoded_claims = segments.next().expect("JWS must have claims");
             let header: Value = serde_json::from_slice(
-                &URL_SAFE_NO_PAD
-                    .decode(encoded_header)
-                    .expect("JWS header must decode"),
+                &Base64UrlUnpadded::decode(encoded_header).expect("JWS header must decode"),
             )
             .expect("JWS header must be JSON");
             assert_eq!(header, self.expected_header);
             let claims: Value = serde_json::from_slice(
-                &URL_SAFE_NO_PAD
-                    .decode(encoded_claims)
-                    .expect("JWS claims must decode"),
+                &Base64UrlUnpadded::decode(encoded_claims).expect("JWS claims must decode"),
             )
             .expect("JWS claims must be JSON");
             assert_eq!(claims["aud"], self.expected_uri);
@@ -763,18 +766,14 @@ mod tests {
             assert!(parts.iter().all(|part| !part.contains('=')));
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(
-                    &URL_SAFE_NO_PAD
-                        .decode(parts[0])
-                        .expect("header must decode")
+                    &Base64UrlUnpadded::decode(parts[0]).expect("header must decode")
                 )
                 .expect("header must be JSON"),
                 serde_json::json!({"alg": "RS256", "typ": "JWT", "x5t": thumbprint})
             );
             assert_eq!(
                 serde_json::from_slice::<serde_json::Value>(
-                    &URL_SAFE_NO_PAD
-                        .decode(parts[1])
-                        .expect("claims must decode")
+                    &Base64UrlUnpadded::decode(parts[1]).expect("claims must decode")
                 )
                 .expect("claims must be JSON"),
                 serde_json::json!({

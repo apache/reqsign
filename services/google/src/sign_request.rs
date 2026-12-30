@@ -16,6 +16,7 @@
 // under the License.
 
 use asyncband::mutex::Mutex;
+use bases::Base16Lower;
 use http::{HeaderMap, HeaderValue, Uri, header};
 use log::debug;
 use percent_encoding::{percent_decode_str, utf8_percent_encode};
@@ -641,7 +642,7 @@ impl RequestSigner {
     ) -> Result<String> {
         let signature = provider.rsa_pkcs1v15_sha256_sign(private_key_pem.as_bytes(), payload)?;
 
-        Ok(hex::encode(signature))
+        Ok(Base16Lower::encode(&signature))
     }
 
     fn build_signed_query_with_service_account(
@@ -749,7 +750,7 @@ impl RequestSigner {
         let signed = reqsign_core::hash::base64_decode(&sign_resp.signed_blob)
             .map_err(|_| Error::unexpected("signBlob response contains an invalid signature"))?;
 
-        Ok(hex::encode(signed))
+        Ok(Base16Lower::encode(&signed))
     }
 
     async fn build_signed_query_via_iamcredentials(
@@ -1270,7 +1271,7 @@ mod tests {
                     service_account.private_key().as_bytes(),
                     expected.as_bytes(),
                 )?;
-                assert_eq!(signature, hex::encode(expected_signature));
+                assert_eq!(signature, Base16Lower::encode(&expected_signature));
                 assert!(mock_http.take_string_to_sign().is_none());
             } else {
                 assert_eq!(
@@ -1377,7 +1378,7 @@ mod tests {
                 );
                 let signature = if let Some(key) = key {
                     assert!(http.take_string_to_sign().is_none());
-                    hex::encode(ctx.crypto_provider()?.rsa_pkcs1v15_sha256_sign(
+                    Base16Lower::encode(&ctx.crypto_provider()?.rsa_pkcs1v15_sha256_sign(
                         key.private_key().as_bytes(),
                         expected.as_bytes(),
                     )?)

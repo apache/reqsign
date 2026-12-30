@@ -17,8 +17,7 @@
 
 //! Private RS256 JWS formatting for Google service-account exchanges.
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bases::Base64UrlUnpadded;
 use reqsign_core::crypto::CryptoProvider;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, Result};
@@ -123,7 +122,7 @@ where
 
     Ok(format!(
         "{signing_input}.{}",
-        URL_SAFE_NO_PAD.encode(signature)
+        Base64UrlUnpadded::encode(&signature)
     ))
 }
 
@@ -133,13 +132,12 @@ where
 {
     let json = serde_json::to_vec(value)
         .map_err(|e| Error::unexpected("failed to serialize JWT JSON").with_source(e))?;
-    Ok(URL_SAFE_NO_PAD.encode(json))
+    Ok(Base64UrlUnpadded::encode(&json))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use reqsign_core::ErrorKind;
     use reqsign_crypto_rustcrypto::RustCryptoProvider;
     use serde::Serialize;
@@ -167,9 +165,7 @@ mod tests {
 
     fn decode_json(segment: &str) -> serde_json::Value {
         serde_json::from_slice(
-            &URL_SAFE_NO_PAD
-                .decode(segment)
-                .expect("JWS segment must decode"),
+            &Base64UrlUnpadded::decode(segment).expect("JWS segment must decode"),
         )
         .expect("JWS segment must be JSON")
     }

@@ -55,13 +55,12 @@ impl ProvideCredential for EnvCredentialProvider {
         if let Some(account_key) = envs
             .get("AZBLOB_ACCOUNT_KEY")
             .or_else(|| envs.get("AZURE_STORAGE_ACCOUNT_KEY"))
+            && let Some(account_name) = account_name
         {
-            if let Some(account_name) = account_name {
-                return Ok(Some(Credential::with_shared_key(
-                    &account_name,
-                    account_key,
-                )));
-            }
+            return Ok(Some(Credential::with_shared_key(
+                &account_name,
+                account_key,
+            )));
         }
 
         // Check for SAS token

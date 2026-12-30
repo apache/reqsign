@@ -595,10 +595,10 @@ impl RequestSigner {
                 req.headers
                     .insert(X_OSS_CONTENT_SHA256, UNSIGNED_PAYLOAD.parse()?);
             }
-            if let Some(token) = &cred.security_token {
-                if req.headers.get(X_OSS_SECURITY_TOKEN).is_none() {
-                    req.headers.insert(X_OSS_SECURITY_TOKEN, token.parse()?);
-                }
+            if let Some(token) = &cred.security_token
+                && req.headers.get(X_OSS_SECURITY_TOKEN).is_none()
+            {
+                req.headers.insert(X_OSS_SECURITY_TOKEN, token.parse()?);
             }
         }
 
@@ -1021,19 +1021,17 @@ impl RequestSigner {
         // Collect x-oss-* headers
         for (name, value) in &req.headers {
             let name_str = name.as_str().to_lowercase();
-            if name_str.starts_with("x-oss-") {
-                if let Ok(value_str) = value.to_str() {
-                    oss_headers.push((name_str, value_str.to_string()));
-                }
+            if name_str.starts_with("x-oss-")
+                && let Ok(value_str) = value.to_str()
+            {
+                oss_headers.push((name_str, value_str.to_string()));
             }
         }
 
         // Header signing implicitly adds the security token header after the
         // string-to-sign is computed, so it must already participate in canonicalization.
-        if include_implicit_security_token {
-            if let Some(token) = &cred.security_token {
-                oss_headers.push(("x-oss-security-token".to_string(), token.clone()));
-            }
+        if include_implicit_security_token && let Some(token) = &cred.security_token {
+            oss_headers.push(("x-oss-security-token".to_string(), token.clone()));
         }
 
         // Sort by header name
@@ -1077,10 +1075,8 @@ impl RequestSigner {
         }
 
         // Add security token for query signing
-        if is_query_signing {
-            if let Some(token) = &cred.security_token {
-                query_pairs.push(("security-token".to_string(), token.clone()));
-            }
+        if is_query_signing && let Some(token) = &cred.security_token {
+            query_pairs.push(("security-token".to_string(), token.clone()));
         }
 
         // Sort query parameters

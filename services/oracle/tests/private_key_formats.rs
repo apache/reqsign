@@ -17,7 +17,7 @@
 
 mod common;
 
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bases::Base64;
 use http::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, DATE};
 use http::{Method, request::Parts};
 use reqsign_core::{Context, ErrorKind, FileRead, Result, SignRequest, Signer};
@@ -149,7 +149,7 @@ fn verify_authorization(
         }
     }
 
-    let signature_bytes = STANDARD.decode(authorization_param(authorization, "signature")?)?;
+    let signature_bytes = Base64::decode(authorization_param(authorization, "signature")?)?;
     let calls = provider.rsa_calls();
     assert_eq!(calls.len(), 1, "one RSA call per signed request");
     assert_eq!(calls[0].pem, pem);

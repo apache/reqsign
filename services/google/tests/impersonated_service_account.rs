@@ -20,8 +20,7 @@ mod common;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bases::Base64UrlUnpadded;
 use bytes::Bytes;
 use http::{Method, Request, Response, header};
 use reqsign_core::{
@@ -396,9 +395,7 @@ async fn exchanges_service_account_assertion_with_iam_scope() -> Result<()> {
         form["grant_type"],
         "urn:ietf:params:oauth:grant-type:jwt-bearer"
     );
-    let claims = URL_SAFE_NO_PAD
-        .decode(form["assertion"].split('.').nth(1).unwrap())
-        .unwrap();
+    let claims = Base64UrlUnpadded::decode(form["assertion"].split('.').nth(1).unwrap()).unwrap();
     let claims: Value = serde_json::from_slice(&claims).unwrap();
     assert_eq!(claims["aud"], OAUTH_URL);
     assert_eq!(claims["iss"], "source@example.test");

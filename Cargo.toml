@@ -24,7 +24,7 @@ resolver = "3"
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/apache/reqsign"
-rust-version = "1.87.0"
+rust-version = "1.88.0"
 
 [workspace.dependencies]
 # Workspace dependencies
@@ -63,14 +63,13 @@ reqsign-yandex-disk = { version = "1.0.1", path = "services/yandex-disk" }
 # Crates.io dependencies
 anyhow = "1"
 asyncband = { version = "0.8.0", features = ["mutex"] }
-base64 = { version = "0.23", default-features = false, features = ["std"] }
+bases = { version = "0.2.0", features = ["std"] }
 bytes = "1"
 criterion = { version = "0.8.1", features = ["async_tokio", "html_reports"] }
 dotenvy = "0.15"
 env_logger = "0.11"
 form_urlencoded = "1"
 futures = "0.3"
-hex = "0.4"
 http = "1"
 jiff = { version = "1.0.1", default-features = false, features = ["std", "perf-inline"] }
 log = "0.4"

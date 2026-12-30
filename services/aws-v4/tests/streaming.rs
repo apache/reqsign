@@ -369,7 +369,7 @@ fn uploads_keep_independent_chains_and_allow_retrying_a_failed_chunk() -> Result
     assert!(!debug.contains(stream.seed_signature()));
     assert!(!debug.contains(SIGNED_TRAILER_CHUNKS[2]));
     assert!(!debug.contains(&format!("{:?}", signing_key.as_ref())));
-    assert!(!debug.contains(&hex::encode(signing_key)));
+    assert!(!debug.contains(&bases::Base16Lower::encode(signing_key.as_ref())));
     Ok(())
 }
 

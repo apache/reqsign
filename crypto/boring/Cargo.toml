@@ -24,7 +24,7 @@ description = "BoringSSL backend for reqsign."
 edition = "2024"
 license = "Apache-2.0"
 repository = "https://github.com/apache/reqsign"
-rust-version = "1.87.0"
+rust-version = "1.88.0"
 
 [features]
 default = []
@@ -35,7 +35,7 @@ boring = "5.5.1"
 reqsign-core = { version = "4.1.0", path = "../../core" }
 
 [dev-dependencies]
-hex = "0.4"
+bases = { version = "0.2.0", features = ["std"] }
 hmac = "0.13"
 http = "1"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }

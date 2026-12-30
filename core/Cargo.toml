@@ -33,9 +33,8 @@ default = []
 [dependencies]
 anyhow = { workspace = true }
 asyncband = { workspace = true }
-base64 = { workspace = true }
+bases = { workspace = true }
 bytes = { workspace = true }
-hex = { workspace = true }
 http = { workspace = true }
 jiff = { workspace = true }
 log = { workspace = true }

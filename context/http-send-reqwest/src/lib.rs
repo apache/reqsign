@@ -204,10 +204,10 @@ async fn http_send_native(
         .await
         .map_err(|e| Error::unexpected("failed to send HTTP request").with_source(e))?;
 
-    if let (Some(limit), Some(content_length)) = (limit, resp.content_length()) {
-        if content_length > limit as u64 {
-            return Err(response_body_limit_error(limit));
-        }
+    if let (Some(limit), Some(content_length)) = (limit, resp.content_length())
+        && content_length > limit as u64
+    {
+        return Err(response_body_limit_error(limit));
     }
 
     collect_native_response(resp, limit).await

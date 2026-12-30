@@ -43,7 +43,7 @@ signer.sign(&mut parts, None).await?;
 - `Signer::with_context` isolates the credential cache instead of reusing the
   previous context's cached credential. `with_request_signer` and
   `with_credential_granter` keep the cache.
-- The minimum supported Rust version is 1.87.0.
+- The minimum supported Rust version is 1.88.0.
 
 ## Core Concepts
 

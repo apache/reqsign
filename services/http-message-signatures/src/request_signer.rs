@@ -329,11 +329,11 @@ fn normalize_authority(authority: &Authority, scheme: &str) -> Result<String> {
         80
     };
     let mut normalized = host.to_ascii_lowercase();
-    if let Some(port) = port {
-        if port != default_port {
-            normalized.push(':');
-            normalized.push_str(&port.to_string());
-        }
+    if let Some(port) = port
+        && port != default_port
+    {
+        normalized.push(':');
+        normalized.push_str(&port.to_string());
     }
 
     Ok(normalized)

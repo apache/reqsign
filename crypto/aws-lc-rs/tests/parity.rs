@@ -133,11 +133,12 @@ fn p256_validates_scalar_bounds_and_signs_in_der() -> Result<()> {
     let provider = AwsLcCryptoProvider::new();
     let mut one = [0; 32];
     one[31] = 1;
-    let order: [u8; 32] =
-        hex::decode("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
-            .unwrap()
-            .try_into()
-            .unwrap();
+    let order: [u8; 32] = bases::Base16Lower::decode(
+        "ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551",
+    )
+    .unwrap()
+    .try_into()
+    .unwrap();
     let mut largest = order;
     largest[31] -= 1;
 
