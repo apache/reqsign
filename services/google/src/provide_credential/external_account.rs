@@ -870,12 +870,13 @@ impl ExternalAccountCredentialProvider {
             ));
         }
 
-        if let Some(expires_at) = expires_at {
-            if require_unexpired && Timestamp::now() >= expires_at {
-                return Err(reqsign_core::Error::credential_invalid(
-                    "executable response is expired",
-                ));
-            }
+        if let Some(expires_at) = expires_at
+            && require_unexpired
+            && Timestamp::now() >= expires_at
+        {
+            return Err(reqsign_core::Error::credential_invalid(
+                "executable response is expired",
+            ));
         }
 
         Ok(ExecutableSubjectToken { token, expires_at })
@@ -888,16 +889,16 @@ impl ExternalAccountCredentialProvider {
     ) -> Result<String> {
         let (command, timeout, output_file) = self.validate_executable_usage(ctx, source)?;
 
-        if let Some(path) = output_file.as_deref() {
-            if let Ok(content) = ctx.file_read(path).await {
-                debug!("loading executable credential response from output file: {path}");
-                let subject = self.parse_executable_response(ctx, &content, true, false)?;
-                if subject
-                    .expires_at
-                    .is_some_and(|expires_at| Timestamp::now() < expires_at)
-                {
-                    return Ok(subject.token);
-                }
+        if let Some(path) = output_file.as_deref()
+            && let Ok(content) = ctx.file_read(path).await
+        {
+            debug!("loading executable credential response from output file: {path}");
+            let subject = self.parse_executable_response(ctx, &content, true, false)?;
+            if subject
+                .expires_at
+                .is_some_and(|expires_at| Timestamp::now() < expires_at)
+            {
+                return Ok(subject.token);
             }
         }
 

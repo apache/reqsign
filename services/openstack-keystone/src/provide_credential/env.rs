@@ -83,32 +83,32 @@ impl ProvideCredential for EnvCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, ctx: &Context) -> Result<Option<Self::Credential>> {
-        if let Some(token) = ctx.env_var(OS_AUTH_TOKEN) {
-            if !token.is_empty() {
-                let service_catalog = ctx
-                    .env_var(OS_STORAGE_URL)
-                    .filter(|url| !url.is_empty())
-                    .map(|url| {
-                        vec![CatalogEntry {
-                            service_type: "object-store".to_string(),
-                            endpoints: vec![Endpoint {
-                                interface: "public".to_string(),
-                                url,
-                                region_id: None,
-                                region: None,
-                            }],
-                        }]
-                    })
-                    .unwrap_or_default();
+        if let Some(token) = ctx.env_var(OS_AUTH_TOKEN)
+            && !token.is_empty()
+        {
+            let service_catalog = ctx
+                .env_var(OS_STORAGE_URL)
+                .filter(|url| !url.is_empty())
+                .map(|url| {
+                    vec![CatalogEntry {
+                        service_type: "object-store".to_string(),
+                        endpoints: vec![Endpoint {
+                            interface: "public".to_string(),
+                            url,
+                            region_id: None,
+                            region: None,
+                        }],
+                    }]
+                })
+                .unwrap_or_default();
 
-                debug!("loaded OpenStack auth token from {OS_AUTH_TOKEN}");
+            debug!("loaded OpenStack auth token from {OS_AUTH_TOKEN}");
 
-                return Ok(Some(Credential {
-                    token,
-                    expires_at: None,
-                    service_catalog,
-                }));
-            }
+            return Ok(Some(Credential {
+                token,
+                expires_at: None,
+                service_catalog,
+            }));
         }
 
         let auth_url = match ctx.env_var(OS_AUTH_URL) {
@@ -155,10 +155,10 @@ impl ProvideCredential for EnvCredentialProvider {
         if let Some(domain_id) = ctx.env_var(OS_PROJECT_DOMAIN_ID) {
             provider = provider.with_project_domain_id(domain_id);
         }
-        if let Some(project_name) = ctx.env_var(OS_PROJECT_NAME) {
-            if !project_name.is_empty() {
-                provider = provider.with_project_name(project_name);
-            }
+        if let Some(project_name) = ctx.env_var(OS_PROJECT_NAME)
+            && !project_name.is_empty()
+        {
+            provider = provider.with_project_name(project_name);
         }
 
         provider.provide_credential(ctx).await

@@ -189,10 +189,10 @@ impl<K: SigningCredential> Signer<K> {
         let refresh = self.credential.refresh.lock().await;
 
         let latest = self.cached_arc();
-        if let Some(credential) = latest.as_ref() {
-            if self.is_fresh_and_usable(credential, expires_in) {
-                return Ok(Arc::clone(credential));
-            }
+        if let Some(credential) = latest.as_ref()
+            && self.is_fresh_and_usable(credential, expires_in)
+        {
+            return Ok(Arc::clone(credential));
         }
 
         // `observed` stays alive through the comparison so both snapshots are
@@ -204,12 +204,11 @@ impl<K: SigningCredential> Signer<K> {
             (Some(observed), Some(latest)) => !Arc::ptr_eq(observed, latest),
             _ => false,
         };
-        if refreshed_while_waiting {
-            if let Some(credential) = latest.as_ref() {
-                if self.satisfies_operation(credential, expires_in) {
-                    return Ok(Arc::clone(credential));
-                }
-            }
+        if refreshed_while_waiting
+            && let Some(credential) = latest.as_ref()
+            && self.satisfies_operation(credential, expires_in)
+        {
+            return Ok(Arc::clone(credential));
         }
 
         drop(observed);

@@ -75,10 +75,8 @@ impl HttpSend for Http {
     async fn http_send(&self, request: Request<Bytes>) -> Result<Response<Bytes>> {
         let refreshing = request.method() == Method::POST;
         self.requests.lock().unwrap().push(request);
-        if refreshing {
-            if let Some(gate) = &self.refresh_gate {
-                gate.notified().await;
-            }
+        if refreshing && let Some(gate) = &self.refresh_gate {
+            gate.notified().await;
         }
         self.responses
             .lock()

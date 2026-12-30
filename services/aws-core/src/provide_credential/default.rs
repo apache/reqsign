@@ -356,13 +356,12 @@ impl ProvideCredential for DefaultCredentialProvider {
             None => None,
         };
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(role_chain) = &self.role_chain {
-            if let Some(credential) = role_chain
+        if let Some(role_chain) = &self.role_chain
+            && let Some(credential) = role_chain
                 .provide_credential(ctx, self.env.is_some(), environment.as_ref())
                 .await?
-            {
-                return Ok(Some(credential));
-            }
+        {
+            return Ok(Some(credential));
         }
         if environment.is_some() {
             return Ok(environment);
@@ -372,10 +371,10 @@ impl ProvideCredential for DefaultCredentialProvider {
         }
         // SSO selects an identity. Its failure must not switch to a later source.
         #[cfg(not(target_arch = "wasm32"))]
-        if let Some(sso) = &self.sso {
-            if let Some(credential) = sso.provide_credential(ctx).await? {
-                return Ok(Some(credential));
-            }
+        if let Some(sso) = &self.sso
+            && let Some(credential) = sso.provide_credential(ctx).await?
+        {
+            return Ok(Some(credential));
         }
         self.fallback.provide_credential(ctx).await
     }

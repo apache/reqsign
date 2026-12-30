@@ -134,10 +134,10 @@ impl ProvideCredential for ArtifactsDefaultCredentialProvider {
 
         match &self.source {
             CredentialSource::Default { env, vercel_env } => {
-                if let Some(provider) = env {
-                    if let Some(credential) = provider.provide_credential(ctx).await? {
-                        return Ok(Some(credential));
-                    }
+                if let Some(provider) = env
+                    && let Some(credential) = provider.provide_credential(ctx).await?
+                {
+                    return Ok(Some(credential));
                 }
                 match vercel_env {
                     Some(provider) => provider.provide_credential(ctx).await,

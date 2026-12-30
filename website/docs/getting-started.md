@@ -79,7 +79,7 @@ Boundary generation requires the `credential-access-boundary-client-side`
 feature on `reqsign-google` directly, a provider that supports AES-GCM, and an
 `HttpSend` transport for the STS exchange; the facade `google` feature covers
 request signing and server-side CAB. Requires
-Rust 1.87.0+.
+Rust 1.88.0+.
 
 ## 2. Sign your first request
 
