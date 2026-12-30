@@ -36,15 +36,24 @@ const websiteStaging = process.env.REQSIGN_WEBSITE_STAGING
   ? process.env.REQSIGN_WEBSITE_STAGING === "true"
   : false;
 
-// Resolve the released facade version from Git tags so installation snippets
-// never hard-code a stale version.
+// Resolve the latest stable released facade version from Git tags (including
+// patch tags cut from release branches) so installation snippets never
+// hard-code a stale version.
 const websiteVersion = (function () {
   try {
-    const refName = exec(
-      "git describe --tags --abbrev=0 --match 'v*' --exclude '*rc*'"
-    ).toString();
-    const version = semver.parse(refName.trim().replace(/^v/, ""), {}, true);
-    return `${version.major}.${version.minor}.${version.patch}`;
+    const tags = exec("git tag --list 'v*'")
+      .toString()
+      .split(/\r?\n/)
+      .map((tag) => tag.trim())
+      .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag))
+      .map((tag) => semver.parse(tag.slice(1), {}, true))
+      .filter((version) => version !== null && version.prerelease.length === 0)
+      .sort(semver.rcompare);
+    if (tags.length === 0) {
+      throw new Error("no stable vX.Y.Z tags found");
+    }
+    const latest = tags[0];
+    return `${latest.major}.${latest.minor}.${latest.patch}`;
   } catch (error) {
     console.warn("Failed to get version from Git, using default '0.0.0'");
     return "0.0.0";
