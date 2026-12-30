@@ -420,6 +420,20 @@ is found; signing with it removes any existing `Authorization` header, leaves
 other headers and the URI unchanged, and is subject to GitHub's unauthenticated
 rate limit.
 
+The Huawei Cloud OBS default provider uses a single environment source. If both
+`HUAWEI_CLOUD_ACCESS_KEY_ID` and `HUAWEI_CLOUD_SECRET_ACCESS_KEY` are present,
+they take precedence even if either value is empty. The provider uses these
+values and the optional `HUAWEI_CLOUD_SECURITY_TOKEN` unchanged. If either key
+is absent, it tries `OBS_ACCESS_KEY_ID`, `OBS_SECRET_ACCESS_KEY`, and the
+optional `OBS_SECURITY_TOKEN`. It trims the OBS SDK values and treats blanks
+as absent. Both keys must come from the same group, and only that group's
+token can accompany them.
+
+A process that already exposes the OBS SDK pair can now sign where discovery
+previously found no credentials. In a custom chain, the environment provider
+can also select that identity before a later provider runs. On the default
+provider builder, `no_env()` disables both groups.
+
 The Cloudflare default credential provider reads only `CLOUDFLARE_API_TOKEN`
 through the context environment. It does not read `CLOUDFLARE_API_KEY` or
 `CLOUDFLARE_EMAIL`: Cloudflare's global API key authenticates with a different
