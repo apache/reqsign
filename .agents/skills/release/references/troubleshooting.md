@@ -47,11 +47,11 @@ If `apache/tooling-actions/upload-to-atr` fails authentication or authorization:
 - Do not replace [`compose_source.py`](../../../../scripts/compose_source.py) or [`verify.py`](../../../../scripts/verify.py) compression with shell `gzip -n -9`: macOS Apple `zlib` and Linux GNU `gzip` emit different compressed byte streams, and Python's `gzip.compress` varies the RFC 1952 `OS` byte across platforms/versions. Both scripts use fixed RFC 1952 `zlib` framing (`OS=0xff`, `mtime=0`, `XFL=2`, level 9).
 - Confirm `git rev-parse vX.Y.Z-rc.N^{commit}` equals the `<COMMIT_SHA>` passed to `verify.py`, and that `core.attributesFile=/dev/null` and `tar.umask=0022` were used.
 
-## ATR Apache RAT 0.18 or Lightweight Header Failures
+## Apache RAT 0.18 Failures in ATR
 
-- [`.asf.yaml`](../../../../.asf.yaml) sets `license_check_mode: Both` and configures `source_excludes_rat` for fixtures, testdata, `website/pnpm-lock.yaml`, `website/static/**`, and unheadered root and crate documentation. RAT scans visible documentation under `docs/` and `website/docs/` as well as `SECURITY.md` and `THREAT_MODEL.md`. ATR also applies RAT's `HIDDEN_DIR` exclusion, which skips hidden directories such as `.agents/`.
-- `source_excludes_lightweight` is intentionally omitted because every checked source file carries an ASF header (kept aligned with [`licenserc.toml`](../../../../licenserc.toml) for `hawkeye check`).
-- If a newly added Markdown or source file triggers a RAT or lightweight failure, add the ASF header on `main` (or add a justified fixture exclusion to `source_excludes_rat`) and cut `vX.Y.Z-rc.(N+1)`.
+- [`.asf.yaml`](../../../../.asf.yaml) sets `license_check_mode: RAT` and configures `source_excludes_rat` for fixtures, testdata, `website/pnpm-lock.yaml`, `website/static/**`, and unheadered root and crate documentation. RAT scans visible documentation under `docs/` and `website/docs/` as well as `SECURITY.md` and `THREAT_MODEL.md`. ATR also applies RAT's `HIDDEN_DIR` exclusion, which skips hidden directories such as `.agents/`.
+- Run `hawkeye check` separately to verify source headers against [`licenserc.toml`](../../../../licenserc.toml).
+- If a newly added Markdown or source file triggers a RAT failure, add the ASF header on `main` (or add a justified fixture exclusion to `source_excludes_rat`) and cut `vX.Y.Z-rc.(N+1)`.
 - If ATR reports a tag-protection `CONCERN`, verify the `"Release tags"` raw ruleset in `.asf.yaml` (`creation`, `update`, `deletion`, `non_fast_forward` on `refs/tags/v*`) has synced to GitHub.
 
 ## ATR Vote and `phase == "release"` Quirks
