@@ -15,6 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
+use bases::Base16Lower;
 use hmac::{Hmac, KeyInit, Mac};
 #[cfg(feature = "p256")]
 use p256::ecdsa::signature::Verifier;
@@ -50,7 +51,7 @@ fn install_provider() {
 }
 
 fn hex(bytes: &[u8]) -> String {
-    hex::encode(bytes)
+    Base16Lower::encode(bytes)
 }
 
 #[test]
@@ -331,8 +332,9 @@ fn ecdsa_signature_verifies_with_p256() {
 #[test]
 fn ecdsa_rejects_invalid_scalars() {
     let provider = provider();
-    let order = hex::decode("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
-        .expect("order must decode");
+    let order =
+        Base16Lower::decode("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+            .expect("order must decode");
     let mut order_bytes = [0u8; 32];
     order_bytes.copy_from_slice(&order);
 
@@ -371,16 +373,17 @@ fn aes_gcm_matches_nist_vectors() {
         "530f8afbc74536b9a963b4f1c4cb738b"
     );
 
-    let key = hex::decode("feffe9928665731c6d6a8f9467308308").expect("key must decode");
-    let nonce: [u8; 12] = hex::decode("cafebabefacedbaddecaf888")
+    let key = Base16Lower::decode("feffe9928665731c6d6a8f9467308308").expect("key must decode");
+    let nonce: [u8; 12] = Base16Lower::decode("cafebabefacedbaddecaf888")
         .expect("nonce must decode")
         .try_into()
         .expect("nonce must be 12 bytes");
-    let plaintext = hex::decode(
+    let plaintext = Base16Lower::decode(
         "d9313225f88406e5a55909c5aff5269a86a7a9531534f7da2e4c303d8a318a721c3c0c95956809532fcf0e2449a6b525b16aedf5aa0de657ba637b39",
     )
     .expect("plaintext must decode");
-    let aad = hex::decode("feedfacedeadbeeffeedfacedeadbeefabaddad2").expect("aad must decode");
+    let aad =
+        Base16Lower::decode("feedfacedeadbeeffeedfacedeadbeefabaddad2").expect("aad must decode");
     assert_eq!(
         hex(&provider
             .aes_gcm_encrypt(&key, &nonce, &aad, &plaintext)

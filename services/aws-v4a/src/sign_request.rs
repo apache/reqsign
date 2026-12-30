@@ -18,6 +18,7 @@
 use std::fmt::Write;
 use std::time::Duration;
 
+use bases::Base16Lower;
 use http::request::Parts;
 use http::{HeaderValue, header};
 use log::debug;
@@ -410,7 +411,7 @@ fn calculate_signature(
     string_to_sign: &[u8],
 ) -> Result<String> {
     let signature = provider.ecdsa_p256_sha256_sign(signing_key, string_to_sign)?;
-    Ok(hex::encode(signature))
+    Ok(Base16Lower::encode(&signature))
 }
 
 fn generate_signing_key(
@@ -565,13 +566,13 @@ mod tests {
 
         // The scalar uniquely determines the AWS CRT public key (x, y); this
         // fixed value is the KDF output for the published get-vanilla vector.
-        assert_eq!(hex::encode(scalar.as_slice()), SIGNING_KEY_SCALAR);
+        assert_eq!(Base16Lower::encode(scalar.as_slice()), SIGNING_KEY_SCALAR);
         Ok(())
     }
 
     #[test]
     fn signature_input_and_der_hex_are_recorded() -> AnyResult<()> {
-        let der = hex::decode(SIGNATURE_DER_HEX)?;
+        let der = Base16Lower::decode(SIGNATURE_DER_HEX)?;
         let provider = RecordingProvider::returning(der.clone());
         let scalar = *generate_signing_key(
             &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
@@ -908,7 +909,7 @@ mod tests {
         let calls = provider.calls();
         assert_eq!(calls.len(), 1, "one ECDSA call per signed request");
         let call = &calls[0];
-        assert_eq!(hex::encode(call.scalar), SIGNING_KEY_SCALAR);
+        assert_eq!(Base16Lower::encode(&call.scalar), SIGNING_KEY_SCALAR);
         assert_eq!(
             call.message,
             string_to_sign.as_bytes(),
@@ -917,7 +918,7 @@ mod tests {
         );
         assert_eq!(
             signature,
-            hex::encode(&call.signature),
+            Base16Lower::encode(&call.signature),
             "wire signature must be the provider's DER bytes as hex for {}",
             request.uri(),
         );

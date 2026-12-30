@@ -18,8 +18,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use base64::Engine;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use bases::Base64UrlUnpadded;
 use form_urlencoded::Serializer;
 use http::{Request, StatusCode, header};
 use percent_encoding::utf8_percent_encode;
@@ -146,7 +145,7 @@ impl IdTokenCredentialProvider {
     /// the OAuth client ID of the IAP-protected resource as the audience.
     ///
     /// ```
-    /// # use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    /// # use bases::Base64UrlUnpadded;
     /// # use bytes::Bytes;
     /// # use reqsign_core::{HttpSend, Result, time::Timestamp};
     /// # use std::time::Duration;
@@ -168,7 +167,7 @@ impl IdTokenCredentialProvider {
     /// #             "email": "iap-caller@example.iam.gserviceaccount.com",
     /// #             "email_verified": true,
     /// #         });
-    /// #         let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+    /// #         let payload = Base64UrlUnpadded::encode(claims.to_string().as_bytes());
     /// #         let token = serde_json::json!({"token": format!("e30.{payload}.c2ln")});
     /// #         Ok(http::Response::new(Bytes::from(token.to_string())))
     /// #     }
@@ -196,7 +195,7 @@ impl IdTokenCredentialProvider {
     /// # let authorization = &parts.headers[http::header::AUTHORIZATION];
     /// # assert!(authorization.is_sensitive());
     /// # let payload = authorization.to_str()?.split('.').nth(1).unwrap();
-    /// # let claims: serde_json::Value = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).unwrap()).unwrap();
+    /// # let claims: serde_json::Value = serde_json::from_slice(&Base64UrlUnpadded::decode(payload).unwrap()).unwrap();
     /// # assert_eq!(claims["email"], "iap-caller@example.iam.gserviceaccount.com");
     /// # assert_eq!(claims["email_verified"], true);
     /// # Ok(())
@@ -244,9 +243,7 @@ impl IdTokenCredentialProvider {
                 return Err(invalid_token());
             }
         }
-        let decoded = URL_SAFE_NO_PAD
-            .decode(payload)
-            .map_err(|_| invalid_token())?;
+        let decoded = Base64UrlUnpadded::decode(payload).map_err(|_| invalid_token())?;
         let claims: Claims = serde_json::from_slice(&decoded).map_err(|_| invalid_token())?;
         if claims.aud != self.audience {
             return Err(Error::credential_invalid(

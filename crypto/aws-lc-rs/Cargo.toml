@@ -37,7 +37,7 @@ reqsign-core = { version = "4.1.0", path = "../../core" }
 zeroize = "1"
 
 [dev-dependencies]
-hex = "0.4"
+bases = { version = "0.2.0", features = ["std"] }
 http = "1"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
 reqsign-aws-core = { version = "4.1.0", path = "../../services/aws-core" }

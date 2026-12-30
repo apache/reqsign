@@ -28,7 +28,7 @@ rust-version.workspace = true
 
 [dependencies]
 asyncband = { workspace = true, features = ["singleflight"] }
-base64 = { workspace = true }
+bases = { workspace = true }
 bytes = { workspace = true }
 form_urlencoded = { workspace = true }
 http = { workspace = true }

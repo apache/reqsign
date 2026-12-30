@@ -21,8 +21,7 @@ use std::sync::{Arc, Mutex as SyncMutex, Weak};
 use std::time::Duration;
 
 use asyncband::mutex::Mutex;
-use base64::Engine;
-use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use bases::{Base64, Base64UrlUnpadded};
 use form_urlencoded::Serializer;
 use http::header::{ACCEPT, CONTENT_TYPE};
 use prost::Message;
@@ -746,7 +745,7 @@ impl GrantCredential for ClientSideCredentialAccessBoundaryGranter {
         let access_token = format!(
             "{}.{}",
             intermediary.access_token.as_str(),
-            URL_SAFE_NO_PAD.encode(encrypted)
+            Base64UrlUnpadded::encode(&encrypted)
         );
         let output =
             Credential::with_token(Token::new(access_token, Some(intermediary.expires_at)));
@@ -783,8 +782,7 @@ impl TinkAesGcmKey {
                 "client-side CAB session key is malformed",
             ));
         }
-        let decoded = STANDARD
-            .decode(session_key)
+        let decoded = Base64::decode(session_key)
             .map(Zeroizing::new)
             .map_err(|_| Error::unexpected("client-side CAB session key is malformed"))?;
         let mut keyset = TinkKeyset::decode(decoded.as_slice())
@@ -1435,8 +1433,7 @@ mod tests {
         let (intermediary, encoded_restrictions) = token
             .split_once('.')
             .expect("client-issued token must contain two parts");
-        let encrypted = URL_SAFE_NO_PAD
-            .decode(encoded_restrictions)
+        let encrypted = Base64UrlUnpadded::decode(encoded_restrictions)
             .expect("restrictions must be unpadded base64url");
         let key = TinkAesGcmKey::parse(GOOGLE_AUTH_LIBRARY_SESSION_KEY)
             .expect("official session key must parse");
@@ -1470,8 +1467,8 @@ mod tests {
         key_value: Vec<u8>,
     ) -> String {
         let value = AesGcmKeyProto { version, key_value }.encode_to_vec();
-        STANDARD.encode(
-            TinkKeyset {
+        Base64::encode(
+            &TinkKeyset {
                 primary_key_id: key_id,
                 keys: vec![TinkKeysetKey {
                     key_data: Some(TinkKeyData {
@@ -1521,9 +1518,8 @@ mod tests {
         let (_, encoded) = token
             .split_once('.')
             .expect("client-issued token must contain two parts");
-        let encrypted = URL_SAFE_NO_PAD
-            .decode(encoded)
-            .expect("restrictions must be unpadded base64url");
+        let encrypted =
+            Base64UrlUnpadded::decode(encoded).expect("restrictions must be unpadded base64url");
         assert_eq!(
             encrypted,
             [
@@ -1564,7 +1560,7 @@ mod tests {
             )
             .expect("vector must encrypt");
         assert_eq!(
-            URL_SAFE_NO_PAD.encode(encrypted),
+            Base64UrlUnpadded::encode(&encrypted),
             "AaFhQnYAAQIDBAUGBwgJCgvIc9p0EXthr8WYQl6sKvdE-kCKA-SIx7I0T1E"
         );
     }

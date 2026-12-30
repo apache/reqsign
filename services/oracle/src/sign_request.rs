@@ -16,7 +16,7 @@
 // under the License.
 
 use crate::Credential;
-use base64::{Engine as _, engine::general_purpose};
+use bases::Base64;
 use http::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE, DATE};
 use http::request::Parts;
 use http::{HeaderMap, HeaderName, Method};
@@ -105,7 +105,7 @@ impl SignRequest for RequestSigner {
         let provider = ctx.crypto_provider()?;
         let signature = provider
             .rsa_pkcs1v15_sha256_sign(private_key_content.as_bytes(), string_to_sign.as_bytes())?;
-        let encoded_signature = general_purpose::STANDARD.encode(signature);
+        let encoded_signature = Base64::encode(&signature);
 
         // Set headers
         signing_req

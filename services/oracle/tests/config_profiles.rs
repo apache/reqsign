@@ -22,7 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use crate::common::RecordingProvider;
-use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bases::Base64;
 use http::header::{AUTHORIZATION, DATE};
 use reqsign_core::time::Timestamp;
 use reqsign_core::{
@@ -427,7 +427,7 @@ async fn inherited_profile_produces_a_verifiable_signed_request() -> anyhow::Res
         .nth(1)
         .and_then(|value| value.strip_suffix('"'))
         .expect("signature must exist");
-    let signature = STANDARD.decode(signature)?;
+    let signature = Base64::decode(signature)?;
     let signing_input = format!(
         "date: {}\n(request-target): get {}\nhost: {}",
         parts.headers[DATE].to_str()?,

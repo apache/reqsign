@@ -26,19 +26,16 @@
 use crate::Error;
 use crate::Result;
 use crate::crypto::CryptoProvider;
-use base64::Engine;
-use base64::prelude::BASE64_STANDARD;
+use bases::{Base16Lower, Base64};
 
 /// Base64 encode
 pub fn base64_encode(content: &[u8]) -> String {
-    BASE64_STANDARD.encode(content)
+    Base64::encode(content)
 }
 
 /// Base64 decode
 pub fn base64_decode(content: &str) -> crate::Result<Vec<u8>> {
-    BASE64_STANDARD
-        .decode(content)
-        .map_err(|e| Error::unexpected("base64 decode failed").with_source(e))
+    Base64::decode(content).map_err(|e| Error::unexpected("base64 decode failed").with_source(e))
 }
 
 /// SHA1 digest.
@@ -63,12 +60,12 @@ pub fn hmac_sha256(provider: &dyn CryptoProvider, key: &[u8], content: &[u8]) ->
 
 /// Hex encoded SHA1 hash.
 pub fn hex_sha1(provider: &dyn CryptoProvider, content: &[u8]) -> Result<String> {
-    Ok(hex::encode(sha1(provider, content)?))
+    Ok(Base16Lower::encode(&sha1(provider, content)?))
 }
 
 /// Hex encoded SHA256 hash.
 pub fn hex_sha256(provider: &dyn CryptoProvider, content: &[u8]) -> Result<String> {
-    Ok(hex::encode(sha256(provider, content)?))
+    Ok(Base16Lower::encode(&sha256(provider, content)?))
 }
 
 /// Base64 encoded HMAC with SHA256 hash.
@@ -82,7 +79,7 @@ pub fn base64_hmac_sha256(
 
 /// Hex encoded HMAC with SHA1 hash.
 pub fn hex_hmac_sha1(provider: &dyn CryptoProvider, key: &[u8], content: &[u8]) -> Result<String> {
-    Ok(hex::encode(hmac_sha1(provider, key, content)?))
+    Ok(Base16Lower::encode(&hmac_sha1(provider, key, content)?))
 }
 
 /// Hex encoded HMAC with SHA256 hash.
@@ -91,7 +88,7 @@ pub fn hex_hmac_sha256(
     key: &[u8],
     content: &[u8],
 ) -> Result<String> {
-    Ok(hex::encode(hmac_sha256(provider, key, content)?))
+    Ok(Base16Lower::encode(&hmac_sha256(provider, key, content)?))
 }
 
 /// Base64 encoded HMAC with SHA1 hash.

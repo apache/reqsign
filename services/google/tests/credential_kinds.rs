@@ -21,7 +21,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD, prelude::BASE64_STANDARD};
+use bases::{Base16Lower, Base64, Base64UrlUnpadded};
 use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header, request::Parts};
 use reqsign_core::{
@@ -117,7 +117,7 @@ fn assert_unchanged(parts: &Parts, before: &Parts) {
 fn jwt_claims(token: &str) -> (Value, Value) {
     let mut segments = token.split('.');
     let decode = |segment: &str| -> Value {
-        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(segment).unwrap()).unwrap()
+        serde_json::from_slice(&Base64UrlUnpadded::decode(segment).unwrap()).unwrap()
     };
     let header = decode(segments.next().unwrap());
     let claims = decode(segments.next().unwrap());
@@ -128,7 +128,7 @@ fn jwt_claims(token: &str) -> (Value, Value) {
 
 fn issued_id_token(audience: &str, expiration: Timestamp) -> String {
     let claims = json!({"aud": audience, "exp": expiration.as_second()});
-    let payload = URL_SAFE_NO_PAD.encode(claims.to_string());
+    let payload = Base64UrlUnpadded::encode(claims.to_string().as_bytes());
     format!("fake-header.{payload}.fake-signature")
 }
 
@@ -1327,7 +1327,7 @@ fn assert_policy_sign_blob(http: &MockHttp, expected_uri: &str, encoded_policy: 
     assert!(authorization.is_sensitive());
     assert_eq!(
         serde_json::from_slice::<Value>(request.body()).unwrap(),
-        json!({"payload": BASE64_STANDARD.encode(encoded_policy)}),
+        json!({"payload": Base64::encode(encoded_policy.as_bytes())}),
     );
 }
 
@@ -1335,7 +1335,7 @@ fn assert_policy_sign_blob(http: &MockHttp, expected_uri: &str, encoded_policy: 
 async fn post_policy_iam_sign_blob_replays_google_conformance_signature() -> Result<()> {
     let vector = PostPolicyVector::official();
     // The official signature is replayed through an injected IAM response.
-    let signature = hex::decode(&vector.fields["x-goog-signature"]).unwrap();
+    let signature = Base16Lower::decode(&vector.fields["x-goog-signature"]).unwrap();
     let credential = Credential::with_token(Token::new(POST_POLICY_TOKEN, None))
         .with_signer_email("provider@example.test");
     let base = RequestSigner::new("storage").with_signer_email(vector.email());
@@ -1351,7 +1351,7 @@ async fn post_policy_iam_sign_blob_replays_google_conformance_signature() -> Res
         ),
     ] {
         let http = MockHttp::new([json_response(json!({
-            "signedBlob": BASE64_STANDARD.encode(&signature),
+            "signedBlob": Base64::encode(&signature),
         }))]);
         let context = Context::new().with_http_send(http.clone());
         let signed = signer
@@ -1426,8 +1426,8 @@ async fn post_policy_uses_vm_issuer_and_preserves_policy_bytes() -> Result<()> {
         .await?;
     assert_vm_requests(&issuer, &[VM_TOKEN_PATH, VM_EMAIL_PATH]);
 
-    let encoded_policy = BASE64_STANDARD.encode(policy_json);
-    let signature = hex::encode(BASE64_STANDARD.decode(SIGNED_BLOB).unwrap());
+    let encoded_policy = Base64::encode(policy_json.as_bytes());
+    let signature = Base16Lower::encode(&Base64::decode(SIGNED_BLOB).unwrap());
     let expected_uri = format!(
         "https://iamcredentials.googleapis.com{}",
         sign_blob_path(EMAIL)

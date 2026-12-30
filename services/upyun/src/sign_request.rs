@@ -160,7 +160,8 @@ impl SignRequest for RequestSigner {
         }
         let string_to_sign = elements.join("&");
 
-        let signing_key = hex::encode(provider.md5(credential.password().as_bytes())?);
+        let signing_key =
+            bases::Base16Lower::encode(&provider.md5(credential.password().as_bytes())?);
         let signature =
             base64_encode(&provider.hmac_sha1(signing_key.as_bytes(), string_to_sign.as_bytes())?);
 
