@@ -57,7 +57,7 @@ Checklist:
 
 - [ ] Push signed annotated tag `v<X.Y.Z>-rc.N` at `COMMIT_SHA`; confirm `compose`, `release` env approval, `sign`, and `upload` to ATR (`project: reqsign`, `version: <X.Y.Z>`).
 - [ ] Confirm `release.yml` `validate` passes on `v<X.Y.Z>-rc.N` (and `publish` is skipped).
-- [ ] Inspect ATR Compose checks (RAT 0.18, lightweight headers, `LICENSE`/`NOTICE`, tag protection) and enter `COMMIT_SHA` if empty.
+- [ ] Inspect ATR Compose checks (RAT 0.18, `LICENSE`/`NOTICE`, tag protection) and enter `COMMIT_SHA` if empty.
 - [ ] Run independent verification (`python3 scripts/verify.py <X.Y.Z> <COMMIT_SHA> --atr-revision <REVISION> --full`) outside GitHub Actions and record the result.
 
 ## 4. PMC Vote and ATR Finish
