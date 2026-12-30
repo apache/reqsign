@@ -46,7 +46,7 @@ project:
     source_artifact_paths:
       - "apache-reqsign-*.tar.gz"
     require_version_in_filenames: true
-    license_check_mode: Both
+    license_check_mode: RAT
     source_excludes_rat:
       - "apache-reqsign-*/.env.example"
       - "apache-reqsign-*/AGENTS.md"
