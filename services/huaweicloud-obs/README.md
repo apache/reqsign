@@ -4,7 +4,10 @@ Huawei Cloud Object Storage Service signing implementation for reqsign.
 
 The default credential provider reads `HUAWEI_CLOUD_ACCESS_KEY_ID` and
 `HUAWEI_CLOUD_SECRET_ACCESS_KEY`, with an optional
-`HUAWEI_CLOUD_SECURITY_TOKEN`.
+`HUAWEI_CLOUD_SECURITY_TOKEN`. If either key is missing, the provider tries the
+OBS SDK variables `OBS_ACCESS_KEY_ID` and `OBS_SECRET_ACCESS_KEY`, with an
+optional `OBS_SECURITY_TOKEN`. It trims these SDK values, ignores blank values,
+and never combines keys or tokens from different sets.
 
 ## Changelog: credential expiry
 

@@ -24,6 +24,10 @@ use reqsign_core::{Context, ProvideCredential, Result};
 /// - `HUAWEI_CLOUD_ACCESS_KEY_ID`: The Huawei Cloud access key ID
 /// - `HUAWEI_CLOUD_SECRET_ACCESS_KEY`: The Huawei Cloud secret access key
 /// - `HUAWEI_CLOUD_SECURITY_TOKEN`: The Huawei Cloud security token (optional)
+///
+/// If either key is missing, the provider tries `OBS_ACCESS_KEY_ID` and
+/// `OBS_SECRET_ACCESS_KEY` with an optional `OBS_SECURITY_TOKEN`. These SDK
+/// values are trimmed and blank values ignored. The two sets are never mixed.
 #[derive(Debug, Default, Clone)]
 pub struct EnvCredentialProvider {}
 
@@ -37,19 +41,29 @@ impl ProvideCredential for EnvCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, ctx: &Context) -> Result<Option<Self::Credential>> {
-        let envs = ctx.env_vars();
-
-        let access_key_id = envs.get(HUAWEI_CLOUD_ACCESS_KEY_ID);
-        let secret_access_key = envs.get(HUAWEI_CLOUD_SECRET_ACCESS_KEY);
-
-        match (access_key_id, secret_access_key) {
-            (Some(ak), Some(sk)) => Ok(Some(Credential::new(
-                ak.clone(),
-                sk.clone(),
-                envs.get(HUAWEI_CLOUD_SECURITY_TOKEN).cloned(),
-            ))),
-            _ => Ok(None),
+        let mut envs = ctx.env_vars();
+        if let (Some(ak), Some(sk)) = (
+            envs.remove(HUAWEI_CLOUD_ACCESS_KEY_ID),
+            envs.remove(HUAWEI_CLOUD_SECRET_ACCESS_KEY),
+        ) {
+            return Ok(Some(Credential::new(
+                ak,
+                sk,
+                envs.remove(HUAWEI_CLOUD_SECURITY_TOKEN),
+            )));
         }
+
+        // The OBS SDK trims its own values and treats blank ones as absent.
+        let obs = |key: &str| {
+            envs.get(key)
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+        };
+        let (Some(ak), Some(sk)) = (obs(OBS_ACCESS_KEY_ID), obs(OBS_SECRET_ACCESS_KEY)) else {
+            return Ok(None);
+        };
+        Ok(Some(Credential::new(ak, sk, obs(OBS_SECURITY_TOKEN))))
     }
 }
 
@@ -126,6 +140,75 @@ mod tests {
         assert_eq!(cred.secret_access_key, "test_secret_key");
         assert_eq!(cred.security_token, Some("test_security_token".to_string()));
 
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn obs_sdk_credentials_use_the_environment_slot() -> Result<()> {
+        let ctx = Context::new().with_env(StaticEnv {
+            home_dir: None,
+            envs: HashMap::from([
+                ("OBS_ACCESS_KEY_ID".into(), " obs-id ".into()),
+                ("OBS_SECRET_ACCESS_KEY".into(), "obs-secret\n".into()),
+                ("OBS_SECURITY_TOKEN".into(), " obs-token ".into()),
+            ]),
+        });
+        let cred = crate::DefaultCredentialProvider::new()
+            .provide_credential(&ctx)
+            .await?
+            .expect("expected OBS SDK credentials");
+        assert_eq!(cred.access_key_id, "obs-id");
+        assert_eq!(cred.secret_access_key, "obs-secret");
+        assert_eq!(cred.security_token.as_deref(), Some("obs-token"));
+
+        let disabled = crate::DefaultCredentialProvider::builder().no_env().build();
+        assert!(disabled.provide_credential(&ctx).await?.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn obs_sdk_fallback_keeps_keys_and_tokens_together() -> Result<()> {
+        async fn load(vars: &[(&str, &str)]) -> Result<Option<Credential>> {
+            let ctx = Context::new().with_env(StaticEnv {
+                home_dir: None,
+                envs: vars.iter().map(|&(k, v)| (k.into(), v.into())).collect(),
+            });
+            EnvCredentialProvider::new().provide_credential(&ctx).await
+        }
+
+        let primary = load(&[
+            (HUAWEI_CLOUD_ACCESS_KEY_ID, "primary-id"),
+            (HUAWEI_CLOUD_SECRET_ACCESS_KEY, "primary-secret"),
+            ("OBS_ACCESS_KEY_ID", "obs-id"),
+            ("OBS_SECRET_ACCESS_KEY", "obs-secret"),
+            ("OBS_SECURITY_TOKEN", "obs-token"),
+        ])
+        .await?
+        .unwrap();
+        assert_eq!(primary.access_key_id, "primary-id");
+        assert_eq!(primary.secret_access_key, "primary-secret");
+        assert!(primary.security_token.is_none());
+
+        let fallback = load(&[
+            (HUAWEI_CLOUD_ACCESS_KEY_ID, "primary-id"),
+            (HUAWEI_CLOUD_SECURITY_TOKEN, "primary-token"),
+            ("OBS_ACCESS_KEY_ID", "obs-id"),
+            ("OBS_SECRET_ACCESS_KEY", "obs-secret"),
+            ("OBS_SECURITY_TOKEN", "  "),
+        ])
+        .await?
+        .unwrap();
+        assert_eq!(fallback.access_key_id, "obs-id");
+        assert_eq!(fallback.secret_access_key, "obs-secret");
+        assert!(fallback.security_token.is_none());
+
+        let mixed = [
+            (HUAWEI_CLOUD_ACCESS_KEY_ID, "id"),
+            ("OBS_SECRET_ACCESS_KEY", "secret"),
+        ];
+        assert!(load(&mixed).await?.is_none());
+        let blank = [("OBS_ACCESS_KEY_ID", "id"), ("OBS_SECRET_ACCESS_KEY", "  ")];
+        assert!(load(&blank).await?.is_none());
         Ok(())
     }
 
