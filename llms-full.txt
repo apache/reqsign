@@ -271,12 +271,12 @@ url: https://reqsign.apache.org/download/
 
 The official distribution channel for Apache Reqsign™ is the source release published through the ASF mirror system. Each release ships a source archive with a PGP signature and SHA-512 checksum:
 
-* **[Apache Reqsign 0.21.0 source archive](https://www.apache.org/dyn/closer.lua/reqsign/reqsign-0.21.0/apache-reqsign-0.21.0.tar.gz)**— via the ASF mirror resolver.
+* **[Apache Reqsign 0.22.0 source archive](https://www.apache.org/dyn/closer.lua/reqsign/reqsign-0.22.0/apache-reqsign-0.22.0.tar.gz)**— via the ASF mirror resolver.
 * **[KEYS](https://downloads.apache.org/reqsign/KEYS)** — public release signing keys (release managers and automated release signing).
 
 ### Verifying a release[​](#verifying-a-release "Direct link to Verifying a release")
 
-Download the [PGP signature](https://downloads.apache.org/reqsign/reqsign-0.21.0/apache-reqsign-0.21.0.tar.gz.asc)and [SHA-512 checksum](https://downloads.apache.org/reqsign/reqsign-0.21.0/apache-reqsign-0.21.0.tar.gz.sha512)for the Apache Reqsign 0.21.0 source archive.
+Download the [PGP signature](https://downloads.apache.org/reqsign/reqsign-0.22.0/apache-reqsign-0.22.0.tar.gz.asc)and [SHA-512 checksum](https://downloads.apache.org/reqsign/reqsign-0.22.0/apache-reqsign-0.22.0.tar.gz.sha512)for the Apache Reqsign 0.22.0 source archive.
 
 ```
 
@@ -320,6 +320,7 @@ Release notes for every version are published with the[GitHub releases](https://
 
 Older releases move out of the mirror system and remain permanently available in the [Apache archive](https://archive.apache.org/dist/reqsign/). Use the latest release unless you have a specific reason not to.
 
+* [Apache Reqsign 0.21.0](https://archive.apache.org/dist/reqsign/reqsign-0.21.0/)
 * [Apache Reqsign 0.20.9](https://archive.apache.org/dist/reqsign/reqsign-0.20.9/)
 
 * [Official Apache source releases](#official-apache-source-releases)  
@@ -4110,6 +4111,15 @@ signer.sign(&mut req, None).await?;
 
 
 ```
+
+## Environment credentials[​](#environment-credentials "Direct link to Environment credentials")
+
+The default signer checks the context environment in this order.
+
+1. If both `HUAWEI_CLOUD_ACCESS_KEY_ID` and `HUAWEI_CLOUD_SECRET_ACCESS_KEY`are set, the signer uses them with the optional `HUAWEI_CLOUD_SECURITY_TOKEN`. It preserves these values as supplied. An empty value still counts as set.
+2. If either key is missing, the signer tries the OBS SDK variables`OBS_ACCESS_KEY_ID` and `OBS_SECRET_ACCESS_KEY` with the optional`OBS_SECURITY_TOKEN`. It trims all three values, requires two nonblank keys, and ignores a blank token.
+
+The provider never combines keys or tokens across groups. If your process already sets the OBS SDK pair, upgrading can enable signing or select the OBS identity ahead of a later provider in a custom chain. To disable both groups, use `DefaultCredentialProvider::builder().no_env().build()` when constructing your own signer.
 
 ## Credential expiry[​](#credential-expiry "Direct link to Credential expiry")
 
