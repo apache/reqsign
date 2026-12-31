@@ -1298,7 +1298,7 @@
       "credential_granting": [],
       "wasm": {
         "supported": true,
-        "verified_by": "CI builds the crate and facade feature for wasm32-unknown-unknown and runs a public HMAC Signer test under wasm-bindgen in Node. The RustCrypto RSA operation returns ConfigInvalid on wasm."
+        "verified_by": "CI builds the crate and facade feature for wasm32-unknown-unknown and runs a public HMAC Signer test under wasm-bindgen in Node. RustCrypto 2.x returns ConfigInvalid for RSA on WASM. The development backend supports RSA on wasm32-unknown-unknown with wasm-js or a host CSPRNG."
       },
       "integration_tests": {
         "level": "fixture",

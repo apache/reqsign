@@ -73,6 +73,9 @@ rustdoc owns signatures.
 
 ## Crypto providers
 
+The feature descriptions below cover the [development contract](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
+The docs.rs links describe published versions.
+
 - [`reqsign-crypto-rustcrypto`](https://docs.rs/reqsign-crypto-rustcrypto) —
   pure Rust with SHA-1, SHA-256 and their HMACs by default. Optional operations
   use `hmac-sha512`, `rsa`, `p256`, and `aes-gcm`. Native and WASI targets

@@ -93,6 +93,9 @@ endpoint from the returned catalog.
 
 ## Swift TempURL
 
+The example uses `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 Ordinary Swift requests are signed with the Keystone `X-Auth-Token`. TempURL
 presigning is a separate path: it uses the account or container key configured
 through `X-Account-Meta-Temp-URL-Key` or `X-Container-Meta-Temp-URL-Key`, never
@@ -153,7 +156,8 @@ defaults to all three, with SHA-1 deprecated, and deployments may restrict the
 list. A capability that exposes `tempurl` without `allowed_digests` belongs to
 the legacy raw-hex-only boundary, such as Swift 2.16, and is not supported even
 when SHA-1 is selected. SHA-512 requires a `CryptoProvider` that implements
-`hmac_sha512`. Enable RustCrypto’s `hmac-sha512` feature or the
+`hmac_sha512`. RustCrypto 2.x includes it unconditionally. In this checkout,
+enable RustCrypto’s `hmac-sha512` feature or the
 facade’s `openstack` feature with `default-crypto`.
 
 Swift's TempURL middleware rebuilds the downstream query string from its

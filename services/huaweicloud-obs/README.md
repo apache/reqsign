@@ -32,6 +32,9 @@ the requested operation deadline.
 
 ## Quick Start
 
+The examples use `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 ```rust,no_run
 use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_core::{Context, OsEnv, Signer};

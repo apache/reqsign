@@ -17,6 +17,9 @@ token, direct JWT, and API key authentication.
 
 ## Quick Start
 
+The examples use `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 For local RSA signing, enable the `rsa` feature on `reqsign-crypto-rustcrypto` 2.x.
 
 ```rust,no_run
@@ -44,7 +47,7 @@ Server-side CAB is available through the crate's normal API. For local
 client-side token generation, enable `credential-access-boundary-client-side`
 on `reqsign-google` directly, bind a `CryptoProvider` with AES-GCM and secure
 random support, and supply an `HttpSend` transport for the STS exchange. Enable
-`aes-gcm` on RustCrypto. Native builds include system randomness by default.
+`aes-gcm` on RustCrypto. The following dependencies use the released core 4.x API.
 
 ```toml
 [dependencies]

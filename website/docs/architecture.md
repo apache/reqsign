@@ -107,6 +107,9 @@ browser-backed implementations. See
 
 ## Crypto provider
 
+The following example uses the core 5.0 development API. Released `reqsign`
+0.22.0 exposes `RustCryptoProvider::new()` and `RustCryptoProvider::install_default()`.
+
 A `CryptoProvider` holds independent, synchronous operations. Use
 `with_<slot>` to override an operation and `or` to fill empty slots before
 binding the provider. `ctx.crypto_provider()` prefers the explicit binding,

@@ -14,6 +14,9 @@ selected with `OCI_CONFIG_FILE` and `OCI_PROFILE`.
 
 ## Quick Start
 
+The examples use `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 For RSA signing, enable the `rsa` feature on `reqsign-crypto-rustcrypto` 2.x.
 
 ```rust,no_run

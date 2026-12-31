@@ -1,6 +1,6 @@
 # reqsign-crypto-boring
 
-BoringSSL [`CryptoProvider`][provider] for Reqsign.
+BoringSSL [`CryptoProvider`][contract] for Reqsign.
 
 The provider implements every Reqsign crypto operation with BoringSSL's safe,
 one-shot APIs. The only Reqsign dependency is `reqsign-core`, including for
@@ -11,6 +11,9 @@ This crate is native-only and excluded from the Reqsign workspace, so the main
 workspace stays pure Rust. Building it requires a C/C++ compiler and CMake.
 
 ## Quick Start
+
+This example uses the core 5.0 development API. For core 4.x, use
+`BoringCryptoProvider::new()` from the released 1.x backend.
 
 Bind the provider to one context:
 
@@ -36,7 +39,6 @@ Enable the `fips` feature to forward to BoringSSL's FIPS build.
 See [CryptoProvider][contract] for the provider contract, resolution order, and
 error semantics.
 
-[provider]: https://docs.rs/reqsign-core/latest/reqsign_core/crypto/struct.CryptoProvider.html
 [contract]: https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md
 
 ## License

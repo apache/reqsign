@@ -10,6 +10,9 @@ AWS SigV4 signing implementation for `reqsign`.
 
 ## Quick Start
 
+The examples use `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 ```rust,no_run
 use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_aws_v4::{DefaultCredentialProvider, EMPTY_STRING_SHA256, RequestSigner};

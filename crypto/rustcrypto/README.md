@@ -1,6 +1,6 @@
 # reqsign-crypto-rustcrypto
 
-Pure Rust [`CryptoProvider`][provider] for Reqsign, built on the RustCrypto
+Pure Rust [`CryptoProvider`][contract] for Reqsign, built on the RustCrypto
 crates.
 
 Use `default_provider()` to build the configured set of signing operations.
@@ -30,6 +30,9 @@ returns `Unexpected`. Discard the entire destination on error.
 
 ## Quick Start
 
+This example uses the core 5.0 development API. For core 4.x, use
+`RustCryptoProvider::new()` from the released 2.x backend.
+
 ```rust
 use reqsign_core::{Context, crypto::CryptoProvider};
 use reqsign_crypto_rustcrypto::{HmacSha1, default_provider};
@@ -47,7 +50,6 @@ by its service features.
 See [CryptoProvider][contract] for the provider contract, resolution order, and
 error semantics.
 
-[provider]: https://docs.rs/reqsign-core/latest/reqsign_core/crypto/struct.CryptoProvider.html
 [contract]: https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md
 
 ## License

@@ -11,12 +11,17 @@ are outside this first version.
 
 Algorithms come from the [`CryptoProvider`][provider] selected through the
 `Context`: HMAC-SHA256 with raw key bytes, and RSASSA-PKCS1-v1_5 with SHA-256
-using an unencrypted PKCS#1 or PKCS#8 PEM private key. Enable the
-`rsa` feature on `reqsign-crypto-rustcrypto` 2.x for native
-RSA signing. On `wasm32-unknown-unknown`, also enable `wasm-js` or
-supply a CSPRNG with `provider_with_random`.
+using an unencrypted PKCS#1 or PKCS#8 PEM private key.
+For native RSA signing, enable `rsa` on `reqsign-crypto-rustcrypto`.
+Released RustCrypto 2.x returns `ConfigInvalid` for RSA on WASM. With the
+development backend on `wasm32-unknown-unknown`, enable `rsa` and either
+select `wasm-js` or supply a CSPRNG with `provider_with_random`.
 
 ## Quick Start
+
+This example uses the development API. With core 4.x and RustCrypto 2.x,
+import `RustCryptoProvider` and use `RustCryptoProvider::new()` instead of
+`default_provider()`.
 
 ```rust
 use http::header::HeaderName;
@@ -71,7 +76,7 @@ the clock from that host; a bare WASM runtime without a JavaScript clock is not
 supported. HMAC signing works on WASM; RSA signing requires a provider that
 implements it there.
 
-[provider]: https://docs.rs/reqsign-core/latest/reqsign_core/crypto/struct.CryptoProvider.html
+[provider]: https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md
 
 ## License
 

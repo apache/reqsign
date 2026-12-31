@@ -68,12 +68,9 @@ By default, this includes `default-context` (a ready-to-use context using
 `reqwest` and `tokio`) and `default-crypto` (the RustCrypto provider).
 `default-crypto` makes `default_context()` bind RustCrypto when the process-wide
 slot is empty, so default signers work without startup boilerplate. It never
-writes the global slot. RustCrypto always provides SHA-1, SHA-256, and
-HMAC-SHA-1/256. Native and WASI builds include system randomness. The
-`openstack` feature adds HMAC-SHA-512. To choose a global provider, install it
+writes the global slot. To choose a global provider, install it
 before constructing facade contexts. Contexts already bound to RustCrypto keep that
 binding, and an explicit `Context::with_crypto` binding always wins.
-`reqsign::crypto::CryptoProvider::get_default()` reads the global registration.
 
 To use specific services only:
 
@@ -134,21 +131,17 @@ http = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-```rust,ignore
+```rust,no_run
+# #[cfg(all(feature = "aws", feature = "default-context", feature = "default-crypto"))]
+# mod example {
 use anyhow::Result;
-use reqsign::{Context, rustcrypto, Signer, default_context};
+use reqsign::{Signer, default_context};
 use reqsign::aws::{DefaultCredentialProvider, RequestSigner};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Create a context with default implementations
-    // (including a RustCrypto binding when default-crypto is enabled).
-    let ctx = default_context();
-
-    // Or build your own context with specific implementations.
-    // A bare Context starts unbound, so bind the provider explicitly.
-    let ctx = Context::new()
-        .with_crypto(rustcrypto::default_provider())
+    // Keep the facade's crypto binding and replace the runtime adapters.
+    let ctx = default_context()
         .with_file_read(reqsign_file_read_tokio::TokioFileRead)
         .with_http_send(reqsign_http_send_reqwest::ReqwestHttpSend::default())
         .with_env(reqsign::OsEnv);
@@ -174,6 +167,7 @@ async fn main() -> Result<()> {
     println!("Request signed successfully!");
     Ok(())
 }
+# }
 ```
 
 ### Customizing Default Signers
@@ -270,6 +264,11 @@ let signer = seafile::default_signer(ctx.clone());
 
 ## Feature Flags
 
+The crypto features below describe the [core 5.0 development API](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
+Use `reqsign::crypto::CryptoProvider::get_default()` to read the global
+registration in this API. Released `reqsign` 0.22.0 exposes `RustCryptoProvider`
+and always includes HMAC-SHA-512 with `default-crypto`.
+
 - `default`: Enables `default-context` and `default-crypto`
 - `default-context`: Provides a default context implementation: `ReqwestHttpSend` and `OsEnv` on every target, plus `TokioFileRead`, `TokioCommandExecute`, and `TokioSleep` on native targets
 - `default-crypto`: Re-exports the backend as `reqsign::rustcrypto`; `default_context()` binds
@@ -329,8 +328,9 @@ host timer with `Context::with_sleep`. File reading and command execution have n
 browser equivalent and fail when a credential source needs them; `OsEnv` reads
 no variables on WASM because there is no process environment, so prefer static
 or externally injected credentials. Service features still select the same
-backend algorithms on WASM. RustCrypto supports AES-GCM independently of
-randomness. For RSA and secure random bytes on `wasm32-unknown-unknown`,
+backend algorithms on WASM. Released RustCrypto 2.x does not support RSA,
+AES-GCM or random bytes on this target. The development backend supports
+AES-GCM independently of randomness. For RSA and secure random bytes,
 enable `wasm-js` on the backend or supply a CSPRNG with
 `rustcrypto::provider_with_random`.
 

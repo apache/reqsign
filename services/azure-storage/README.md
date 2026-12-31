@@ -14,6 +14,9 @@ shared key, SAS token, and Azure AD bearer token credentials.
 
 ## Quick Start
 
+The examples use `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 ```rust
 use reqsign_crypto_rustcrypto::default_provider;
 use anyhow::Result;

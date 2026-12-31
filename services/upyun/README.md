@@ -24,6 +24,9 @@ clock.
 
 ## Quick Start
 
+The examples use `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 The default RustCrypto operations suffice. Upyun derives its legacy key from
 the operator password using MD5 inside this service, outside the selected backend.
 Avoid Upyun if your deployment prohibits MD5.

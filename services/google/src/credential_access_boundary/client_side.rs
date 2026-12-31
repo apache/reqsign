@@ -264,11 +264,15 @@ impl Drop for RefreshLockLease {
 /// and native randomness. The session key is a public test
 /// vector from `google-auth-library-java`, not a credential.
 ///
+/// For a crate next to a checkout named `reqsign`, use all three Reqsign
+/// crates from that checkout. Released RustCrypto 2.x uses
+/// `RustCryptoProvider::new()` with core 4.x instead of `default_provider()`.
+///
 /// ```toml
 /// [dependencies]
-/// reqsign-core = "4"
-/// reqsign-google = { version = "5", features = ["credential-access-boundary-client-side"] }
-/// reqsign-crypto-rustcrypto = { version = "2", features = ["aes-gcm"] }
+/// reqsign-core = { path = "../reqsign/core" }
+/// reqsign-google = { path = "../reqsign/services/google", features = ["credential-access-boundary-client-side"] }
+/// reqsign-crypto-rustcrypto = { path = "../reqsign/crypto/rustcrypto", features = ["aes-gcm"] }
 /// bytes = "1"
 /// http = "1"
 /// tokio = { version = "1", features = ["macros", "rt"] }
