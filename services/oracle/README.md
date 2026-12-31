@@ -14,15 +14,15 @@ selected with `OCI_CONFIG_FILE` and `OCI_PROFILE`.
 
 ## Quick Start
 
-For RSA signing, enable the `oracle` preset on `reqsign-crypto-rustcrypto` 2.x.
+For RSA signing, enable the `rsa` feature on `reqsign-crypto-rustcrypto` 2.x.
 
 ```rust,no_run
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_core::{Context, OsEnv, Signer};
 use reqsign_file_read_tokio::TokioFileRead;
 use reqsign_oracle::{DefaultCredentialProvider, RequestSigner};
 
-let context = Context::new().with_crypto(RustCryptoProvider::new())
+let context = Context::new().with_crypto(default_provider())
     .with_file_read(TokioFileRead)
     .with_env(OsEnv);
 

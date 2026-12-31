@@ -406,7 +406,9 @@ async fn inherited_profile_produces_a_verifiable_signed_request() -> anyhow::Res
     let (ctx, files) = context(&(defaults() + "[ADMIN]\nuser=admin-user\n"), Some("ADMIN"));
     files.insert(DEFAULT_KEY, RSA_PKCS8_PEM.as_bytes().to_vec());
     let provider = RecordingProvider::new();
-    let ctx = ctx.with_crypto(provider.clone());
+    let ctx = ctx.with_crypto(
+        reqsign_crypto_rustcrypto::default_provider().with_rsa_pkcs1v15_sha256(provider.clone()),
+    );
     let mut parts = http::Request::get("https://iaas.example.com/instances?name=a%2Fb&name=c+d")
         .header("x-original", "preserved")
         .body(())?

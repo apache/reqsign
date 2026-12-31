@@ -94,7 +94,7 @@ const CREDENTIAL_OPERATION_HEADROOM: Duration = Duration::from_secs(10);
 /// use reqsign_aws_v4::EMPTY_STRING_SHA256;
 /// use reqsign_core::hash::hex_sha256;
 ///
-/// let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+/// let provider = reqsign_crypto_rustcrypto::default_provider();
 /// let body: &[u8] = b"Hello, World!";
 /// let payload_hash = if body.is_empty() {
 ///     EMPTY_STRING_SHA256.to_string()
@@ -1273,7 +1273,7 @@ mod tests {
             HeaderValue::from_str(&content.len().to_string()).expect("must be valid"),
         );
 
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         let body = hex_sha256(&provider, content.as_bytes()).expect("SHA-256 must succeed");
         req.headers_mut().insert(
             "x-amz-content-sha256",

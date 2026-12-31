@@ -79,7 +79,7 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 ```rust
 use anyhow::Result;
-use reqsign::{Context, RustCryptoProvider, Signer};
+use reqsign::{Context, rustcrypto, Signer};
 use reqsign_aws_v4::{DefaultCredentialProvider, RequestSigner};
 use reqsign_file_read_tokio::TokioFileRead;
 use reqsign_http_send_reqwest::ReqwestHttpSend;
@@ -89,7 +89,7 @@ async fn main() -> Result<()> {
     // Build your own context with specific implementations.
     // A bare Context starts unbound, so bind the provider explicitly.
     let ctx = Context::new()
-        .with_crypto(RustCryptoProvider::new())
+        .with_crypto(rustcrypto::default_provider())
         .with_file_read(TokioFileRead)
         .with_http_send(ReqwestHttpSend::default())
         .with_env(reqsign::OsEnv);

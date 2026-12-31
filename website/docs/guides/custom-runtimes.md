@@ -198,7 +198,7 @@ jiff = { version = "1.0.1", features = ["js"] }
 
 ```rust
 use bytes::Bytes;
-use reqsign::{Context, HttpSend, Result, RustCryptoProvider, Signer};
+use reqsign::{Context, HttpSend, Result, rustcrypto, Signer};
 use reqsign::aws::{RequestSigner, StaticCredentialProvider};
 
 #[derive(Debug)]
@@ -213,7 +213,7 @@ impl HttpSend for FetchHttpSend {
 }
 
 let ctx = Context::new()
-    .with_crypto(RustCryptoProvider::new())
+    .with_crypto(rustcrypto::default_provider())
     .with_http_send(FetchHttpSend);
 let signer = Signer::new(
     ctx,

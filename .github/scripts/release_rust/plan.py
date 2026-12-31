@@ -89,7 +89,10 @@ def plan() -> list[Package]:
     }
     standalone = {(PROJECT_DIR / manifest).parent for manifest in STANDALONE_MANIFESTS}
     graph = {}
-    for path, package in packages.items():
+    # TopologicalSorter breaks ties in insertion order. Publish the standalone
+    # backends as soon as core is available, before the service crates.
+    for path in sorted(packages, key=lambda path: path not in standalone):
+        package = packages[path]
         dependencies = set()
         for dependency in package["dependencies"]:
             # Workspace members are staged and published as one set, and their

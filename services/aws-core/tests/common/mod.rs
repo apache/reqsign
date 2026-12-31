@@ -18,7 +18,7 @@
 use reqsign_core::Context;
 
 pub fn test_context() -> Context {
-    let ctx = Context::new().with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(reqsign_crypto_rustcrypto::default_provider());
     #[cfg(not(target_arch = "wasm32"))]
     let ctx = ctx.with_sleep(reqsign_sleep_tokio::TokioSleep);
     ctx

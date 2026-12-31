@@ -27,7 +27,7 @@ use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use reqsign_core::crypto::CryptoProvider;
 use reqsign_core::time::Timestamp;
-use reqsign_core::{Context, ProvideCredential, hash};
+use reqsign_core::{Context, ProvideCredential};
 use serde::Serialize;
 use std::fmt::{Debug, Formatter};
 
@@ -213,7 +213,7 @@ impl ClientCertificateCredentialProvider {
 
     /// Format and sign the compact JWS with the algorithm in its header.
     fn encode_jws(
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         header: &ClientAssertionHeader,
         claims: &ClientAssertionClaims,
         private_key_pem: &[u8],
@@ -243,7 +243,7 @@ impl ClientCertificateCredentialProvider {
     /// Create JWT client assertion
     fn create_client_assertion(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         endpoint: &http::Uri,
         client_id: &str,
         certificate: &ClientCertificate,
@@ -268,10 +268,10 @@ impl ClientCertificateCredentialProvider {
         let (x5t, x5t_s256) = match self.assertion_algorithm {
             ClientAssertionAlgorithm::Ps256 => (
                 None,
-                Some(URL_SAFE_NO_PAD.encode(hash::sha256(provider, &certificate.leaf_der)?)),
+                Some(URL_SAFE_NO_PAD.encode(provider.sha256(&certificate.leaf_der)?)),
             ),
             ClientAssertionAlgorithm::Rs256 => (
-                Some(URL_SAFE_NO_PAD.encode(hash::sha1(provider, &certificate.leaf_der)?)),
+                Some(URL_SAFE_NO_PAD.encode(provider.sha1(&certificate.leaf_der)?)),
                 None,
             ),
         };
@@ -676,39 +676,10 @@ mod tests {
         }
     }
 
-    #[derive(Debug, Default)]
-    struct Rs256OnlyProvider(reqsign_crypto_rustcrypto::RustCryptoProvider);
-
-    impl CryptoProvider for Rs256OnlyProvider {
-        fn sha1(&self, input: &[u8]) -> reqsign_core::Result<[u8; 20]> {
-            self.0.sha1(input)
-        }
-
-        fn sha256(&self, input: &[u8]) -> reqsign_core::Result<[u8; 32]> {
-            self.0.sha256(input)
-        }
-
-        fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; 20]> {
-            self.0.hmac_sha1(key, input)
-        }
-
-        fn hmac_sha256(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; 32]> {
-            self.0.hmac_sha256(key, input)
-        }
-
-        fn rsa_pkcs1v15_sha256_sign(
-            &self,
-            private_key_pem: &[u8],
-            message: &[u8],
-        ) -> reqsign_core::Result<Vec<u8>> {
-            self.0.rsa_pkcs1v15_sha256_sign(private_key_pem, message)
-        }
-    }
-
     #[tokio::test]
     async fn rs256_only_provider_requires_explicit_legacy_selection() {
         let ctx = certificate_context([LEAF_PEM, RSA_PKCS8, ISSUER_PEM, ROOT_PEM].concat(), &[])
-            .with_crypto(Rs256OnlyProvider::default());
+            .with_crypto(reqsign_crypto_rustcrypto::default_provider().without_rsa_pss_sha256());
         let provider = ClientCertificateCredentialProvider::new();
         let error = provider
             .provide_credential(&ctx)
@@ -735,7 +706,7 @@ mod tests {
         // Fixed RS256 vector for the fixture key. The signature was cross-checked
         // with an independent RSA implementation before being recorded here.
         const EXPECTED_JWT: &str = "eyJhbGciOiJSUzI1NiIsInR5cCI6IkpXVCIsIng1dCI6Ijcxd3N5NGxsS0l6dFZyd25qa0U5RGMyVDY4YyJ9.eyJhdWQiOiJodHRwczovL2V4YW1wbGUuY29tL3Rva2VuIiwiZXhwIjoxLCJpc3MiOiJjbGllbnQiLCJqdGkiOiJqdGkiLCJuYmYiOjAsInN1YiI6ImNsaWVudCJ9.XrtIVf1jpj4EdPs4uEKh_MpYwk3ItE8ggsRe5ra4uTt4sRPIiKoNjGxG4FEJ_3Olo61tOhiBAxabdvq4Wo0JMEsrH2npV558kds9TYnsBdYKTPrWyqmJLRHAgDS5HW7shbCclHyKYPJUGbPCDmW14lCjZMWDP0ClJ6KoQjnkiO8R5RbhnqadxpDxPGJajQ1TMvlh55b8uTl8nY9MRJKCbZzFoGeYZOOET-Xasw73XKIlm0vb-Ke-GXvJMtjsfseMP5hP8RIRb8eKFHppta8FiAVEF_GJjLx7CmsRgoHjkl5UqwA86VW4NBwNj32XeSoVXtHQGBvXK3SV4aKgR9PWBg";
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         let thumbprint = "71wsy4llKIztVrwnjkE9Dc2T68c";
         let header = ClientAssertionHeader {
             alg: ClientAssertionAlgorithm::Rs256,
@@ -791,7 +762,7 @@ mod tests {
 
     #[test]
     fn malformed_client_certificate_private_key_is_credential_invalid() {
-        let crypto = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let crypto = reqsign_crypto_rustcrypto::default_provider();
         let err = ClientCertificateCredentialProvider::encode_jws(
             &crypto,
             &ClientAssertionHeader {

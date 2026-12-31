@@ -199,7 +199,7 @@ impl SignRequest for RequestSigner {
 }
 
 fn build_signature(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     ctx: &SigningRequest,
     cred: &Credential,
     now: Timestamp,

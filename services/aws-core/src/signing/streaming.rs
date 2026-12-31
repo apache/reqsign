@@ -160,7 +160,7 @@ impl StreamingSigner {
 
     fn sign_payload(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         algorithm: &str,
         previous_signature: &str,
         hashes: fmt::Arguments<'_>,

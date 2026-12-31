@@ -24,7 +24,7 @@ pub use reqsign_core::*;
 // The default cryptographic backend. Applications may install it process-wide;
 // `default_context` binds it conditionally when no global provider is installed.
 #[cfg(feature = "default-crypto")]
-pub use reqsign_crypto_rustcrypto::RustCryptoProvider;
+pub use reqsign_crypto_rustcrypto as rustcrypto;
 
 // Context utilities
 #[cfg(feature = "default-context")]
@@ -106,27 +106,21 @@ pub mod yandex_disk;
 
 #[cfg(all(test, feature = "aws-v4"))]
 mod tests {
-    use crate::crypto::CryptoProvider;
+    use crate::crypto::{CryptoProvider, Hash, Hmac};
     use crate::{Context, Result, StaticEnv, aws};
     use std::collections::HashMap;
 
     #[derive(Debug)]
     struct TestCryptoProvider;
 
-    impl CryptoProvider for TestCryptoProvider {
-        fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
-            Ok([1; 20])
-        }
-
-        fn sha256(&self, _: &[u8]) -> Result<[u8; 32]> {
+    impl Hash<32> for TestCryptoProvider {
+        fn hash(&self, _: &[u8]) -> Result<[u8; 32]> {
             Ok([2; 32])
         }
+    }
 
-        fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-            Ok([3; 20])
-        }
-
-        fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
+    impl Hmac<32> for TestCryptoProvider {
+        fn hmac(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
             Ok([4; 32])
         }
     }
@@ -134,7 +128,11 @@ mod tests {
     #[tokio::test]
     async fn default_signer_works_without_default_context_feature() {
         let ctx = Context::new()
-            .with_crypto(TestCryptoProvider)
+            .with_crypto(
+                CryptoProvider::new()
+                    .with_sha256(TestCryptoProvider)
+                    .with_hmac_sha256(TestCryptoProvider),
+            )
             .with_env(StaticEnv {
                 home_dir: None,
                 envs: HashMap::from([

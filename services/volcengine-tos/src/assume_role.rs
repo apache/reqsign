@@ -35,7 +35,7 @@ use std::time::Duration;
 
 use http::header::{AUTHORIZATION, HeaderValue};
 use reqsign_core::crypto::CryptoProvider;
-use reqsign_core::hash::{hex_hmac_sha256, hex_sha256, hmac_sha256};
+use reqsign_core::hash::{hex_hmac_sha256, hex_sha256};
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, GrantCredential, Result, SigningCredential};
 use serde::Deserialize;
@@ -363,7 +363,7 @@ impl AssumeRoleGranter {
 
     fn build_request(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         credential: &Credential,
         duration_seconds: Option<u64>,
         signing_time: Timestamp,
@@ -571,16 +571,16 @@ fn canonical_query_string(params: &BTreeMap<String, String>) -> String {
 }
 
 fn derive_signing_key(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     secret: &str,
     date: &str,
     region: &str,
     service: &str,
 ) -> Result<Vec<u8>> {
-    let date_key = hmac_sha256(provider, secret.as_bytes(), date.as_bytes())?;
-    let region_key = hmac_sha256(provider, &date_key, region.as_bytes())?;
-    let service_key = hmac_sha256(provider, &region_key, service.as_bytes())?;
-    Ok(hmac_sha256(provider, &service_key, b"request")?.to_vec())
+    let date_key = provider.hmac_sha256(secret.as_bytes(), date.as_bytes())?;
+    let region_key = provider.hmac_sha256(&date_key, region.as_bytes())?;
+    let service_key = provider.hmac_sha256(&region_key, service.as_bytes())?;
+    Ok(provider.hmac_sha256(&service_key, b"request")?.to_vec())
 }
 
 #[derive(Deserialize)]

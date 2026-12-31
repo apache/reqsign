@@ -107,38 +107,30 @@ browser-backed implementations. See
 
 ## Crypto provider
 
-Signers resolve their crypto provider through `ctx.crypto_provider()`.
-An explicit `Context::with_crypto` binding takes precedence over the
-process-wide default. You can select RustCrypto either way.
+A `CryptoProvider` holds independent, synchronous operations. Use
+`with_<slot>` to override an operation and `or` to fill empty slots before
+binding the provider. `ctx.crypto_provider()` prefers the explicit binding,
+then the process-wide provider from `CryptoProvider::get_default()`.
 
 ```rust
-use reqsign::{Context, RustCryptoProvider, Signer};
+use reqsign::{Context, rustcrypto};
 
 // Explicit provider for this context.
-let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+let ctx = Context::new().with_crypto(rustcrypto::default_provider());
 
 // Or install before constructing facade contexts to select one provider.
-RustCryptoProvider::install_default()
+rustcrypto::default_provider().install_default()
     .map_err(|_| "a CryptoProvider is already installed")?;
 ```
 
-The provider handles hashing, MACs, asymmetric signatures, AES-GCM and
-random generation. The one exception is [Upyun](./providers/upyun.mdx).
-The signer in this source tree derives its key locally as the lowercase hex
-MD5 of the operator password. The provider still computes HMAC-SHA1. Selecting a FIPS backend
-does not make Upyun signing FIPS compliant.
-
+Upyun derives its legacy MD5 key privately and delegates HMAC-SHA-1 to the provider.
 A bare `Context::new()` starts unbound and returns `ConfigInvalid` when signing
 needs crypto without a global provider. The facade's `default-crypto` feature
 makes `default_context()` bind RustCrypto only when the process-wide slot is
-empty at construction. It never writes the slot. Contexts already bound to
-RustCrypto keep that binding when a global provider is installed later.
-
-Service features alone do not pull in RustCrypto. With `default-crypto`,
-the facade still enables RustCrypto's `md5` feature for `upyun` to preserve
-compatibility on the core 4.x line. The `reqsign-upyun` 1.0.0 and 1.0.1
-releases require both MD5 and HMAC-SHA1 from the provider.
-
+empty at construction; it never writes the slot. Its service features weakly
+select only the backend algorithms they need, and a service feature alone does
+not pull the backend. A context that already binds RustCrypto keeps it, and an
+explicit `with_crypto` binding always wins.
 Applications choose the provider, and integrating middleware such as OpenDAL
 must not install a global default. See
 [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md)

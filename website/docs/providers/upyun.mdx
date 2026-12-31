@@ -63,14 +63,9 @@ credentials are unscoped unless the caller sets a bucket. The default source
 and prepended providers fail closed: a provider error is returned instead of
 falling through to a lower-priority source.
 
-Reqsign 0.21.0 and 0.22.0 ship `reqsign-upyun` 1.0.0 and 1.0.1 respectively.
-Both require provider MD5 and HMAC-SHA1. The default facade setup above
-includes both. If you use either signer directly with RustCrypto 2.x, enable
-its `upyun` preset or `md5` feature.
-
-The signer in this source tree derives its key locally as the lowercase hex
-MD5 of the operator password. It needs only HMAC-SHA1 from the provider.
-Selecting a FIPS backend does not make Upyun signing FIPS compliant.
+Upyun needs only HMAC-SHA-1 from the configured provider. The service derives
+the operator signing key with MD5 outside that provider. Avoid this protocol
+when policy forbids MD5, even when using a FIPS backend.
 
 The signer adds `Date` and `Authorization`. Set `Content-MD5` before signing
 when the request body should participate in the signature. The signed URI is

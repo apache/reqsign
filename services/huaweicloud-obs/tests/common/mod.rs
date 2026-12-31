@@ -18,5 +18,5 @@
 use reqsign_core::Context;
 
 pub fn test_context() -> Context {
-    Context::new().with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+    Context::new().with_crypto(reqsign_crypto_rustcrypto::default_provider())
 }

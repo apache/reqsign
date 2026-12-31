@@ -23,7 +23,7 @@ use anyhow::Result;
 use http::{HeaderValue, Request, header, request::Parts};
 use reqsign::aws::{v4, v4a};
 use reqsign::time::Timestamp;
-use reqsign::{Context, ErrorKind, RustCryptoProvider, SignRequest, Signer};
+use reqsign::{Context, ErrorKind, SignRequest, Signer, rustcrypto};
 use v4::{
     Credential, EMPTY_STRING_SHA256, PayloadChecksumMode, PayloadHash, SessionTokenMode,
     UriPathNormalizationMode, constants::X_AMZ_CONTENT_SHA_256,
@@ -92,7 +92,7 @@ fn static_signer(
 
 fn signers(time: &str) -> Result<[Signer<Credential>; 2]> {
     let time = time.parse()?;
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let credential = credential("fixture-access-key", None);
     Ok([
         static_signer(&context, v4_signer(time), &credential),
@@ -134,7 +134,7 @@ async fn assert_resigning_modes<S: SignRequest<Credential = Credential>>(
     first_signer: impl Fn(Timestamp) -> S,
     retry_signer: impl Fn(Timestamp) -> S,
 ) -> Result<()> {
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let first_time = "2024-12-31T23:59:59Z".parse()?;
     let retry_time = "2025-01-01T00:00:01Z".parse()?;
     let first = first_signer(first_time);
@@ -245,7 +245,7 @@ fn assert_request_unchanged(actual: &Parts, original: &Parts) {
 
 #[tokio::test]
 async fn exclude_mode_rejects_a_conflicting_query_token() -> Result<()> {
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let time = "2025-01-01T00:00:01Z".parse()?;
     let credential = credential("fixture-access-key", Some("fixture-token"));
     let v4_express = v4::RequestSigner::new("s3express", REGION)
@@ -316,7 +316,7 @@ async fn retry_preserves_auth_named_fields_of_the_other_algorithm() -> Result<()
 
 #[tokio::test]
 async fn s3_express_standard_authentication_preserves_the_caller_express_token() -> Result<()> {
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let first = static_signer(
         &context,
         v4::RequestSigner::new("s3express", REGION)
@@ -435,7 +435,7 @@ async fn incomplete_aws_authorization_keeps_caller_headers() -> Result<()> {
 
 #[tokio::test]
 async fn mixed_authorization_values_preserve_only_the_caller_values_on_presign() -> Result<()> {
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let time: Timestamp = "2024-12-31T23:59:59Z".parse()?;
     let credential = credential("fixture-access-key", Some("fixture-session-token"));
     let first_signers = [
@@ -665,7 +665,7 @@ async fn explicit_payload_hash_survives_resigning_without_a_generated_header() -
 async fn assert_payload_hash_on_retry<S: SignRequest<Credential = Credential>>(
     new_signer: impl Fn(Timestamp) -> S,
 ) -> Result<()> {
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let first_time = "2024-12-31T23:59:59Z".parse()?;
     let retry_time = "2025-01-01T00:00:01Z".parse()?;
     let initial_credential = credential("first-access-key", Some("first-token"));
@@ -740,7 +740,7 @@ async fn retries_use_the_normalized_path_and_exclude_configured_headers() -> Res
         HeaderValue::from_static(v4::EMPTY_STRING_SHA256),
     );
 
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let credential = credential("fixture-access-key", None);
     let retry_time = "2025-01-01T00:00:01Z";
     let time = retry_time.parse()?;

@@ -21,32 +21,11 @@ use reqsign::crypto::CryptoProvider;
 #[cfg(feature = "default-context")]
 use reqsign::default_context;
 use reqsign::upyun::{StaticCredentialProvider, default_signer};
-use reqsign::{Context, ErrorKind, Result};
+use reqsign::{Context, ErrorKind};
 #[cfg(all(feature = "default-context", feature = "default-crypto"))]
-use reqsign::{FileRead, StaticEnv};
+use reqsign::{FileRead, Result, StaticEnv};
 #[cfg(all(feature = "default-context", feature = "default-crypto"))]
 use std::collections::HashMap;
-
-#[derive(Debug)]
-struct UnsupportedProvider;
-
-impl CryptoProvider for UnsupportedProvider {
-    fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-
-    fn sha256(&self, _: &[u8]) -> Result<[u8; 32]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-
-    fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-
-    fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-}
 
 #[cfg(all(feature = "default-context", feature = "default-crypto"))]
 #[derive(Debug)]
@@ -130,7 +109,7 @@ async fn default_signer_uses_context_crypto_with_static_credentials() {
 
 #[tokio::test]
 async fn default_signer_uses_an_explicitly_selected_context_provider() {
-    let context = Context::new().with_crypto(UnsupportedProvider);
+    let context = Context::new().with_crypto(CryptoProvider::new());
     let signer = default_signer(context, "bucket")
         .with_credential_provider(StaticCredentialProvider::new("operator", "password"));
     let mut parts = http::Request::put("https://v0.api.upyun.com/bucket/object.txt")

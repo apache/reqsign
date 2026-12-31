@@ -176,7 +176,7 @@
 //! The crate also provides utility modules:
 //!
 //! - [`crypto`]: Process-wide cryptographic provider
-//! - [`hash`]: Cryptographic hashing and encoding utilities
+//! - [`hash`]: Base64 encoding and encoded digests and MACs
 //! - [`time`]: Time manipulation utilities
 //! - [`utils`]: General utilities including data redaction
 

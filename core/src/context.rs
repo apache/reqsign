@@ -15,7 +15,7 @@
 // specific language governing permissions and limitations
 // under the License.
 
-use crate::crypto::{self, CryptoProvider};
+use crate::crypto::CryptoProvider;
 use crate::{BoxedFuture, Error, MaybeSend, Result};
 use bytes::Bytes;
 use std::collections::HashMap;
@@ -37,7 +37,7 @@ use std::time::Duration;
 ///
 /// Crypto operations resolve through the context. Resolution prefers a provider
 /// bound with [`Context::with_crypto`], then the process-wide provider installed
-/// with [`crate::crypto::install_default`]. A bare `Context::new()` has no
+/// with [`CryptoProvider::install_default`]. A bare `Context::new()` has no
 /// explicit binding and returns [`crate::ErrorKind::ConfigInvalid`] when crypto
 /// is first needed without a process-wide provider. Creating or cloning a
 /// context never installs or freezes a global provider.
@@ -58,7 +58,7 @@ pub struct Context {
     env: Arc<dyn Env>,
     cmd: Arc<dyn CommandExecuteDyn>,
     sleep: Arc<dyn SleepDyn>,
-    crypto: Option<Arc<dyn CryptoProvider>>,
+    crypto: Option<Arc<CryptoProvider>>,
 }
 
 impl Debug for Context {
@@ -142,7 +142,7 @@ impl Context {
     /// An explicitly bound provider has the highest priority for every crypto
     /// operation performed through this context. It does not affect the
     /// process-wide provider or other contexts.
-    pub fn with_crypto(mut self, provider: impl CryptoProvider) -> Self {
+    pub fn with_crypto(mut self, provider: CryptoProvider) -> Self {
         self.crypto = Some(Arc::new(provider));
         self
     }
@@ -153,18 +153,18 @@ impl Context {
     ///
     /// 1. the provider bound with [`Context::with_crypto`];
     /// 2. the process-wide provider installed with
-    ///    [`crate::crypto::install_default`].
+    ///    [`CryptoProvider::install_default`].
     ///
     /// If neither is available this returns [`crate::ErrorKind::ConfigInvalid`]
     /// at the point of use. Resolution never installs or freezes a provider.
     /// An unbound context observes the current process-wide registration; a
     /// context that already has an explicit binding keeps it.
-    pub fn crypto_provider(&self) -> Result<&dyn CryptoProvider> {
+    pub fn crypto_provider(&self) -> Result<&CryptoProvider> {
         if let Some(provider) = &self.crypto {
-            return Ok(provider.as_ref());
+            return Ok(provider);
         }
-        if let Some(provider) = crypto::get_default() {
-            return Ok(provider.as_ref());
+        if let Some(provider) = CryptoProvider::get_default() {
+            return Ok(provider);
         }
 
         Err(Error::config_invalid(

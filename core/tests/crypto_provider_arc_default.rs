@@ -15,27 +15,30 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! This test binary installs the process-wide provider on purpose. Keep it
-//! separate so the Arc forwarding tests cannot observe that global state.
-
-mod support;
-
+use reqsign_core::crypto::{CryptoProvider, SecureRandom};
 use std::sync::Arc;
 
-use reqsign_core::crypto::{CryptoProvider, get_default, install_default};
-use support::crypto_arc::MarkerProvider;
+#[derive(Debug)]
+struct Fixed;
+
+impl SecureRandom for Fixed {
+    fn fill(&self, dest: &mut [u8]) -> reqsign_core::Result<()> {
+        dest.fill(7);
+        Ok(())
+    }
+}
 
 #[test]
-fn install_default_accepts_an_arc_dyn_provider() {
-    let provider: Arc<dyn CryptoProvider> = Arc::new(MarkerProvider);
-
-    install_default(provider).expect("an Arc<dyn CryptoProvider> must install");
-    let installed = get_default().expect("the provider must be installed");
-
-    assert_eq!(
-        installed
-            .sha256(b"marker input")
-            .expect("the installed Arc provider must forward sha256"),
-        [2; 32]
-    );
+fn installed_provider_forwards_to_shared_random_source() {
+    let random: Arc<dyn SecureRandom> = Arc::new(Fixed);
+    CryptoProvider::new()
+        .with_random(random)
+        .install_default()
+        .unwrap();
+    let mut bytes = [0; 8];
+    CryptoProvider::get_default()
+        .unwrap()
+        .fill_random(&mut bytes)
+        .unwrap();
+    assert_eq!(bytes, [7; 8]);
 }

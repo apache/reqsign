@@ -384,7 +384,7 @@ impl UserDelegationSharedAccessSignature {
         self
     }
 
-    fn signature(&self, provider: &dyn CryptoProvider) -> Result<String> {
+    fn signature(&self, provider: &CryptoProvider) -> Result<String> {
         let canonicalized_resource = self.resource.canonicalized_resource(&self.account);
         let start = self
             .start
@@ -431,7 +431,7 @@ impl UserDelegationSharedAccessSignature {
         hash::base64_hmac_sha256(provider, &decoded_key, string_to_sign.as_bytes())
     }
 
-    pub(crate) fn token(&self, provider: &dyn CryptoProvider) -> Result<Vec<(String, String)>> {
+    pub(crate) fn token(&self, provider: &CryptoProvider) -> Result<Vec<(String, String)>> {
         let mut elements: Vec<(String, String)> = vec![
             ("sv".to_string(), self.sas_version.clone()),
             ("se".to_string(), self.expiry.format_rfc3339_zulu()),

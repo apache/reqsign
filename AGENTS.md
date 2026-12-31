@@ -47,17 +47,19 @@ security boundary and its relationship to OpenDAL and other host applications.
 
 ### Crypto Provider
 
-Signing cryptography goes through a `reqsign_core::crypto::CryptoProvider`
-resolved by `Context` (explicit binding, then the process-wide registration).
-The sole exception is Upyun's private RFC 1321 password derivation. Its
-HMAC-SHA1 still uses the provider. Keep crypto implementation dependencies
-out of core and services. `reqsign-core` exposes no public JWT module or feature. Azure
-and Google own their private JWS formatting. `reqsign-crypto-rustcrypto`
-keeps SHA-1, SHA-256, and HMAC unconditional. Its optional `md5`, `rsa`,
-`p256`, and `aes-gcm` features are disabled by default. Direct users can
-also select service presets or `all`. The facade has no
-algorithm features. Its weak backend mappings retain `upyun` → `md5`
-for compatibility. Follow
+Use the concrete `reqsign_core::crypto::CryptoProvider` for shared signing
+primitives. Each of its ten optional slots holds a synchronous component.
+`Context` prefers an explicit binding to the process-wide registration.
+Only explicit `CryptoProvider::or` composition fills empty slots. Keep
+implementation dependencies in `crypto/*`. Upyun alone owns a private RFC 1321
+password derivation for its legacy protocol. Never expose it as a provider slot.
+Azure and Google own private JWS formatting. Core has no JWT module or feature.
+Each backend depends only on `reqsign-core` within this repository, including
+test dependencies. RustCrypto includes SHA-1, SHA-256 and their HMACs by
+default, plus system randomness on native and WASI targets. Optional features
+are `hmac-sha512`, `rsa`, `p256`, `aes-gcm` and the explicit `wasm-js` opt-in.
+The facade exposes only service features for selecting
+algorithms and uses weak dependencies. Follow
 [docs/crypto-provider.md](docs/crypto-provider.md) as the source of truth for
 the provider contract, resolution and installation ownership, error semantics,
 and the official RustCrypto, AWS-LC, and BoringSSL implementations.

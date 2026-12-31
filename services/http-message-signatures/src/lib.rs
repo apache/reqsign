@@ -35,9 +35,9 @@
 //!
 //! Algorithms are provided by the selected [`reqsign_core::crypto::CryptoProvider`]. HMAC needs the
 //! provider's `hmac_sha256` operation. RSA needs its
-//! `rsa_pkcs1v15_sha256_sign` operation. Enable the `http-message-signatures`
-//! preset on `reqsign-crypto-rustcrypto` 2.x for native RSA signing. RSA returns
-//! `ConfigInvalid` on `wasm32-unknown-unknown`.
+//! `rsa_pkcs1v15_sha256_sign` operation. Enable the `rsa` feature on
+//! `reqsign-crypto-rustcrypto` for native RSA signing. On WASM, also enable
+//! `wasm-js` or supply a CSPRNG with `provider_with_random`.
 //!
 //! On `wasm32-unknown-unknown`, request signing requires a JavaScript host such
 //! as a browser or Node through wasm-bindgen. Jiff is built with its `js`
@@ -71,7 +71,7 @@
 //! ```no_run
 //! use http::header::HeaderName;
 //! use reqsign_core::{Context, Signer};
-//! use reqsign_crypto_rustcrypto::RustCryptoProvider;
+//! use reqsign_crypto_rustcrypto::default_provider;
 //! use reqsign_http_message_signatures::{
 //!     Component, Credential, RequestSigner, StaticCredentialProvider,
 //! };
@@ -89,7 +89,7 @@
 //!     ],
 //! )?;
 //!
-//! let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+//! let ctx = Context::new().with_crypto(default_provider());
 //! let signer = Signer::new(ctx, provider, request_signer);
 //!
 //! let mut parts = http::Request::builder()

@@ -40,5 +40,5 @@ pub use sign_request::RequestSigner;
 
 #[cfg(test)]
 pub(crate) fn test_context() -> reqsign_core::Context {
-    reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+    reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::default_provider())
 }

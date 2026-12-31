@@ -28,11 +28,8 @@ import tomllib
 
 from facade_features import NON_SERVICE_FEATURES, SERVICE_ALGORITHMS
 
-ALGORITHMS = {"md5", "rsa", "p256", "aes-gcm"}
-PRESETS = {
-    name: algorithms for name, algorithms in SERVICE_ALGORITHMS.items() if algorithms
-}
-BACKEND_FEATURES = {"default", "all", *ALGORITHMS, *PRESETS}
+ALGORITHMS = {"hmac-sha512", "rsa", "p256", "aes-gcm"}
+BACKEND_FEATURES = {"default", "wasm-js", *ALGORITHMS}
 REMOVED_FACADE_FEATURES = {"google-credential-access-boundary-client-side"}
 
 
@@ -66,32 +63,30 @@ def check_backend(root: Path, metadata: dict) -> None:
         f"unexpected backend features: {sorted(features)}"
     )
     assert features["default"] == [], f"unexpected backend defaults: {features['default']}"
-    assert set(features["all"]) == ALGORITHMS, features["all"]
-    for name, algorithms in PRESETS.items():
-        assert set(features[name]) == algorithms, (
-            f"unexpected {name} preset: {features[name]}"
-        )
-    assert features["md5"] == ["dep:md-5"], features["md5"]
-    assert features["rsa"] == ["dep:rsa"], features["rsa"]
-    assert features["p256"] == ["dep:p256"], features["p256"]
-    assert features["aes-gcm"] == ["dep:aes-gcm", "dep:getrandom"], features["aes-gcm"]
+    assert features["hmac-sha512"] == []
+    assert features["rsa"] == ["dep:rsa"]
+    assert features["p256"] == ["dep:p256"]
+    assert features["aes-gcm"] == ["dep:aes-gcm"]
+    assert features["wasm-js"] == ["dep:js-sys", "dep:wasm-bindgen"]
 
     dependencies = manifest["dependencies"]
-    assert dependencies["md-5"].get("optional") is True, "md-5 must be optional"
-    assert dependencies["p256"].get("optional") is True, "p256 must be optional"
-    assert dependencies["p256"].get("default-features") is False, (
-        "p256 must disable default features"
-    )
-
-    target_dependencies = manifest["target"]['cfg(not(target_arch = "wasm32"))'][
-        "dependencies"
-    ]
-    for name in ("rsa", "aes-gcm", "getrandom"):
-        assert target_dependencies[name].get("optional") is True, (
-            f"{name} must be optional"
+    assert "md-5" not in dependencies
+    for name in ("rsa", "p256", "aes-gcm"):
+        assert dependencies[name].get("optional") is True, f"{name} must be optional"
+        assert dependencies[name].get("default-features") is False, (
+            f"{name} must disable default features"
         )
-    assert target_dependencies["aes-gcm"].get("default-features") is False, (
-        "aes-gcm must disable default features"
+
+    web = 'all(target_arch = "wasm32", target_os = "unknown")'
+    native_deps = manifest["target"][f"cfg(not({web}))"]["dependencies"]
+    web_deps = manifest["target"][f"cfg({web})"]["dependencies"]
+    assert native_deps["getrandom"] == "0.4"
+    assert all(web_deps[name]["optional"] for name in ("js-sys", "wasm-bindgen"))
+    assert all(
+        dep.get("package", name) != "getrandom"
+        for deps in (dependencies, web_deps)
+        for name, dep in deps.items()
+        if isinstance(dep, dict)
     )
 
     package_features = package(metadata, "reqsign-crypto-rustcrypto")["features"]

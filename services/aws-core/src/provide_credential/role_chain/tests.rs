@@ -57,7 +57,7 @@ impl Files {
     }
 
     fn sso_token(&self, home: &str, session: &str) {
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         let digest = hex_sha1(&provider, session.as_bytes()).expect("SSO cache key must hash");
         self.put(
             &format!("{home}/.aws/sso/cache/{digest}.json"),

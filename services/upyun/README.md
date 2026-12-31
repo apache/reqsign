@@ -14,11 +14,8 @@ the caller.
 > Signing needs a `CryptoProvider` resolved through the `Context`: bind one with
 > `Context::with_crypto`, install a process-wide default, or use a facade
 > `default_context()` (which binds RustCrypto when the global slot is empty). A
-> bare `Context::new()` starts unbound. The provider performs
-> HMAC-SHA1. This signer derives the key locally as the lowercase hex MD5 of the
-> operator password, even when the provider disables MD5. Selecting a FIPS
-> backend does not make Upyun signing FIPS compliant.
-> See [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
+> bare `Context::new()` starts unbound. The provider only needs HMAC-SHA-1. See
+> [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
 
 On `wasm32-unknown-unknown`, this crate enables Jiff's `js` feature because the
 default signer reads the current time for the `Date` header. A wasm-bindgen
@@ -27,17 +24,17 @@ clock.
 
 ## Quick Start
 
-With `reqsign-upyun` 1.0.0 or 1.0.1, enable the `upyun` preset on
-`reqsign-crypto-rustcrypto` 2.x for provider MD5. The signer in this source
-tree works without optional RustCrypto features.
+The default RustCrypto operations suffice. Upyun derives its legacy key from
+the operator password using MD5 inside this service, outside the selected backend.
+Avoid Upyun if your deployment prohibits MD5.
 
 ```rust,no_run
 use reqsign_core::{Context, Signer};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_upyun::{RequestSigner, StaticCredentialProvider};
 
 # async fn example() -> reqsign_core::Result<()> {
-let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+let ctx = Context::new().with_crypto(default_provider());
 let signer = Signer::new(
     ctx,
     StaticCredentialProvider::new("operator", "password"),

@@ -17,15 +17,15 @@
 
 mod support;
 
-use reqsign_core::crypto::{get_default, install_default};
-use support::TestProvider;
+use reqsign_core::crypto::CryptoProvider;
+use support::provider;
 
 #[test]
 fn early_lookup_does_not_freeze_an_unset_provider() {
     assert!(
-        get_default().is_none(),
+        CryptoProvider::get_default().is_none(),
         "this binary starts without a provider"
     );
-    assert!(install_default(TestProvider::new("first")).is_ok());
-    assert!(get_default().is_some());
+    assert!(provider(1).install_default().is_ok());
+    assert!(CryptoProvider::get_default().is_some());
 }

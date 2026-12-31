@@ -50,7 +50,9 @@ impl FileRead for KeyFile {
 fn context(pem: &[u8], provider: RecordingProvider) -> Context {
     crate::common::test_context()
         .with_file_read(KeyFile(pem.to_vec()))
-        .with_crypto(provider)
+        .with_crypto(
+            reqsign_crypto_rustcrypto::default_provider().with_rsa_pkcs1v15_sha256(provider),
+        )
 }
 
 fn pem_with_line_ending(pem: &str, crlf: bool) -> String {

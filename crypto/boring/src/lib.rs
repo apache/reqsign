@@ -21,15 +21,9 @@
 //! APIs. Each call creates and drops its own BoringSSL context, so concurrent
 //! calls do not share mutable state and the crate contains no `unsafe` code.
 //!
-//! MD5 is available only when BoringSSL is not running in FIPS mode. FIPS does
-//! not approve MD5, so [`CryptoProvider::md5`] returns `ConfigInvalid` instead
-//! of computing a digest that the deployment's security policy excludes.
-//!
 //! This crate is excluded from the reqsign workspace: building it requires a
 //! C/C++ toolchain and CMake, and the main workspace must stay pure Rust. The
 //! `fips` feature forwards to `boring/fips`.
-
-use std::sync::Arc;
 
 use boring::aead::{AeadCtx, Algorithm};
 use boring::bn::{BigNum, BigNumContext};
@@ -44,23 +38,19 @@ use boring::sign::{RsaPssSaltlen, Signer};
 use reqsign_core::crypto::{self, CryptoProvider};
 use reqsign_core::{Error, Result};
 
-/// BoringSSL implementation of [`CryptoProvider`].
-#[derive(Debug, Default)]
-pub struct BoringCryptoProvider;
-
-impl BoringCryptoProvider {
-    /// Create a BoringSSL provider.
-    pub fn new() -> Self {
-        Self
-    }
-
-    /// Install this provider as the process-wide default.
-    ///
-    /// See [`reqsign_core::crypto::install_default`] for the installation
-    /// contract.
-    pub fn install_default() -> std::result::Result<(), Arc<dyn CryptoProvider>> {
-        crypto::install_default(Self)
-    }
+/// Build a provider with all ten operations enabled.
+pub fn default_provider() -> CryptoProvider {
+    CryptoProvider::new()
+        .with_sha1(Sha1)
+        .with_sha256(Sha256)
+        .with_hmac_sha1(HmacSha1)
+        .with_hmac_sha256(HmacSha256)
+        .with_hmac_sha512(HmacSha512)
+        .with_rsa_pkcs1v15_sha256(RsaPkcs1v15Sha256)
+        .with_rsa_pss_sha256(RsaPssSha256)
+        .with_ecdsa_p256_sha256(EcdsaP256Sha256)
+        .with_aes_gcm(AesGcm)
+        .with_random(Random)
 }
 
 fn unexpected(
@@ -134,37 +124,62 @@ fn p256_private_key(private_key_scalar: &[u8; 32]) -> Result<EcKey<Private>> {
         .map_err(|e| unexpected("failed to build the P-256 private key", e))
 }
 
-impl CryptoProvider for BoringCryptoProvider {
-    fn sha1(&self, input: &[u8]) -> Result<[u8; 20]> {
+/// SHA-1 component.
+#[derive(Debug, Clone, Copy)]
+pub struct Sha1;
+
+impl crypto::Hash<20> for Sha1 {
+    fn hash(&self, input: &[u8]) -> Result<[u8; 20]> {
         digest(MessageDigest::sha1(), input)
     }
+}
 
-    fn sha256(&self, input: &[u8]) -> Result<[u8; 32]> {
+/// SHA-256 component.
+#[derive(Debug, Clone, Copy)]
+pub struct Sha256;
+
+impl crypto::Hash<32> for Sha256 {
+    fn hash(&self, input: &[u8]) -> Result<[u8; 32]> {
         digest(MessageDigest::sha256(), input)
     }
+}
 
-    fn md5(&self, input: &[u8]) -> Result<[u8; 16]> {
-        if boring::fips::enabled() {
-            return Err(Error::config_invalid(
-                "BoringSSL FIPS mode does not support MD5",
-            ));
-        }
-        digest(MessageDigest::md5(), input)
-    }
+/// HMAC-SHA1 component.
+#[derive(Debug, Clone, Copy)]
+pub struct HmacSha1;
 
-    fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {
+impl crypto::Hmac<20> for HmacSha1 {
+    fn hmac(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {
         hmac(MessageDigest::sha1(), key, input)
     }
+}
 
-    fn hmac_sha256(&self, key: &[u8], input: &[u8]) -> Result<[u8; 32]> {
+/// HMAC-SHA256 component.
+#[derive(Debug, Clone, Copy)]
+pub struct HmacSha256;
+
+impl crypto::Hmac<32> for HmacSha256 {
+    fn hmac(&self, key: &[u8], input: &[u8]) -> Result<[u8; 32]> {
         hmac(MessageDigest::sha256(), key, input)
     }
+}
 
-    fn hmac_sha512(&self, key: &[u8], input: &[u8]) -> Result<[u8; 64]> {
+/// HMAC-SHA512 component.
+#[derive(Debug, Clone, Copy)]
+pub struct HmacSha512;
+
+impl crypto::Hmac<64> for HmacSha512 {
+    fn hmac(&self, key: &[u8], input: &[u8]) -> Result<[u8; 64]> {
         hmac(MessageDigest::sha512(), key, input)
     }
+}
 
-    fn rsa_pkcs1v15_sha256_sign(&self, private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>> {
+/// RSA PKCS#1 v1.5 SHA-256 signing component.
+#[derive(Debug, Clone, Copy)]
+pub struct RsaPkcs1v15Sha256;
+
+impl crypto::RsaSign for RsaPkcs1v15Sha256 {
+    fn sign(&self, private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>> {
         let private_key = rsa_private_key(private_key_pem)?;
         let mut signer = Signer::new(MessageDigest::sha256(), &private_key)
             .map_err(|e| unexpected("failed to initialize RSA signing", e))?;
@@ -175,8 +190,14 @@ impl CryptoProvider for BoringCryptoProvider {
             .sign_oneshot_to_vec(message)
             .map_err(|e| unexpected("RSA PKCS#1 v1.5 SHA-256 signing failed", e))
     }
+}
 
-    fn rsa_pss_sha256_sign(&self, private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>> {
+/// RSA-PSS SHA-256 signing component.
+#[derive(Debug, Clone, Copy)]
+pub struct RsaPssSha256;
+
+impl crypto::RsaSign for RsaPssSha256 {
+    fn sign(&self, private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>> {
         let private_key = rsa_private_key(private_key_pem)?;
         if private_key.bits() < 2048 {
             return Err(Error::credential_invalid(
@@ -199,12 +220,14 @@ impl CryptoProvider for BoringCryptoProvider {
             .sign_oneshot_to_vec(message)
             .map_err(|e| unexpected("RSA-PSS SHA-256 signing failed", e))
     }
+}
 
-    fn ecdsa_p256_sha256_sign(
-        &self,
-        private_key_scalar: &[u8; 32],
-        message: &[u8],
-    ) -> Result<Vec<u8>> {
+/// ECDSA P-256 SHA-256 signing component.
+#[derive(Debug, Clone, Copy)]
+pub struct EcdsaP256Sha256;
+
+impl crypto::EcdsaP256Sign for EcdsaP256Sha256 {
+    fn sign(&self, private_key_scalar: &[u8; 32], message: &[u8]) -> Result<Vec<u8>> {
         let private_key = p256_private_key(private_key_scalar)?;
         let digest = digest::<32>(MessageDigest::sha256(), message)?;
         let signature = EcdsaSig::sign(&digest, &private_key)
@@ -213,8 +236,14 @@ impl CryptoProvider for BoringCryptoProvider {
             .to_der()
             .map_err(|e| unexpected("failed to encode the ECDSA signature", e))
     }
+}
 
-    fn aes_gcm_encrypt(
+/// AES-GCM encryption component.
+#[derive(Debug, Clone, Copy)]
+pub struct AesGcm;
+
+impl crypto::AesGcmEncrypt for AesGcm {
+    fn encrypt(
         &self,
         key: &[u8],
         nonce: &[u8; 12],
@@ -240,8 +269,14 @@ impl CryptoProvider for BoringCryptoProvider {
         ciphertext.extend_from_slice(tag);
         Ok(ciphertext)
     }
+}
 
-    fn fill_random(&self, dest: &mut [u8]) -> Result<()> {
+/// Cryptographically secure random byte source.
+#[derive(Debug, Clone, Copy)]
+pub struct Random;
+
+impl crypto::SecureRandom for Random {
+    fn fill(&self, dest: &mut [u8]) -> Result<()> {
         boring::rand::rand_bytes(dest)
             .map_err(|e| unexpected("BoringSSL random generation failed", e))
     }

@@ -831,7 +831,7 @@ impl ServiceSharedAccessSignature {
 
     fn signature_with_decoded_key(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         decoded_key: &[u8],
     ) -> reqsign_core::Result<String> {
         hash::base64_hmac_sha256(provider, decoded_key, self.string_to_sign().as_bytes())
@@ -839,7 +839,7 @@ impl ServiceSharedAccessSignature {
 
     fn token_with_decoded_key(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         decoded_key: &[u8],
     ) -> reqsign_core::Result<Vec<(String, String)>> {
         self.validate()?;
@@ -884,7 +884,7 @@ impl ServiceSharedAccessSignature {
     /// a [`Context`] resolve it with `context.crypto_provider()?`. Supply the
     /// matching `snapshot` or `versionid` request query parameter separately
     /// when using a snapshot or version SAS.
-    pub fn token(&self, provider: &dyn CryptoProvider) -> Result<Vec<(String, String)>> {
+    pub fn token(&self, provider: &CryptoProvider) -> Result<Vec<(String, String)>> {
         let decoded_key = hash::base64_decode(&self.key)?;
         self.token_with_decoded_key(provider, &decoded_key)
     }
@@ -1186,7 +1186,7 @@ mod tests {
         );
 
         let token_content = sign
-            .token(&reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+            .token(&reqsign_crypto_rustcrypto::default_provider())
             .expect("token generation failed");
         let token = token_content
             .iter()
@@ -1452,7 +1452,7 @@ mod tests {
         assert_eq!(
             encode_query_pairs(
                 &direct
-                    .token(&reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+                    .token(&reqsign_crypto_rustcrypto::default_provider())
                     .expect("compatibility signer must succeed"),
             ),
             token
@@ -1471,7 +1471,7 @@ mod tests {
             None,
         )
         .with_response_overrides(test_response_overrides());
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         assert_eq!(
             signer.token(&provider).unwrap_err().kind(),
             ErrorKind::RequestInvalid
@@ -1507,7 +1507,7 @@ mod tests {
         )
         .with_version("2015-02-21")
         .with_response_overrides(test_response_overrides());
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         assert_eq!(
             signer.string_to_sign(),
             concat!(

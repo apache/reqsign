@@ -17,12 +17,12 @@
 
 use std::sync::{Arc, Mutex};
 
-use reqsign_core::crypto::CryptoProvider;
+use reqsign_core::crypto::RsaSign;
 use reqsign_core::{Context, Result};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 
 pub fn test_context() -> Context {
-    Context::new().with_crypto(RustCryptoProvider::new())
+    Context::new().with_crypto(default_provider())
 }
 
 #[allow(dead_code)]
@@ -33,7 +33,7 @@ pub struct RsaCall {
     pub signature: Vec<u8>,
 }
 
-/// Delegates every operation to RustCrypto while recording RSA signing calls.
+/// Record the inputs and outputs of RustCrypto RS256 signing.
 #[allow(dead_code)]
 #[derive(Clone, Debug, Default)]
 pub struct RecordingProvider {
@@ -51,53 +51,14 @@ impl RecordingProvider {
     }
 }
 
-impl CryptoProvider for RecordingProvider {
-    fn sha1(&self, input: &[u8]) -> Result<[u8; 20]> {
-        RustCryptoProvider::new().sha1(input)
-    }
-
-    fn sha256(&self, input: &[u8]) -> Result<[u8; 32]> {
-        RustCryptoProvider::new().sha256(input)
-    }
-
-    fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {
-        RustCryptoProvider::new().hmac_sha1(key, input)
-    }
-
-    fn hmac_sha256(&self, key: &[u8], input: &[u8]) -> Result<[u8; 32]> {
-        RustCryptoProvider::new().hmac_sha256(key, input)
-    }
-
-    fn rsa_pkcs1v15_sha256_sign(&self, private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>> {
-        let signature =
-            RustCryptoProvider::new().rsa_pkcs1v15_sha256_sign(private_key_pem, message)?;
+impl RsaSign for RecordingProvider {
+    fn sign(&self, private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>> {
+        let signature = default_provider().rsa_pkcs1v15_sha256_sign(private_key_pem, message)?;
         self.rsa_calls.lock().expect("lock poisoned").push(RsaCall {
             pem: private_key_pem.to_vec(),
             message: message.to_vec(),
             signature: signature.clone(),
         });
         Ok(signature)
-    }
-
-    fn ecdsa_p256_sha256_sign(
-        &self,
-        private_key_scalar: &[u8; 32],
-        message: &[u8],
-    ) -> Result<Vec<u8>> {
-        RustCryptoProvider::new().ecdsa_p256_sha256_sign(private_key_scalar, message)
-    }
-
-    fn aes_gcm_encrypt(
-        &self,
-        key: &[u8],
-        nonce: &[u8; 12],
-        aad: &[u8],
-        plaintext: &[u8],
-    ) -> Result<Vec<u8>> {
-        RustCryptoProvider::new().aes_gcm_encrypt(key, nonce, aad, plaintext)
-    }
-
-    fn fill_random(&self, dest: &mut [u8]) -> Result<()> {
-        RustCryptoProvider::new().fill_random(dest)
     }
 }

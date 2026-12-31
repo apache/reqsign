@@ -17,30 +17,17 @@
 
 //! The facade binds RustCrypto only when the global slot is empty.
 
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 #[test]
 fn default_context_binds_rustcrypto_without_installing_global() {
-    use reqsign::crypto::{CryptoProvider, get_default, install_default};
-    use reqsign::hash;
+    use reqsign::crypto::{CryptoProvider, Hash};
     use reqsign::{Context, Result};
 
     #[derive(Debug)]
     struct TestProvider(u8);
 
-    impl CryptoProvider for TestProvider {
-        fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
-            Ok([self.0; 20])
-        }
-
-        fn sha256(&self, _: &[u8]) -> Result<[u8; 32]> {
-            Ok([self.0; 32])
-        }
-
-        fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-            Ok([self.0; 20])
-        }
-
-        fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
+    impl Hash<32> for TestProvider {
+        fn hash(&self, _: &[u8]) -> Result<[u8; 32]> {
             Ok([self.0; 32])
         }
     }
@@ -48,64 +35,67 @@ fn default_context_binds_rustcrypto_without_installing_global() {
     fn assert_sha256_abc(ctx: &Context) {
         assert_eq!(
             reqsign::hash::base64_encode(
-                &hash::sha256(
-                    ctx.crypto_provider().expect("provider must resolve"),
-                    b"abc"
-                )
-                .expect("hashing must succeed")
+                &ctx.crypto_provider()
+                    .expect("provider must resolve")
+                    .sha256(b"abc")
+                    .expect("hashing must succeed")
             ),
             "ungWv48Bz+pBQUDeXa4iI7ADYaOWF3qctBD/YfIAFa0="
         );
     }
 
-    assert!(get_default().is_none());
+    assert!(CryptoProvider::get_default().is_none());
     let ctx = reqsign::default_context();
-    assert!(get_default().is_none(), "default_context must not install");
+    assert!(
+        CryptoProvider::get_default().is_none(),
+        "default_context must not install"
+    );
     assert_sha256_abc(&ctx);
 
-    install_default(TestProvider(9)).expect("global installation must succeed");
+    CryptoProvider::new()
+        .with_sha256(TestProvider(9))
+        .install_default()
+        .expect("global installation must succeed");
     assert_sha256_abc(&ctx);
 
     let after_global = reqsign::default_context();
     assert_eq!(
-        hash::sha256(
-            after_global.crypto_provider().expect("global must resolve"),
-            b"x"
-        )
-        .expect("global hashing must succeed"),
+        after_global
+            .crypto_provider()
+            .expect("global must resolve")
+            .sha256(b"x")
+            .expect("global hashing must succeed"),
         [9; 32],
         "a default_context created after installation must use the global provider"
     );
 
-    let explicit = Context::new().with_crypto(TestProvider(2));
+    let explicit = Context::new().with_crypto(CryptoProvider::new().with_sha256(TestProvider(2)));
     assert_eq!(
-        hash::sha256(
-            explicit.crypto_provider().expect("explicit must resolve"),
-            b"x"
-        )
-        .expect("explicit hashing must succeed"),
+        explicit
+            .crypto_provider()
+            .expect("explicit must resolve")
+            .sha256(b"x")
+            .expect("explicit hashing must succeed"),
         [2; 32],
         "an explicit binding must keep priority over the global provider"
     );
 
-    let first = Context::new().with_crypto(TestProvider(4));
-    let second = Context::new().with_crypto(TestProvider(5));
+    let first = Context::new().with_crypto(CryptoProvider::new().with_sha256(TestProvider(4)));
+    let second = Context::new().with_crypto(CryptoProvider::new().with_sha256(TestProvider(5)));
     assert_eq!(
-        hash::sha256(
-            first.crypto_provider().expect("first context must resolve"),
-            b"x"
-        )
-        .expect("first context hashing must succeed"),
+        first
+            .crypto_provider()
+            .expect("first context must resolve")
+            .sha256(b"x")
+            .expect("first context hashing must succeed"),
         [4; 32]
     );
     assert_eq!(
-        hash::sha256(
-            second
-                .crypto_provider()
-                .expect("second context must resolve"),
-            b"x"
-        )
-        .expect("second context hashing must succeed"),
+        second
+            .crypto_provider()
+            .expect("second context must resolve")
+            .sha256(b"x")
+            .expect("second context hashing must succeed"),
         [5; 32]
     );
 }

@@ -15,20 +15,39 @@
 // specific language governing permissions and limitations
 // under the License.
 
-mod support;
-
+use reqsign_core::crypto::{CryptoProvider, Hash, Hmac};
 use reqsign_core::hash::{
     base64_decode, base64_encode, base64_hmac_sha1, base64_hmac_sha256, hex_hmac_sha1,
     hex_hmac_sha256, hex_sha1, hex_sha256,
 };
-use support::TestProvider;
+
+#[derive(Debug)]
+struct Expected(u8);
+
+impl<const N: usize> Hash<N> for Expected {
+    fn hash(&self, input: &[u8]) -> reqsign_core::Result<[u8; N]> {
+        assert_eq!(input, INPUT);
+        Ok([self.0; N])
+    }
+}
+
+impl<const N: usize> Hmac<N> for Expected {
+    fn hmac(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; N]> {
+        assert_eq!(key, KEY);
+        self.hash(input)
+    }
+}
 
 const INPUT: &[u8] = b"GET /bucket/object?partNumber=1&uploadId=example";
 const KEY: &[u8] = b"reqsign-test-secret-key-material";
 
 #[test]
 fn encoded_hash_helpers_preserve_inputs_and_format_canned_bytes() {
-    let provider = TestProvider::expecting("hash", KEY, INPUT);
+    let provider = CryptoProvider::new()
+        .with_sha1(Expected(1))
+        .with_sha256(Expected(2))
+        .with_hmac_sha1(Expected(3))
+        .with_hmac_sha256(Expected(4));
 
     assert_eq!(
         hex_sha1(&provider, INPUT).expect("hex SHA-1 must succeed"),

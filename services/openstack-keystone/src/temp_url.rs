@@ -22,7 +22,7 @@ use std::time::Duration;
 use http::uri::Builder;
 use http::{Method, Uri};
 use percent_encoding::{NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
-use reqsign_core::hash::{base64_encode, hmac_sha1, hmac_sha256};
+use reqsign_core::hash::base64_encode;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, Result};
 
@@ -241,19 +241,11 @@ impl TempUrlSigner {
         let signature = match self.algorithm {
             TempUrlHashAlgorithm::Sha1 => format!(
                 "sha1:{}",
-                base64_encode(&hmac_sha1(
-                    provider,
-                    self.key.as_bytes(),
-                    message.as_slice()
-                )?)
+                base64_encode(&provider.hmac_sha1(self.key.as_bytes(), message.as_slice())?)
             ),
             TempUrlHashAlgorithm::Sha256 => format!(
                 "sha256:{}",
-                base64_encode(&hmac_sha256(
-                    provider,
-                    self.key.as_bytes(),
-                    message.as_slice()
-                )?)
+                base64_encode(&provider.hmac_sha256(self.key.as_bytes(), message.as_slice())?)
             ),
             TempUrlHashAlgorithm::Sha512 => format!(
                 "sha512:{}",
@@ -322,11 +314,10 @@ fn decode_query_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use reqsign_core::crypto::CryptoProvider;
-    use reqsign_crypto_rustcrypto::RustCryptoProvider;
+    use reqsign_crypto_rustcrypto::default_provider;
 
     fn ctx() -> Context {
-        Context::new().with_crypto(RustCryptoProvider::new())
+        Context::new().with_crypto(default_provider())
     }
 
     fn uri(value: &str) -> Uri {
@@ -530,28 +521,7 @@ mod tests {
 
     #[test]
     fn sha512_failure_is_reported() {
-        #[derive(Debug)]
-        struct MinimalProvider;
-
-        impl CryptoProvider for MinimalProvider {
-            fn sha1(&self, _input: &[u8]) -> Result<[u8; 20]> {
-                Ok([0; 20])
-            }
-
-            fn sha256(&self, _input: &[u8]) -> Result<[u8; 32]> {
-                Ok([0; 32])
-            }
-
-            fn hmac_sha1(&self, _key: &[u8], _input: &[u8]) -> Result<[u8; 20]> {
-                Ok([0; 20])
-            }
-
-            fn hmac_sha256(&self, _key: &[u8], _input: &[u8]) -> Result<[u8; 32]> {
-                Ok([0; 32])
-            }
-        }
-
-        let context = Context::new().with_crypto(MinimalProvider);
+        let context = Context::new().with_crypto(default_provider().without_hmac_sha512());
         let error = TempUrlSigner::new("mykey")
             .with_algorithm(TempUrlHashAlgorithm::Sha512)
             .presign_until(

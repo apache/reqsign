@@ -53,7 +53,7 @@ impl Files {
     }
 
     fn token(&self, home: &str, name: &str, value: Value) {
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         self.put(
             &format!(
                 "{home}/.aws/sso/cache/{}.json",

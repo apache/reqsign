@@ -9,13 +9,13 @@ shared key, SAS token, and Azure AD bearer token credentials.
 > `Context::with_crypto`, install a process-wide default, or use a facade
 > `default_context()` (which binds RustCrypto when the global slot is empty). A
 > bare `Context::new()` starts unbound. For client-certificate authentication,
-> enable the `azure` preset on `reqsign-crypto-rustcrypto` 2.x. See
+> enable the `rsa` feature on `reqsign-crypto-rustcrypto` 2.x. See
 > [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
 
 ## Quick Start
 
 ```rust
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use anyhow::Result;
 use reqsign_azure_storage::{DefaultCredentialProvider, RequestSigner};
 use reqsign_core::{Context, Signer};
@@ -24,7 +24,7 @@ use reqsign_http_send_reqwest::ReqwestHttpSend;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new())
+    let ctx = Context::new().with_crypto(default_provider())
         .with_file_read(TokioFileRead)
         .with_http_send(ReqwestHttpSend::default());
 
@@ -299,7 +299,7 @@ versions, and hierarchical-namespace directories. Azure Files supports shares
 and files. Queue Storage SAS grants apply to a queue and its messages.
 
 ```rust
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use std::time::Duration;
 
 use reqsign_azure_storage::{
@@ -315,7 +315,7 @@ let grant = ServiceSasGrant::for_blob(
     ServiceSasBlobPermissions::READ,
 );
 let credential = Granter::new(
-    Context::new().with_crypto(RustCryptoProvider::new()),
+    Context::new().with_crypto(default_provider()),
     StaticCredentialProvider::new_shared_key(
         "mystorageaccount",
         "<base64-encoded 512-bit account key>",

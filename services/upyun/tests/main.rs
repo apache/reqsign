@@ -23,7 +23,7 @@ use reqsign_core::crypto::CryptoProvider;
 use reqsign_core::hash::base64_encode;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, ErrorKind, FileRead, ProvideCredentialChain, Result, Signer};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::{HmacSha1, Sha1};
 use reqsign_upyun::{
     DefaultCredentialProvider, RequestSigner, StaticCredentialProvider, UpxConfigCredentialProvider,
 };
@@ -36,7 +36,11 @@ fn signing_time() -> Timestamp {
 }
 
 fn test_context() -> Context {
-    Context::new().with_crypto(RustCryptoProvider::new())
+    Context::new().with_crypto(
+        CryptoProvider::new()
+            .with_sha1(Sha1)
+            .with_hmac_sha1(HmacSha1),
+    )
 }
 
 #[derive(Debug)]
@@ -196,31 +200,10 @@ async fn cached_upx_credential_is_scoped_to_its_bucket() -> anyhow::Result<()> {
     Ok(())
 }
 
-#[derive(Debug)]
-struct FailingHmacProvider;
-
-impl CryptoProvider for FailingHmacProvider {
-    fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
-        Ok([0; 20])
-    }
-
-    fn sha256(&self, _: &[u8]) -> Result<[u8; 32]> {
-        Ok([0; 32])
-    }
-
-    fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-        Err(Error::config_invalid("HMAC-SHA1 disabled"))
-    }
-
-    fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
-        Ok([0; 32])
-    }
-}
-
 #[tokio::test]
-async fn signer_fails_closed_on_hmac_error_and_preserves_the_request() -> anyhow::Result<()> {
+async fn signer_fails_closed_without_hmac_sha1_and_preserves_the_request() -> anyhow::Result<()> {
     let signer = Signer::new(
-        Context::new().with_crypto(FailingHmacProvider),
+        Context::new().with_crypto(CryptoProvider::new()),
         StaticCredentialProvider::new("operator123", "password123"),
         RequestSigner::new().with_time(signing_time()),
     );
@@ -234,10 +217,9 @@ async fn signer_fails_closed_on_hmac_error_and_preserves_the_request() -> anyhow
     let err = signer
         .sign(&mut req, None)
         .await
-        .expect_err("HMAC-SHA1 failure must propagate");
+        .expect_err("a provider without HMAC-SHA1 must not sign");
 
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(err.to_string().contains("HMAC-SHA1 disabled"));
     assert_eq!(req.uri, original.uri);
     assert_eq!(req.headers, original.headers);
     Ok(())

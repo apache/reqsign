@@ -31,6 +31,6 @@ impl HttpSend for MyHttpSend {
 fn main() {
     // This example only assembles the context; implement http_send before use.
     let _ctx = Context::new()
-        .with_crypto(reqsign::RustCryptoProvider::new())
+        .with_crypto(reqsign::rustcrypto::default_provider())
         .with_http_send(MyHttpSend);
 }

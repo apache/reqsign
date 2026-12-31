@@ -15,13 +15,11 @@
 // specific language governing permissions and limitations
 // under the License.
 
-//! Hash related utils.
+//! Base64 encoding and encoded digests and MACs.
 //!
-//! Encoding helpers are pure functions. Digest and MAC helpers require a
-//! [`CryptoProvider`] selected by the caller. Callers with a
-//! [`Context`](crate::Context) resolve it with
-//! [`Context::crypto_provider`](crate::Context::crypto_provider); helpers never
-//! fall back to the process-wide registration on their own.
+//! For raw bytes, call methods such as [`CryptoProvider::sha256`] directly.
+//! The hex and Base64 helpers for digests and MACs use the provider supplied
+//! by the caller, typically from [`Context::crypto_provider`](crate::Context::crypto_provider).
 
 use crate::Error;
 use crate::Result;
@@ -41,64 +39,32 @@ pub fn base64_decode(content: &str) -> crate::Result<Vec<u8>> {
         .map_err(|e| Error::unexpected("base64 decode failed").with_source(e))
 }
 
-/// SHA1 digest.
-pub fn sha1(provider: &dyn CryptoProvider, content: &[u8]) -> Result<[u8; 20]> {
-    provider.sha1(content)
-}
-
-/// SHA256 digest.
-pub fn sha256(provider: &dyn CryptoProvider, content: &[u8]) -> Result<[u8; 32]> {
-    provider.sha256(content)
-}
-
-/// HMAC with SHA1 hash.
-pub fn hmac_sha1(provider: &dyn CryptoProvider, key: &[u8], content: &[u8]) -> Result<[u8; 20]> {
-    provider.hmac_sha1(key, content)
-}
-
-/// HMAC with SHA256 hash.
-pub fn hmac_sha256(provider: &dyn CryptoProvider, key: &[u8], content: &[u8]) -> Result<[u8; 32]> {
-    provider.hmac_sha256(key, content)
-}
-
 /// Hex encoded SHA1 hash.
-pub fn hex_sha1(provider: &dyn CryptoProvider, content: &[u8]) -> Result<String> {
-    Ok(hex::encode(sha1(provider, content)?))
+pub fn hex_sha1(provider: &CryptoProvider, content: &[u8]) -> Result<String> {
+    Ok(hex::encode(provider.sha1(content)?))
 }
 
 /// Hex encoded SHA256 hash.
-pub fn hex_sha256(provider: &dyn CryptoProvider, content: &[u8]) -> Result<String> {
-    Ok(hex::encode(sha256(provider, content)?))
+pub fn hex_sha256(provider: &CryptoProvider, content: &[u8]) -> Result<String> {
+    Ok(hex::encode(provider.sha256(content)?))
 }
 
 /// Base64 encoded HMAC with SHA256 hash.
-pub fn base64_hmac_sha256(
-    provider: &dyn CryptoProvider,
-    key: &[u8],
-    content: &[u8],
-) -> Result<String> {
-    Ok(base64_encode(&hmac_sha256(provider, key, content)?))
+pub fn base64_hmac_sha256(provider: &CryptoProvider, key: &[u8], content: &[u8]) -> Result<String> {
+    Ok(base64_encode(&provider.hmac_sha256(key, content)?))
 }
 
 /// Hex encoded HMAC with SHA1 hash.
-pub fn hex_hmac_sha1(provider: &dyn CryptoProvider, key: &[u8], content: &[u8]) -> Result<String> {
-    Ok(hex::encode(hmac_sha1(provider, key, content)?))
+pub fn hex_hmac_sha1(provider: &CryptoProvider, key: &[u8], content: &[u8]) -> Result<String> {
+    Ok(hex::encode(provider.hmac_sha1(key, content)?))
 }
 
 /// Hex encoded HMAC with SHA256 hash.
-pub fn hex_hmac_sha256(
-    provider: &dyn CryptoProvider,
-    key: &[u8],
-    content: &[u8],
-) -> Result<String> {
-    Ok(hex::encode(hmac_sha256(provider, key, content)?))
+pub fn hex_hmac_sha256(provider: &CryptoProvider, key: &[u8], content: &[u8]) -> Result<String> {
+    Ok(hex::encode(provider.hmac_sha256(key, content)?))
 }
 
 /// Base64 encoded HMAC with SHA1 hash.
-pub fn base64_hmac_sha1(
-    provider: &dyn CryptoProvider,
-    key: &[u8],
-    content: &[u8],
-) -> Result<String> {
-    Ok(base64_encode(&hmac_sha1(provider, key, content)?))
+pub fn base64_hmac_sha1(provider: &CryptoProvider, key: &[u8], content: &[u8]) -> Result<String> {
+    Ok(base64_encode(&provider.hmac_sha1(key, content)?))
 }

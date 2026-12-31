@@ -55,8 +55,8 @@ pub const EMPTY_STRING_SHA256: &str =
 
 #[cfg(test)]
 pub(crate) fn test_context() -> reqsign_core::Context {
-    let ctx = reqsign_core::Context::new()
-        .with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new());
+    let ctx =
+        reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::default_provider());
     #[cfg(not(target_arch = "wasm32"))]
     let ctx = ctx.with_sleep(reqsign_sleep_tokio::TokioSleep);
     ctx
@@ -70,7 +70,7 @@ mod tests {
 
     #[test]
     fn empty_string_sha256_matches_computed_digest() {
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         assert_eq!(
             EMPTY_STRING_SHA256,
             hex_sha256(&provider, b"").expect("SHA-256 must succeed")

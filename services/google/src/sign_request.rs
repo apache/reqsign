@@ -592,7 +592,7 @@ impl RequestSigner {
 
     fn build_string_to_sign(
         &self,
-        provider: &dyn crypto::CryptoProvider,
+        provider: &crypto::CryptoProvider,
         req: &mut SigningRequest,
         client_email: &str,
         now: Timestamp,
@@ -635,7 +635,7 @@ impl RequestSigner {
     }
 
     fn sign_with_service_account(
-        provider: &dyn crypto::CryptoProvider,
+        provider: &crypto::CryptoProvider,
         private_key_pem: &str,
         payload: &[u8],
     ) -> Result<String> {
@@ -646,7 +646,7 @@ impl RequestSigner {
 
     fn build_signed_query_with_service_account(
         &self,
-        provider: &dyn crypto::CryptoProvider,
+        provider: &crypto::CryptoProvider,
         parts: &mut http::request::Parts,
         service_account: &ServiceAccount,
         now: Timestamp,

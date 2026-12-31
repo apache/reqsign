@@ -30,7 +30,7 @@ use reqsign_aws_core::signing::{
     validate_presign_lifetime, with_unsigned_uri,
 };
 use reqsign_core::crypto;
-use reqsign_core::hash::{hex_sha256, hmac_sha256};
+use reqsign_core::hash::hex_sha256;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, Result, SignRequest, SigningCredential, SigningRequest};
 use zeroize::Zeroizing;
@@ -252,7 +252,7 @@ impl SignRequest for RequestSigner {
 impl RequestSigner {
     fn sign_at(
         &self,
-        crypto: &dyn crypto::CryptoProvider,
+        crypto: &crypto::CryptoProvider,
         req: &mut Parts,
         credential: &Credential,
         expires_in: Option<Duration>,
@@ -405,7 +405,7 @@ fn string_to_sign(now: Timestamp, scope: &str, encoded_request: &str) -> Result<
 }
 
 fn calculate_signature(
-    provider: &dyn crypto::CryptoProvider,
+    provider: &crypto::CryptoProvider,
     signing_key: &[u8; 32],
     string_to_sign: &[u8],
 ) -> Result<String> {
@@ -414,7 +414,7 @@ fn calculate_signature(
 }
 
 fn generate_signing_key(
-    provider: &dyn crypto::CryptoProvider,
+    provider: &crypto::CryptoProvider,
     access_key_id: &str,
     secret_access_key: &str,
 ) -> Result<Zeroizing<[u8; 32]>> {
@@ -431,11 +431,7 @@ fn generate_signing_key(
         input.push(counter);
         input.extend_from_slice(&256_u32.to_be_bytes());
 
-        let digest = Zeroizing::new(hmac_sha256(
-            provider,
-            input_key.as_slice(),
-            input.as_slice(),
-        )?);
+        let digest = Zeroizing::new(provider.hmac_sha256(input_key.as_slice(), input.as_slice())?);
         if digest.as_slice() > P256_ORDER_MINUS_2.as_slice() {
             continue;
         }
@@ -474,7 +470,7 @@ mod tests {
     use aws_sigv4::sign::v4a;
     use http::Request;
     use pretty_assertions::assert_eq;
-    use reqsign_core::crypto::CryptoProvider;
+    use reqsign_core::crypto::{CryptoProvider, EcdsaP256Sign};
     use reqsign_core::{ErrorKind, Signer, StaticEnv};
     use std::sync::{Arc, Mutex};
 
@@ -560,7 +556,7 @@ mod tests {
 
     #[test]
     fn signing_key_matches_aws_crt_vector() -> AnyResult<()> {
-        let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let provider = reqsign_crypto_rustcrypto::default_provider();
         let scalar = generate_signing_key(&provider, ACCESS_KEY_ID, SECRET_ACCESS_KEY)?;
 
         // The scalar uniquely determines the AWS CRT public key (x, y); this
@@ -572,14 +568,18 @@ mod tests {
     #[test]
     fn signature_input_and_der_hex_are_recorded() -> AnyResult<()> {
         let der = hex::decode(SIGNATURE_DER_HEX)?;
-        let provider = RecordingProvider::returning(der.clone());
+        let provider = RecordingSigner::returning(der.clone());
         let scalar = *generate_signing_key(
-            &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+            &reqsign_crypto_rustcrypto::default_provider(),
             ACCESS_KEY_ID,
             SECRET_ACCESS_KEY,
         )?;
 
-        let signature = calculate_signature(&provider, &scalar, HEADER_STRING_TO_SIGN.as_bytes())?;
+        let signature = calculate_signature(
+            &CryptoProvider::new().with_ecdsa_p256_sha256(provider.clone()),
+            &scalar,
+            HEADER_STRING_TO_SIGN.as_bytes(),
+        )?;
 
         assert_eq!(signature, SIGNATURE_DER_HEX);
         let calls = provider.calls();
@@ -598,12 +598,12 @@ mod tests {
     }
 
     #[derive(Clone, Debug, Default)]
-    struct RecordingProvider {
+    struct RecordingSigner {
         calls: Arc<Mutex<Vec<EcdsaCall>>>,
         response: Option<Vec<u8>>,
     }
 
-    impl RecordingProvider {
+    impl RecordingSigner {
         fn new() -> Self {
             Self::default()
         }
@@ -620,32 +620,17 @@ mod tests {
         }
     }
 
-    impl CryptoProvider for RecordingProvider {
-        fn sha1(&self, input: &[u8]) -> reqsign_core::Result<[u8; 20]> {
-            reqsign_crypto_rustcrypto::RustCryptoProvider::new().sha1(input)
-        }
-
-        fn sha256(&self, input: &[u8]) -> reqsign_core::Result<[u8; 32]> {
-            reqsign_crypto_rustcrypto::RustCryptoProvider::new().sha256(input)
-        }
-
-        fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; 20]> {
-            reqsign_crypto_rustcrypto::RustCryptoProvider::new().hmac_sha1(key, input)
-        }
-
-        fn hmac_sha256(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; 32]> {
-            reqsign_crypto_rustcrypto::RustCryptoProvider::new().hmac_sha256(key, input)
-        }
-
-        fn ecdsa_p256_sha256_sign(
+    impl EcdsaP256Sign for RecordingSigner {
+        fn sign(
             &self,
             private_key_scalar: &[u8; 32],
             message: &[u8],
         ) -> reqsign_core::Result<Vec<u8>> {
             let signature = match &self.response {
                 Some(signature) => signature.clone(),
-                None => reqsign_crypto_rustcrypto::RustCryptoProvider::new()
-                    .ecdsa_p256_sha256_sign(private_key_scalar, message)?,
+                None => {
+                    reqsign_crypto_rustcrypto::EcdsaP256Sha256.sign(private_key_scalar, message)?
+                }
             };
             self.calls.lock().expect("lock poisoned").push(EcdsaCall {
                 scalar: *private_key_scalar,
@@ -861,7 +846,7 @@ mod tests {
         format!(
             "AWS4-ECDSA-P256-SHA256\n20150830T123600Z\n20150830/service/aws4_request\n{}",
             hex_sha256(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 canonical_request.as_bytes(),
             )
             .expect("SHA-256 must succeed"),
@@ -901,7 +886,7 @@ mod tests {
     fn verify_encoding_signature(
         request: &Request<()>,
         string_to_sign: &str,
-        provider: &RecordingProvider,
+        provider: &RecordingSigner,
     ) -> AnyResult<()> {
         let signature = request_signature(request)?;
 
@@ -1200,11 +1185,14 @@ mod tests {
                         None,
                     )?;
                     let (mut parts, body) = request.into_parts();
-                    let provider = RecordingProvider::new();
+                    let provider = RecordingSigner::new();
                     let request_signer = signer().with_percent_encoding_mode(mode);
                     request_signer
                         .sign_request(
-                            &crate::test_context().with_crypto(provider.clone()),
+                            &crate::test_context().with_crypto(
+                                reqsign_crypto_rustcrypto::default_provider()
+                                    .with_ecdsa_p256_sha256(provider.clone()),
+                            ),
                             &mut parts,
                             Some(&credential()),
                             expires_in,
@@ -1326,11 +1314,14 @@ mod tests {
             for expires_in in [None, Some(Duration::from_secs(3600))] {
                 let uri = format!("https://example.amazonaws.com{path}?{ENCODING_QUERY}");
                 let (mut parts, body) = Request::get(&uri).body(())?.into_parts();
-                let provider = RecordingProvider::new();
+                let provider = RecordingSigner::new();
                 let request_signer = signer().with_percent_encoding_mode(mode);
                 request_signer
                     .sign_request(
-                        &crate::test_context().with_crypto(provider.clone()),
+                        &crate::test_context().with_crypto(
+                            reqsign_crypto_rustcrypto::default_provider()
+                                .with_ecdsa_p256_sha256(provider.clone()),
+                        ),
                         &mut parts,
                         Some(&credential()),
                         expires_in,

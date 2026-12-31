@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use reqsign_core::hash::base64_decode;
 use reqsign_core::{Context, ErrorKind, ProvideCredential};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 
 use crate::{Credential, StaticCredentialProvider, sign_s3_post_policy};
 
@@ -47,7 +47,7 @@ fn signs_the_aws_post_policy_example() -> reqsign_core::Result<()> {
         ..Default::default()
     };
     let fields = sign_s3_post_policy(
-        &RustCryptoProvider::new(),
+        &default_provider(),
         &policy,
         &credential,
         "us-east-1",
@@ -97,7 +97,7 @@ async fn static_session_can_sign_a_shorter_post_policy() -> reqsign_core::Result
     let session = StaticCredentialProvider::new("fixture-access-key", "fixture-secret-access-key")
         .with_session_token(SESSION_TOKEN);
     let ctx = Context::new();
-    let provider = RustCryptoProvider::new();
+    let provider = default_provider();
     let signing_time = SIGNING_TIME.parse()?;
 
     let credential = session.provide_credential(&ctx).await?.unwrap();
@@ -122,7 +122,7 @@ async fn static_session_can_sign_a_shorter_post_policy() -> reqsign_core::Result
 
 #[test]
 fn session_credential_must_outlast_the_policy() -> reqsign_core::Result<()> {
-    let provider = RustCryptoProvider::new();
+    let provider = default_provider();
     let signing_time = SIGNING_TIME.parse()?;
     let expiration = EXPIRATION.parse()?;
     let policy = format!(
@@ -176,7 +176,7 @@ fn session_credential_must_outlast_the_policy() -> reqsign_core::Result<()> {
 
 #[test]
 fn rejects_invalid_credentials() -> reqsign_core::Result<()> {
-    let provider = RustCryptoProvider::new();
+    let provider = default_provider();
     let signing_time = SIGNING_TIME.parse()?;
     let policy = format!(r#"{{"expiration":"{EXPIRATION}","conditions":[]}}"#);
     let cases = [
@@ -229,7 +229,7 @@ fn rejects_invalid_credentials() -> reqsign_core::Result<()> {
 
 #[test]
 fn rejects_invalid_policy_expirations() -> reqsign_core::Result<()> {
-    let provider = RustCryptoProvider::new();
+    let provider = default_provider();
     let signing_time = SIGNING_TIME.parse()?;
     let credential = fixture_credential();
     let cases = [
@@ -271,7 +271,7 @@ fn rejects_invalid_policy_expirations() -> reqsign_core::Result<()> {
 #[test]
 fn rejects_invalid_signing_region() -> reqsign_core::Result<()> {
     let policy = format!(r#"{{"expiration":"{EXPIRATION}","conditions":[]}}"#);
-    let provider = RustCryptoProvider::new();
+    let provider = default_provider();
     let signing_time = SIGNING_TIME.parse()?;
     let credential = fixture_credential();
     for region in ["", "us-east-1/s3"] {

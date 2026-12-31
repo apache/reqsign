@@ -17,13 +17,15 @@
 
 mod support;
 
-use reqsign_core::crypto::{get_default, install_default};
-use support::ByteProvider;
+use reqsign_core::crypto::CryptoProvider;
+use support::provider;
 
 #[test]
 fn second_installation_returns_the_rejected_provider_without_replacing_first() {
-    install_default(ByteProvider(1)).expect("first install must succeed");
-    let installed = get_default().expect("provider must be installed");
+    provider(1)
+        .install_default()
+        .expect("first install must succeed");
+    let installed = CryptoProvider::get_default().expect("provider must be installed");
     assert_eq!(
         installed
             .sha256(b"probe")
@@ -32,7 +34,9 @@ fn second_installation_returns_the_rejected_provider_without_replacing_first() {
         "the first provider must be installed"
     );
 
-    let rejected = install_default(ByteProvider(2)).expect_err("second install must be rejected");
+    let rejected = provider(2)
+        .install_default()
+        .expect_err("second install must be rejected");
 
     assert_eq!(
         rejected
@@ -42,7 +46,7 @@ fn second_installation_returns_the_rejected_provider_without_replacing_first() {
         "the error must return the provider that was not installed"
     );
     assert_eq!(
-        get_default()
+        CryptoProvider::get_default()
             .expect("provider must stay installed")
             .sha256(b"probe")
             .expect("installed provider hashing must succeed"),

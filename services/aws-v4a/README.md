@@ -11,7 +11,7 @@ signed request to be accepted in multiple AWS regions. See the
 > `Context::with_crypto`, install a process-wide default, or use a facade
 > `default_context()` (which binds RustCrypto when the global slot is empty). A
 > bare `Context::new()` starts unbound. For P-256 signing, enable the
-> `aws-v4a` preset on `reqsign-crypto-rustcrypto` 2.x. See
+> `p256` feature on `reqsign-crypto-rustcrypto` 2.x. See
 > [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
 
 ```rust

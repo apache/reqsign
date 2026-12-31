@@ -20,7 +20,7 @@ use http::{HeaderName, HeaderValue, header};
 use log::debug;
 use percent_encoding::percent_decode_str;
 use reqsign_core::crypto::CryptoProvider;
-use reqsign_core::hash::{hex_hmac_sha256, hex_sha256, hmac_sha256};
+use reqsign_core::hash::{hex_hmac_sha256, hex_sha256};
 use reqsign_core::time::Timestamp;
 use reqsign_core::utils::{Redact, append_query_fragment};
 use reqsign_core::{Context, Result, SignRequest, SigningCredential, SigningRequest};
@@ -349,7 +349,7 @@ fn signed_header_names(ctx: &SigningRequest, is_presign: bool) -> Vec<&str> {
 }
 
 fn canonical_request_hash(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     ctx: &SigningRequest,
     canonical_query: &[(String, String)],
     signed_headers: &[&str],
@@ -421,19 +421,21 @@ fn canonical_request_hash(
 }
 
 fn generate_signing_key(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     secret: &str,
     date: &str,
     region: &str,
 ) -> Result<Vec<u8>> {
     // Sign date
-    let sign_date = hmac_sha256(provider, secret.as_bytes(), date.as_bytes())?;
+    let sign_date = provider.hmac_sha256(secret.as_bytes(), date.as_bytes())?;
     // Sign region
-    let sign_region = hmac_sha256(provider, sign_date.as_slice(), region.as_bytes())?;
+    let sign_region = provider.hmac_sha256(sign_date.as_slice(), region.as_bytes())?;
     // Sign service
-    let sign_service = hmac_sha256(provider, sign_region.as_slice(), "tos".as_bytes())?;
+    let sign_service = provider.hmac_sha256(sign_region.as_slice(), "tos".as_bytes())?;
     // Sign request
-    Ok(hmac_sha256(provider, sign_service.as_slice(), "request".as_bytes())?.to_vec())
+    Ok(provider
+        .hmac_sha256(sign_service.as_slice(), "request".as_bytes())?
+        .to_vec())
 }
 
 #[cfg(test)]
@@ -739,7 +741,7 @@ mod tests {
         );
         let canonical_query = canonicalize_query(&signing_req, &authentication_query);
         let (_, canonical_request) = canonical_request_hash(
-            &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+            &reqsign_crypto_rustcrypto::default_provider(),
             &signing_req,
             &canonical_query,
             &signed_headers,

@@ -14,7 +14,9 @@ does not add a package to the plan.
 Workspace members order by non-dev local dependencies: staging publishes them
 as one set, and their dev-only edges can form cycles. A standalone manifest is
 packaged on its own, so it also orders after every local path dependency it
-resolves, including dev-dependencies.
+resolves, including dev-dependencies. The two native backends depend only on
+`reqsign-core` locally. The plan places them immediately after core, before
+RustCrypto and the services.
 
 ```bash
 python3 .github/scripts/release_rust/plan.py

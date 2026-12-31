@@ -181,10 +181,11 @@ impl SignRequest for RequestSigner {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use reqsign_core::crypto::CryptoProvider;
     use reqsign_core::{Context, ErrorKind};
 
     fn test_context() -> Context {
-        Context::new().with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+        Context::new().with_crypto(reqsign_crypto_rustcrypto::default_provider())
     }
 
     fn signing_time() -> Timestamp {
@@ -382,6 +383,31 @@ mod tests {
             assert_eq!(req.uri, original.uri);
             assert_eq!(req.headers, original.headers);
         }
+        Ok(())
+    }
+    #[tokio::test]
+    async fn fails_closed_when_hmac_sha1_is_unavailable() -> anyhow::Result<()> {
+        let signer = RequestSigner::new().with_time(signing_time());
+        let credential = Credential::new("operator123", "password123");
+        let mut req = http::Request::put("https://v0.api.upyun.com/upyun-temp/demo.jpg")
+            .body(())?
+            .into_parts()
+            .0;
+        let original = req.clone();
+
+        let err = signer
+            .sign_request(
+                &Context::new().with_crypto(CryptoProvider::new()),
+                &mut req,
+                Some(&credential),
+                None,
+            )
+            .await
+            .expect_err("a provider without HMAC-SHA1 must not sign");
+
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        assert_eq!(req.uri, original.uri);
+        assert_eq!(req.headers, original.headers);
         Ok(())
     }
 }

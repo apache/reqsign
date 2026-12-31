@@ -15,11 +15,11 @@ presigned query authentication.
 ## Quick Start
 
 ```rust,no_run
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_core::{Context, OsEnv, Signer};
 use reqsign_tencent_cos::{DefaultCredentialProvider, RequestSigner};
 
-let context = Context::new().with_crypto(RustCryptoProvider::new()).with_env(OsEnv);
+let context = Context::new().with_crypto(default_provider()).with_env(OsEnv);
 let signer = Signer::new(
     context,
     DefaultCredentialProvider::new(),
