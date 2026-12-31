@@ -468,7 +468,7 @@ Why traits instead of feature flags: tests inject static env maps and canned HTT
 
 ## Crypto provider[​](#crypto-provider "Direct link to Crypto provider")
 
-Cryptography is resolved through `Context`. Every hash, MAC, asymmetric signature, AES-GCM operation, and random draw calls`ctx.crypto_provider()`, which prefers an explicit`Context::with_crypto` binding, then the process-wide provider installed with`RustCryptoProvider::install_default()`:
+Signers resolve their crypto provider through `ctx.crypto_provider()`. An explicit `Context::with_crypto` binding takes precedence over the process-wide default. You can select RustCrypto either way.
 
 ```
 
@@ -489,7 +489,13 @@ RustCryptoProvider::install_default()
 
 ```
 
-`reqsign-core` and the service crates contain no cryptographic implementation. A bare `Context::new()` starts unbound and returns `ConfigInvalid` when signing needs crypto without a global provider. The facade's `default-crypto` feature makes `default_context()` bind RustCrypto only when the process-wide slot is empty at construction; it never writes the slot. Its service features weakly select only the backend algorithms they need, and a service feature alone does not pull the backend. A context that already binds RustCrypto keeps it, and an explicit `with_crypto` binding always wins. Applications choose the provider, and integrating middleware such as OpenDAL must not install a global default. See[CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md)for the full contract and error semantics.
+The provider handles hashing, MACs, asymmetric signatures, AES-GCM and random generation. The one exception is [Upyun](/docs/providers/upyun/). The signer in this source tree derives its key locally as the lowercase hex MD5 of the operator password. The provider still computes HMAC-SHA1\. Selecting a FIPS backend does not make Upyun signing FIPS compliant.
+
+A bare `Context::new()` starts unbound and returns `ConfigInvalid` when signing needs crypto without a global provider. The facade's `default-crypto` feature makes `default_context()` bind RustCrypto only when the process-wide slot is empty at construction. It never writes the slot. Contexts already bound to RustCrypto keep that binding when a global provider is installed later.
+
+Service features alone do not pull in RustCrypto. With `default-crypto`, the facade still enables RustCrypto's `md5` feature for `upyun` to preserve compatibility on the core 4.x line. The `reqsign-upyun` 1.0.0 and 1.0.1 releases require both MD5 and HMAC-SHA1 from the provider.
+
+Applications choose the provider, and integrating middleware such as OpenDAL must not install a global default. See[CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md)for the full contract and error semantics.
 
 ## ProvideCredential[​](#providecredential "Direct link to ProvideCredential")
 
@@ -2089,7 +2095,7 @@ The original 0.21.0 release used `reqsign-crypto-rustcrypto` 1.x. Version 2 keep
 
 * SHA-1, SHA-256, and HMAC-SHA-1/256/512 are always available. For AWS SigV4,`reqsign-crypto-rustcrypto = "2"` is sufficient.
 * Enable `all` to retain the 1.x defaults. If you used `default-features = false`in 1.x, keep your algorithm features and add `md5` for any MD5 calls.
-* You can also select service presets. For example,`reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`adds P-256 and MD5 without pulling in the service crates.
+* You can also select service presets. For example,`reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`adds P-256 and MD5 without pulling in the service crates. Keep MD5 enabled for `reqsign-upyun` 1.0.0 (Reqsign 0.21.0) and 1.0.1 (Reqsign 0.22.0). Both call the provider for MD5, which RustCrypto 1.x included unconditionally.
 * Disabled operations return `ConfigInvalid` and name the missing feature. On`wasm32-unknown-unknown`, RSA, AES-GCM, and random generation remain unsupported even when their feature is enabled, and report `ConfigInvalid`.
 * `reqsign-crypto-boring` is native-only, excluded from the main workspace, and forwards an optional `fips` feature. It is published to crates.io from the explicit standalone release-plan entry after `reqsign-core`. Bind it explicitly: `Context::new().with_crypto(BoringCryptoProvider::new())`.
 
@@ -4871,7 +4877,9 @@ signer.sign(&mut req, None).await?;
 
 The default chain selects the session for `bucket` from the Upyun CLI (`upx`) configuration at `~/.upx.cfg`. A matching current session is preferred, then the first session for that bucket. The discovered credential is scoped to that bucket: every signature requires the first segment of the request's wire path to exactly equal it, including when a cached credential is reused. This is a local check of the request target and does not assume server-side path rewriting. The file has no account or endpoint scope beyond the bucket. Install`StaticCredentialProvider` directly, or push it in front of the default chain, when credentials come from application configuration; explicit static credentials are unscoped unless the caller sets a bucket. The default source and prepended providers fail closed: a provider error is returned instead of falling through to a lower-priority source.
 
-Upyun signing always requires MD5 for the operator password. The facade selects it with `upyun` and `default-crypto`. If you use`reqsign-crypto-rustcrypto` 2.x directly, enable its `upyun` preset.
+Reqsign 0.21.0 and 0.22.0 ship `reqsign-upyun` 1.0.0 and 1.0.1 respectively. Both require provider MD5 and HMAC-SHA1\. The default facade setup above includes both. If you use either signer directly with RustCrypto 2.x, enable its `upyun` preset or `md5` feature.
+
+The signer in this source tree derives its key locally as the lowercase hex MD5 of the operator password. It needs only HMAC-SHA1 from the provider. Selecting a FIPS backend does not make Upyun signing FIPS compliant.
 
 The signer adds `Date` and `Authorization`. Set `Content-MD5` before signing when the request body should participate in the signature. The signed URI is the request's wire path and raw query exactly as supplied, so endpoints such as`?usage` and `?metadata=...` are covered; the signer does not decode, reorder, or rebuild those bytes. It does not create presigned URLs or token credentials, and it does not send the request.
 
