@@ -124,8 +124,8 @@ RustCryptoProvider::install_default()
 
 The provider handles hashing, MACs, asymmetric signatures, AES-GCM and
 random generation. The one exception is [Upyun](./providers/upyun.mdx).
-It derives its signing key locally as the lowercase hex MD5 of the operator
-password. The provider still computes HMAC-SHA1. Selecting a FIPS backend
+The signer in this source tree derives its key locally as the lowercase hex
+MD5 of the operator password. The provider still computes HMAC-SHA1. Selecting a FIPS backend
 does not make Upyun signing FIPS compliant.
 
 A bare `Context::new()` starts unbound and returns `ConfigInvalid` when signing
@@ -136,8 +136,8 @@ RustCrypto keep that binding when a global provider is installed later.
 
 Service features alone do not pull in RustCrypto. With `default-crypto`,
 the facade still enables RustCrypto's `md5` feature for `upyun` to preserve
-compatibility on the core 4.x line. Upyun signing needs only HMAC-SHA1
-from the provider.
+compatibility on the core 4.x line. The `reqsign-upyun` 1.0.0 and 1.0.1
+releases require both MD5 and HMAC-SHA1 from the provider.
 
 Applications choose the provider, and integrating middleware such as OpenDAL
 must not install a global default. See

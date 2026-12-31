@@ -21,9 +21,10 @@
 //! first checks for an explicit [`Context::with_crypto`](crate::Context::with_crypto)
 //! binding, then the process-wide provider installed with [`install_default`].
 //!
-//! Upyun derives its legacy signing key locally using MD5, even if the provider
-//! disables [`CryptoProvider::md5`]. The provider computes HMAC-SHA1. Choosing a
-//! FIPS backend does not make Upyun signing FIPS compliant.
+//! `reqsign-upyun` 1.0.0 and 1.0.1 require [`CryptoProvider::md5`]. The Upyun
+//! signer in this source tree derives its key locally using MD5. The provider
+//! still computes HMAC-SHA1. Choosing a FIPS backend does not make Upyun
+//! signing FIPS compliant.
 //!
 //! A process can install at most one global provider. Installation is not
 //! idempotent: later attempts return the provider they tried to install and

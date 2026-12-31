@@ -306,8 +306,9 @@ The facade has no algorithm features. With `default-crypto`, `upyun` selects
 `md5`, `aws-v4a` selects `p256`, and `azure`, `google`, `oracle`, and
 `http-message-signatures` select `rsa`. `full` selects all three. No facade
 feature selects `aes-gcm`. The `upyun` mapping is retained for compatibility.
-Upyun derives its key locally with MD5 and requires only HMAC-SHA1 from the
-provider, even when the provider runs in FIPS mode.
+The Upyun signers shipped with Reqsign 0.21.0 and 0.22.0 require provider MD5
+and HMAC-SHA1. The signer in this source tree derives its key locally with MD5
+and requires only HMAC-SHA1 from the provider.
 
 The facade also has no client-side Google Credential Access Boundary feature.
 Enable `reqsign-google/credential-access-boundary-client-side` directly; if the

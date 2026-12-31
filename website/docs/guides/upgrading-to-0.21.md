@@ -168,7 +168,9 @@ on RustCrypto directly, choose the features you need when upgrading.
   in 1.x, keep your algorithm features and add `md5` for any MD5 calls.
 - You can also select service presets. For example,
   `reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`
-  adds P-256 and MD5 without pulling in the service crates.
+  adds P-256 and MD5 without pulling in the service crates. Keep MD5 enabled
+  for `reqsign-upyun` 1.0.0 (Reqsign 0.21.0) and 1.0.1 (Reqsign 0.22.0).
+  Both call the provider for MD5, which RustCrypto 1.x included unconditionally.
 - Disabled operations return `ConfigInvalid` and name the missing feature. On
   `wasm32-unknown-unknown`, RSA, AES-GCM, and random generation remain
   unsupported even when their feature is enabled, and report `ConfigInvalid`.

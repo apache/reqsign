@@ -11,7 +11,7 @@ feature to add operations. Presets do not pull in service crates.
 | --- | --- | --- |
 | `aws-v4a` | `p256` | ECDSA P-256 signing |
 | `azure`, `google`, `http-message-signatures`, `oracle` | `rsa` | RSA PKCS#1 v1.5 and RSA-PSS signing on native targets |
-| `upyun` | `md5` | Provider MD5 for compatibility |
+| `upyun` | `md5` | MD5 for `reqsign-upyun` 1.0.0 and 1.0.1 |
 | — | `aes-gcm` | AES-128/256-GCM and secure random generation on native targets |
 
 Enable `all` to keep the default operations from 1.x. For client-side Google
@@ -24,14 +24,19 @@ generation remain unavailable even when their feature is enabled; they return
 
 ## Quick Start
 
-AWS SigV4 and Upyun work with `reqsign-crypto-rustcrypto = "2"`. Upyun derives
-its signing key locally and only needs HMAC-SHA1. For AWS SigV4a, enable P-256.
+AWS SigV4 works with `reqsign-crypto-rustcrypto = "2"`. For `reqsign-upyun`
+1.0.0 or 1.0.1, enable `upyun` or `md5`. Those releases call `CryptoProvider::md5`
+and signing fails with `ConfigInvalid` without MD5. This example also enables
+P-256 for AWS SigV4a.
 
 ```toml
 [dependencies]
 reqsign-core = "4"
-reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a"] }
+reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }
 ```
+
+The Upyun signer in this source tree derives its key locally and needs only
+HMAC-SHA1 from the provider. With that signer you can omit the `upyun` preset.
 
 Bind the provider to a context.
 

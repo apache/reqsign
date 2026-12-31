@@ -15,7 +15,7 @@ the caller.
 > `Context::with_crypto`, install a process-wide default, or use a facade
 > `default_context()` (which binds RustCrypto when the global slot is empty). A
 > bare `Context::new()` starts unbound. The provider performs
-> HMAC-SHA1. Upyun derives the key locally as the lowercase hex MD5 of the
+> HMAC-SHA1. This signer derives the key locally as the lowercase hex MD5 of the
 > operator password, even when the provider disables MD5. Selecting a FIPS
 > backend does not make Upyun signing FIPS compliant.
 > See [CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
@@ -27,7 +27,9 @@ clock.
 
 ## Quick Start
 
-`reqsign-crypto-rustcrypto` 2.x needs no optional features for Upyun.
+With `reqsign-upyun` 1.0.0 or 1.0.1, enable the `upyun` preset on
+`reqsign-crypto-rustcrypto` 2.x for provider MD5. The signer in this source
+tree works without optional RustCrypto features.
 
 ```rust,no_run
 use reqsign_core::{Context, Signer};
