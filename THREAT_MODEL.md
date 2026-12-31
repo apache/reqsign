@@ -506,6 +506,13 @@ Examples:
   query parameters, headers, payload hash rules, expiry, date, service, region,
   account, and provider-specific fields as required by their implemented
   contract.
+- Upyun requires the lowercase hex MD5 of the operator password as a reusable
+  signing key. The signer derives it locally regardless of provider policy,
+  zeroizes the buffered password, digest state and key on drop, and delegates
+  HMAC-SHA1 to the selected provider. It signs a nonempty caller-supplied
+  `Content-MD5` without computing a body digest. Selecting a FIPS backend
+  does not make this protocol FIPS compliant. Hosts that prohibit MD5 must
+  exclude Upyun signing.
 - AWS SigV4 and SigV4a support a canonical payload hash supplied by the caller
   for each request. An explicit hash must agree with any existing
   `x-amz-content-sha256` header. The caller owns the body and selects whether

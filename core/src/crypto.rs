@@ -17,10 +17,14 @@
 
 //! Process-wide cryptographic provider.
 //!
-//! Reqsign does not bundle a cryptographic implementation. A [`Context`](crate::Context)
-//! resolves crypto operations with this priority: an explicit
-//! [`Context::with_crypto`](crate::Context::with_crypto) binding, then the
-//! process-wide provider installed with [`install_default`].
+//! `reqsign-core` does not bundle a crypto backend. A [`Context`](crate::Context)
+//! first checks for an explicit [`Context::with_crypto`](crate::Context::with_crypto)
+//! binding, then the process-wide provider installed with [`install_default`].
+//!
+//! `reqsign-upyun` 1.0.0 and 1.0.1 require [`CryptoProvider::md5`]. The Upyun
+//! signer in this source tree derives its key locally using MD5. The provider
+//! still computes HMAC-SHA1. Choosing a FIPS backend does not make Upyun
+//! signing FIPS compliant.
 //!
 //! A process can install at most one global provider. Installation is not
 //! idempotent: later attempts return the provider they tried to install and
@@ -32,11 +36,10 @@ use std::sync::{Arc, OnceLock};
 
 use crate::{Error, Result};
 
-/// Cryptographic operations required by reqsign.
+/// Cryptographic operations available to Reqsign and its callers.
 ///
-/// The trait deliberately exposes only the digest, HMAC, signature, encryption,
-/// and random-generation operations needed by reqsign's signing and credential
-/// flows. Keeping this byte-oriented surface small lets different backend
+/// The trait covers digests, HMACs, signatures, encryption, and random generation.
+/// Keeping this byte-oriented surface small lets different backend
 /// crates implement it without exposing their own key, digest, or signature
 /// types. A context or the process-wide registration selects one provider for
 /// all of these operations; callers do not compose individual algorithms from

@@ -70,7 +70,7 @@ By default, this includes `default-context` (a ready-to-use context using
 slot is empty, so default signers work without startup boilerplate. It never
 writes the global slot. RustCrypto always provides SHA-1, SHA-256, and
 HMAC-SHA-1/256/512. Service features select additional algorithms, including
-MD5 for Upyun. To choose a global provider, install it before
+P-256 for AWS SigV4a. To choose a global provider, install it before
 constructing facade contexts; contexts already bound to RustCrypto keep that
 binding, and an explicit `Context::with_crypto` binding always wins.
 
@@ -305,7 +305,10 @@ let signer = seafile::default_signer(ctx.clone());
 The facade has no algorithm features. With `default-crypto`, `upyun` selects
 `md5`, `aws-v4a` selects `p256`, and `azure`, `google`, `oracle`, and
 `http-message-signatures` select `rsa`. `full` selects all three. No facade
-feature selects `aes-gcm`.
+feature selects `aes-gcm`. The `upyun` mapping is retained for compatibility.
+The Upyun signers shipped with Reqsign 0.21.0 and 0.22.0 require provider MD5
+and HMAC-SHA1. The signer in this source tree derives its key locally with MD5
+and requires only HMAC-SHA1 from the provider.
 
 The facade also has no client-side Google Credential Access Boundary feature.
 Enable `reqsign-google/credential-access-boundary-client-side` directly; if the

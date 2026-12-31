@@ -84,6 +84,7 @@ async fn signer_signs_the_published_upyun_vector() -> anyhow::Result<()> {
     signer.sign(&mut req, None).await?;
 
     assert_eq!(req.headers[DATE], "Wed, 09 Nov 2016 14:26:58 GMT");
+    assert_eq!(req.headers[CONTENT_MD5], "7ac66c0f148de9519b8bd264312c4d64");
     assert_eq!(
         req.headers[AUTHORIZATION],
         "UPYUN operator123:YUaAZX+WNAcJdNGHS5SBlITME5A="
@@ -196,9 +197,9 @@ async fn cached_upx_credential_is_scoped_to_its_bucket() -> anyhow::Result<()> {
 }
 
 #[derive(Debug)]
-struct MissingMd5Provider;
+struct FailingHmacProvider;
 
-impl CryptoProvider for MissingMd5Provider {
+impl CryptoProvider for FailingHmacProvider {
     fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
         Ok([0; 20])
     }
@@ -208,7 +209,7 @@ impl CryptoProvider for MissingMd5Provider {
     }
 
     fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-        Ok([0; 20])
+        Err(Error::config_invalid("HMAC-SHA1 disabled"))
     }
 
     fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
@@ -217,9 +218,9 @@ impl CryptoProvider for MissingMd5Provider {
 }
 
 #[tokio::test]
-async fn signer_fails_closed_without_md5_and_preserves_the_request() -> anyhow::Result<()> {
+async fn signer_fails_closed_on_hmac_error_and_preserves_the_request() -> anyhow::Result<()> {
     let signer = Signer::new(
-        Context::new().with_crypto(MissingMd5Provider),
+        Context::new().with_crypto(FailingHmacProvider),
         StaticCredentialProvider::new("operator123", "password123"),
         RequestSigner::new().with_time(signing_time()),
     );
@@ -233,9 +234,10 @@ async fn signer_fails_closed_without_md5_and_preserves_the_request() -> anyhow::
     let err = signer
         .sign(&mut req, None)
         .await
-        .expect_err("a provider without MD5 must not sign");
+        .expect_err("HMAC-SHA1 failure must propagate");
 
     assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert!(err.to_string().contains("HMAC-SHA1 disabled"));
     assert_eq!(req.uri, original.uri);
     assert_eq!(req.headers, original.headers);
     Ok(())

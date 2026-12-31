@@ -47,16 +47,17 @@ security boundary and its relationship to OpenDAL and other host applications.
 
 ### Crypto Provider
 
-All signing cryptography goes through a `reqsign_core::crypto::CryptoProvider`
+Signing cryptography goes through a `reqsign_core::crypto::CryptoProvider`
 resolved by `Context` (explicit binding, then the process-wide registration).
-`reqsign-core` and every `services/*` crate carry no production cryptographic
-implementation. `reqsign-core` exposes no public JWT module or feature. Azure
+The sole exception is Upyun's private RFC 1321 password derivation. Its
+HMAC-SHA1 still uses the provider. Keep crypto implementation dependencies
+out of core and services. `reqsign-core` exposes no public JWT module or feature. Azure
 and Google own their private JWS formatting. `reqsign-crypto-rustcrypto`
 keeps SHA-1, SHA-256, and HMAC unconditional. Its optional `md5`, `rsa`,
 `p256`, and `aes-gcm` features are disabled by default. Direct users can
 also select service presets or `all`. The facade has no
-algorithm features; its service features weakly select only the backend
-operations they need. Follow
+algorithm features. Its weak backend mappings retain `upyun` → `md5`
+for compatibility. Follow
 [docs/crypto-provider.md](docs/crypto-provider.md) as the source of truth for
 the provider contract, resolution and installation ownership, error semantics,
 and the official RustCrypto, AWS-LC, and BoringSSL implementations.

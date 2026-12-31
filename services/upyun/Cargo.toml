@@ -27,12 +27,12 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
-hex = { workspace = true }
 http = { workspace = true }
 log = { workspace = true }
 reqsign-core = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
+zeroize = { workspace = true }
 
 # Enable Jiff's JavaScript clock for the wasm-bindgen-hosted target. The
 # default signer reads Timestamp::now() to set the Date header.
@@ -41,7 +41,7 @@ jiff = { workspace = true, features = ["js"] }
 
 [dev-dependencies]
 anyhow = { workspace = true }
-reqsign-crypto-rustcrypto = { workspace = true, features = ["md5"] }
+reqsign-crypto-rustcrypto = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt"] }

@@ -22,7 +22,7 @@
 //! signature is
 //!
 //! ```text
-//! base64(HMAC-SHA1(MD5(password), METHOD&URI&DATE[&CONTENT-MD5]))
+//! base64(HMAC-SHA1(lowercase_hex(MD5(password)), METHOD&URI&DATE[&CONTENT-MD5]))
 //! ```
 //!
 //! `RequestSigner` signs the request's wire URI and includes `Content-MD5`
@@ -36,12 +36,10 @@
 //! ## Crypto
 //!
 //! Signing resolves a [`CryptoProvider`](reqsign_core::crypto::CryptoProvider)
-//! through the supplied [`Context`](reqsign_core::Context). It requires the
-//! provider's optional MD5 operation and its HMAC-SHA1 operation. A provider
-//! that does not implement MD5, such as a FIPS-restricted backend, returns
-//! [`ErrorKind::ConfigInvalid`](reqsign_core::ErrorKind::ConfigInvalid) and the
-//! signer does not fall back to another implementation. For RustCrypto 2.x,
-//! enable the `upyun` preset on `reqsign-crypto-rustcrypto`.
+//! through the supplied [`Context`](reqsign_core::Context). The provider performs
+//! HMAC-SHA1. Upyun derives the key locally as the lowercase hex MD5 of the
+//! operator password, even when the provider disables MD5. Selecting a FIPS
+//! backend does not make Upyun signing FIPS compliant.
 //!
 //! ```no_run
 //! use reqsign_core::{Context, Signer};
@@ -90,6 +88,7 @@ pub use provide_credential::{
 };
 
 mod sign_request;
+mod signing_key;
 pub use sign_request::RequestSigner;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

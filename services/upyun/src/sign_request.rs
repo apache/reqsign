@@ -160,9 +160,10 @@ impl SignRequest for RequestSigner {
         }
         let string_to_sign = elements.join("&");
 
-        let signing_key = hex::encode(provider.md5(credential.password().as_bytes())?);
-        let signature =
-            base64_encode(&provider.hmac_sha1(signing_key.as_bytes(), string_to_sign.as_bytes())?);
+        let signature = {
+            let key = crate::signing_key::derive(credential.password());
+            base64_encode(&provider.hmac_sha1(&*key, string_to_sign.as_bytes())?)
+        };
 
         let date = HeaderValue::from_str(&date)?;
         let mut authorization =
@@ -180,7 +181,6 @@ impl SignRequest for RequestSigner {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
-    use reqsign_core::crypto::CryptoProvider;
     use reqsign_core::{Context, ErrorKind};
 
     fn test_context() -> Context {
@@ -382,53 +382,6 @@ mod tests {
             assert_eq!(req.uri, original.uri);
             assert_eq!(req.headers, original.headers);
         }
-        Ok(())
-    }
-
-    #[derive(Debug)]
-    struct MissingMd5Provider;
-
-    impl CryptoProvider for MissingMd5Provider {
-        fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
-            Ok([0; 20])
-        }
-
-        fn sha256(&self, _: &[u8]) -> Result<[u8; 32]> {
-            Ok([0; 32])
-        }
-
-        fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-            Ok([0; 20])
-        }
-
-        fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
-            Ok([0; 32])
-        }
-    }
-
-    #[tokio::test]
-    async fn fails_closed_when_md5_is_unavailable() -> anyhow::Result<()> {
-        let signer = RequestSigner::new().with_time(signing_time());
-        let credential = Credential::new("operator123", "password123");
-        let mut req = http::Request::put("https://v0.api.upyun.com/upyun-temp/demo.jpg")
-            .body(())?
-            .into_parts()
-            .0;
-        let original = req.clone();
-
-        let err = signer
-            .sign_request(
-                &Context::new().with_crypto(MissingMd5Provider),
-                &mut req,
-                Some(&credential),
-                None,
-            )
-            .await
-            .expect_err("a provider without MD5 must not sign");
-
-        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-        assert_eq!(req.uri, original.uri);
-        assert_eq!(req.headers, original.headers);
         Ok(())
     }
 }
