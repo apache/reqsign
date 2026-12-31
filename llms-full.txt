@@ -435,7 +435,7 @@ fn main() {
 
     let ctx = Context::new()
 
-        .with_crypto(reqsign::RustCryptoProvider::new())
+        .with_crypto(reqsign::rustcrypto::default_provider())
 
         .with_file_read(TokioFileRead)
 
@@ -468,34 +468,30 @@ Why traits instead of feature flags: tests inject static env maps and canned HTT
 
 ## Crypto provider[​](#crypto-provider "Direct link to Crypto provider")
 
-Signers resolve their crypto provider through `ctx.crypto_provider()`. An explicit `Context::with_crypto` binding takes precedence over the process-wide default. You can select RustCrypto either way.
+The following example uses the core 5.0 development API. Released `reqsign`0.22.0 exposes `RustCryptoProvider::new()` and `RustCryptoProvider::install_default()`.
+
+A `CryptoProvider` holds independent, synchronous operations. Use`with_<slot>` to override an operation and `or` to fill empty slots before binding the provider. `ctx.crypto_provider()` prefers the explicit binding, then the process-wide provider from `CryptoProvider::get_default()`.
 
 ```
 
-use reqsign::{Context, RustCryptoProvider, Signer};
+use reqsign::{Context, rustcrypto};
 
 
 // Explicit provider for this context.
 
-let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+let ctx = Context::new().with_crypto(rustcrypto::default_provider());
 
 
 // Or install before constructing facade contexts to select one provider.
 
-RustCryptoProvider::install_default()
+rustcrypto::default_provider().install_default()
 
     .map_err(|_| "a CryptoProvider is already installed")?;
 
 
 ```
 
-The provider handles hashing, MACs, asymmetric signatures, AES-GCM and random generation. The one exception is [Upyun](/docs/providers/upyun/). The signer in this source tree derives its key locally as the lowercase hex MD5 of the operator password. The provider still computes HMAC-SHA1\. Selecting a FIPS backend does not make Upyun signing FIPS compliant.
-
-A bare `Context::new()` starts unbound and returns `ConfigInvalid` when signing needs crypto without a global provider. The facade's `default-crypto` feature makes `default_context()` bind RustCrypto only when the process-wide slot is empty at construction. It never writes the slot. Contexts already bound to RustCrypto keep that binding when a global provider is installed later.
-
-Service features alone do not pull in RustCrypto. With `default-crypto`, the facade still enables RustCrypto's `md5` feature for `upyun` to preserve compatibility on the core 4.x line. The `reqsign-upyun` 1.0.0 and 1.0.1 releases require both MD5 and HMAC-SHA1 from the provider.
-
-Applications choose the provider, and integrating middleware such as OpenDAL must not install a global default. See[CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md)for the full contract and error semantics.
+Upyun derives its legacy MD5 key privately and delegates HMAC-SHA-1 to the provider. A bare `Context::new()` starts unbound and returns `ConfigInvalid` when signing needs crypto without a global provider. The facade's `default-crypto` feature makes `default_context()` bind RustCrypto only when the process-wide slot is empty at construction; it never writes the slot. Its service features weakly select only the backend algorithms they need, and a service feature alone does not pull the backend. A context that already binds RustCrypto keeps it, and an explicit `with_crypto` binding always wins. Applications choose the provider, and integrating middleware such as OpenDAL must not install a global default. See[CryptoProvider](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md)for the full contract and error semantics.
 
 ## ProvideCredential[​](#providecredential "Direct link to ProvideCredential")
 
@@ -693,7 +689,7 @@ fn main() {
 
     let ctx = Context::new()
 
-        .with_crypto(reqsign::RustCryptoProvider::new())
+        .with_crypto(reqsign::rustcrypto::default_provider())
 
         .with_file_read(TokioFileRead)
 
@@ -829,7 +825,7 @@ cargo add http anyhow
 | yandex-disk             | Yandex Disk                          |
 | full                    | Everything above                     |
 
-The default features include `default-context`, which wires a ready-to-use runtime (Tokio file reading, reqwest HTTP, Tokio command execution), and`default-crypto`, which lets `default_context()` bind RustCrypto when no process-wide provider is installed. The facade has no algorithm features: with`default-crypto`, `aws-v4a` selects `p256`; `azure`, `google`, `oracle`, and`http-message-signatures` select `rsa`; other service features use only the unconditional hash and HMAC operations. A service feature alone does not pull the crypto backend. Keep `default-context` unless you are[bringing your own runtime](/docs/guides/custom-runtimes/); a custom context must bind a `CryptoProvider` explicitly. Client-side Google Credential Access Boundary generation requires the `credential-access-boundary-client-side`feature on `reqsign-google` directly, a provider that supports AES-GCM, and an`HttpSend` transport for the STS exchange; the facade `google` feature covers request signing and server-side CAB. Requires Rust 1.88.0+.
+The default features include `default-context`, which wires a ready-to-use runtime (Tokio file reading, reqwest HTTP, Tokio command execution), and`default-crypto`, which lets `default_context()` bind RustCrypto when no process-wide provider is installed. The facade has no algorithm features. With`default-crypto`, `aws-v4a` selects `p256` and `azure`, `google`, `oracle`, and`http-message-signatures` select `rsa`. In 0.22.0, `upyun` selects `md5` and HMAC-SHA-512 is built in. In the development checkout, `upyun` needs no optional algorithm and `openstack` selects `hmac-sha512`. A service feature alone does not pull the crypto backend. Keep `default-context` unless you are[bringing your own runtime](/docs/guides/custom-runtimes/); a custom context must bind a `CryptoProvider` explicitly. Client-side Google Credential Access Boundary generation requires the `credential-access-boundary-client-side`feature on `reqsign-google` directly, a provider that supports AES-GCM and secure random bytes, and an`HttpSend` transport for the STS exchange; the facade `google` feature covers request signing and server-side CAB. Requires Rust 1.88.0+.
 
 ## 2\. Sign your first request[​](#2-sign-your-first-request "Direct link to 2. Sign your first request")
 
@@ -1505,7 +1501,7 @@ jiff = { version = "1.0.1", features = ["js"] }
 
 use bytes::Bytes;
 
-use reqsign::{Context, HttpSend, Result, RustCryptoProvider, Signer};
+use reqsign::{HttpSend, Result, Signer, default_context};
 
 use reqsign::aws::{RequestSigner, StaticCredentialProvider};
 
@@ -1530,11 +1526,7 @@ impl HttpSend for FetchHttpSend {
 }
 
 
-let ctx = Context::new()
-
-    .with_crypto(RustCryptoProvider::new())
-
-    .with_http_send(FetchHttpSend);
+let ctx = default_context().with_http_send(FetchHttpSend);
 
 let signer = Signer::new(
 
@@ -1814,16 +1806,14 @@ Use fixed credentials to check signing without credential-source I/O. Signing st
 
 ```
 
-use reqsign::{Context, RustCryptoProvider, Signer};
+use reqsign::{Signer, default_context};
 
 use reqsign::aws::{RequestSigner, StaticCredentialProvider};
 
 
 let signer = Signer::new(
 
-    // No I/O needed with static credentials; bind crypto locally.
-
-    Context::new().with_crypto(RustCryptoProvider::new()),
+    default_context(),
 
     StaticCredentialProvider::new("AKIDEXAMPLE", "example-secret-key"),
 
@@ -2095,13 +2085,13 @@ The original 0.21.0 release used `reqsign-crypto-rustcrypto` 1.x. Version 2 keep
 
 * SHA-1, SHA-256, and HMAC-SHA-1/256/512 are always available. For AWS SigV4,`reqsign-crypto-rustcrypto = "2"` is sufficient.
 * Enable `all` to retain the 1.x defaults. If you used `default-features = false`in 1.x, keep your algorithm features and add `md5` for any MD5 calls.
-* You can also select service presets. For example,`reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`adds P-256 and MD5 without pulling in the service crates. Keep MD5 enabled for `reqsign-upyun` 1.0.0 (Reqsign 0.21.0) and 1.0.1 (Reqsign 0.22.0). Both call the provider for MD5, which RustCrypto 1.x included unconditionally.
+* You can also select service presets. For example,`reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`adds P-256 and MD5 without pulling in the service crates. Keep MD5 enabled for `reqsign-upyun` 1.0.0 (Reqsign 0.21.0) and 1.0.1 (Reqsign 0.22.0). Both require provider MD5 and HMAC-SHA-1\. RustCrypto 1.x includes both. For these releases, enable `upyun` or `md5` on RustCrypto 2.x directly. See [Upyun migration](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md#upyun-migration)for the later signer that derives its key locally.
 * Disabled operations return `ConfigInvalid` and name the missing feature. On`wasm32-unknown-unknown`, RSA, AES-GCM, and random generation remain unsupported even when their feature is enabled, and report `ConfigInvalid`.
 * `reqsign-crypto-boring` is native-only, excluded from the main workspace, and forwards an optional `fips` feature. It is published to crates.io from the explicit standalone release-plan entry after `reqsign-core`. Bind it explicitly: `Context::new().with_crypto(BoringCryptoProvider::new())`.
 
 If you use both the facade’s `reqsign::RustCryptoProvider` re-export and a direct dependency on `reqsign-crypto-rustcrypto`, match the backend major used by the facade. The 1.x and 2.x providers are distinct concrete types, and Cargo does not unify features across those majors. When the facade re-exports 2.x, upgrade your direct dependency to `"2"` and enable the features you need there.
 
-With RustCrypto 2.x and `default-crypto`, the facade selects the following algorithms automatically. Direct users can use the same service names as RustCrypto presets.
+With RustCrypto 2.x and `default-crypto`, the 0.22.0 facade selects the following algorithms automatically. Direct users can use the same service names as RustCrypto presets.
 
 | Facade feature or RustCrypto preset | Backend feature          |
 | ----------------------------------- | ------------------------ |
@@ -4046,7 +4036,9 @@ The signer requires an absolute HTTP or HTTPS URI. `@target-uri` is rebuilt from
 
 Verification, response signing, multiple signatures in one call, component parameters, `@request-target`, and body I/O are out of scope. To cover a body, compute a `Content-Digest` before signing and include it in the component list.
 
-HMAC uses raw shared-key bytes. RSA accepts unencrypted PKCS#1 or PKCS#8 PEM and uses the context's `CryptoProvider`. For native RSA signing with`reqsign-crypto-rustcrypto` 2.x, enable its `http-message-signatures` preset or its `rsa` feature. RSA returns `ConfigInvalid` on `wasm32-unknown-unknown`. The HMAC path runs on `wasm32-unknown-unknown` when hosted by a JavaScript runtime through wasm-bindgen, such as a browser or Node. Jiff reads the clock from that host; a bare WASM runtime without a JavaScript clock is unsupported.
+HMAC uses raw shared-key bytes. RSA accepts unencrypted PKCS#1 or PKCS#8 PEM and uses the context's `CryptoProvider`. For native RSA signing, enable `rsa` on `reqsign-crypto-rustcrypto`. Released RustCrypto 2.x returns `ConfigInvalid` for RSA on WASM. With the development backend on `wasm32-unknown-unknown`, enable `rsa` and either select `wasm-js` or supply a CSPRNG with `provider_with_random`.
+
+The HMAC path runs on `wasm32-unknown-unknown` when hosted by a JavaScript runtime through wasm-bindgen, such as a browser or Node. Jiff reads the clock from that host; a bare WASM runtime without a JavaScript clock is unsupported.
 
 ## Credentials
 
@@ -4513,7 +4505,7 @@ Use `presign_until` to sign with a caller-supplied absolute expiration in Unix s
 
 The signature covers the method, the absolute expiration time, and the object path after decoding its percent escapes once, matching Swift's decoded request path. The outgoing URI keeps the caller's encoded path and query bytes and order. Existing non-auth query parameters are preserved, and a pre-existing TempURL authentication parameter is rejected even when its name is percent-encoded.
 
-The provider always emits `sha1:`, `sha256:`, or `sha512:` HMAC tags with standard Base64 digests; SHA-256 is the default. Current Swift accepts this form, and the selected digest must be in the deployment's`tempurl.allowed_digests`. Current middleware defaults to all three, with SHA-1 deprecated, and deployments may restrict the list. A capability that exposes`tempurl` without `allowed_digests` belongs to the legacy raw-hex-only boundary, such as Swift 2.16, and is not supported even with SHA-1 selected. SHA-512 requires a `CryptoProvider` that implements `hmac_sha512`. Prefix-based and IP-restricted TempURLs are not provided.
+The provider always emits `sha1:`, `sha256:`, or `sha512:` HMAC tags with standard Base64 digests; SHA-256 is the default. Current Swift accepts this form, and the selected digest must be in the deployment's`tempurl.allowed_digests`. Current middleware defaults to all three, with SHA-1 deprecated, and deployments may restrict the list. A capability that exposes`tempurl` without `allowed_digests` belongs to the legacy raw-hex-only boundary, such as Swift 2.16, and is not supported even with SHA-1 selected. SHA-512 requires a `CryptoProvider` that implements `hmac_sha512`. RustCrypto 2.x includes it unconditionally. In the development checkout, enable the backend’s`hmac-sha512` feature or the facade’s `openstack` feature with `default-crypto`. Prefix-based and IP-restricted TempURLs are not provided.
 
 Swift rebuilds the downstream query string from its recognized TempURL fields and removes or filters incoming headers according to the deployment configuration. This client preserves the caller's outgoing query and headers, but arbitrary query components or headers are not guaranteed to reach the storage service through a TempURL.
 
@@ -4877,9 +4869,9 @@ signer.sign(&mut req, None).await?;
 
 The default chain selects the session for `bucket` from the Upyun CLI (`upx`) configuration at `~/.upx.cfg`. A matching current session is preferred, then the first session for that bucket. The discovered credential is scoped to that bucket: every signature requires the first segment of the request's wire path to exactly equal it, including when a cached credential is reused. This is a local check of the request target and does not assume server-side path rewriting. The file has no account or endpoint scope beyond the bucket. Install`StaticCredentialProvider` directly, or push it in front of the default chain, when credentials come from application configuration; explicit static credentials are unscoped unless the caller sets a bucket. The default source and prepended providers fail closed: a provider error is returned instead of falling through to a lower-priority source.
 
-Reqsign 0.21.0 and 0.22.0 ship `reqsign-upyun` 1.0.0 and 1.0.1 respectively. Both require provider MD5 and HMAC-SHA1\. The default facade setup above includes both. If you use either signer directly with RustCrypto 2.x, enable its `upyun` preset or `md5` feature.
+The new signer needs only HMAC-SHA-1 from the provider. The service derives the operator signing key with MD5 outside that provider. Avoid this protocol when policy forbids MD5, even when using a FIPS backend.
 
-The signer in this source tree derives its key locally as the lowercase hex MD5 of the operator password. It needs only HMAC-SHA1 from the provider. Selecting a FIPS backend does not make Upyun signing FIPS compliant.
+Released `reqsign-upyun` 1.0.0 and 1.0.1 also need provider MD5\. With`reqsign` 0.22.0, keep `default-crypto` and either `upyun` or `full` enabled for automatic MD5 support. See [Upyun migration](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md#upyun-migration).
 
 The signer adds `Date` and `Authorization`. Set `Content-MD5` before signing when the request body should participate in the signature. The signed URI is the request's wire path and raw query exactly as supplied, so endpoints such as`?usage` and `?metadata=...` are covered; the signer does not decode, reorder, or rebuild those bytes. It does not create presigned URLs or token credentials, and it does not send the request.
 
@@ -5320,8 +5312,10 @@ Precise, per-item API documentation lives on docs.rs, generated from the source 
 
 ## Crypto providers[​](#crypto-providers "Direct link to Crypto providers")
 
-* [reqsign-crypto-rustcrypto](https://docs.rs/reqsign-crypto-rustcrypto) — pure-Rust provider with SHA and HMAC by default. Version 2 adds optional operations through [service presets](/docs/guides/upgrading-to-0.21/#backend-crates-and-features),`md5`, `rsa`, `p256`, `aes-gcm`, or `all`. WASM supports SHA, HMAC, MD5, and P-256.
-* [reqsign-crypto-aws-lc-rs](https://github.com/apache/reqsign/tree/main/crypto/aws-lc-rs) — native AWS-LC provider with an optional `fips` feature and support for 2048–8192-bit RSA keys. MD5 is unavailable.
+The feature descriptions below cover the [development contract](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md). The docs.rs links describe published versions.
+
+* [reqsign-crypto-rustcrypto](https://docs.rs/reqsign-crypto-rustcrypto) — pure Rust with SHA-1, SHA-256 and their HMACs by default. Optional operations use `hmac-sha512`, `rsa`, `p256`, and `aes-gcm`. Native and WASI targets always include system randomness. On `wasm32-unknown-unknown`, RSA and random bytes require `wasm-js` or a host CSPRNG via `provider_with_random`.
+* [reqsign-crypto-aws-lc-rs](https://github.com/apache/reqsign/tree/main/crypto/aws-lc-rs) — native AWS-LC provider with an optional `fips` feature and support for 2048–8192-bit RSA keys.
 * [reqsign-crypto-boring](https://docs.rs/reqsign-crypto-boring) — native BoringSSL provider, built outside the main workspace and published to crates.io from the explicit standalone release-plan entry
 
 ## Context components[​](#context-components "Direct link to Context components")
