@@ -29,7 +29,7 @@ rust-version.workspace = true
 
 [features]
 default = []
-all = ["md5", "rsa", "p256", "aes-gcm"]
+all = ["rsa", "p256", "aes-gcm"]
 
 # Service presets select algorithms without pulling in service crates.
 aws-v4a = ["p256"]
@@ -37,16 +37,13 @@ azure = ["rsa"]
 google = ["rsa"]
 http-message-signatures = ["rsa"]
 oracle = ["rsa"]
-upyun = ["md5"]
 
-md5 = ["dep:md-5"]
 rsa = ["dep:rsa"]
 p256 = ["dep:p256"]
 aes-gcm = ["dep:aes-gcm", "dep:getrandom"]
 
 [dependencies]
 hmac = "0.13"
-md-5 = { version = "0.11", default-features = false, optional = true }
 p256 = { version = "0.14.0", default-features = false, features = [
   "ecdsa",
 ], optional = true }

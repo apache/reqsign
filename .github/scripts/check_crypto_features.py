@@ -28,7 +28,7 @@ import tomllib
 
 from facade_features import NON_SERVICE_FEATURES, SERVICE_ALGORITHMS
 
-ALGORITHMS = {"md5", "rsa", "p256", "aes-gcm"}
+ALGORITHMS = {"rsa", "p256", "aes-gcm"}
 PRESETS = {
     name: algorithms for name, algorithms in SERVICE_ALGORITHMS.items() if algorithms
 }
@@ -71,13 +71,12 @@ def check_backend(root: Path, metadata: dict) -> None:
         assert set(features[name]) == algorithms, (
             f"unexpected {name} preset: {features[name]}"
         )
-    assert features["md5"] == ["dep:md-5"], features["md5"]
     assert features["rsa"] == ["dep:rsa"], features["rsa"]
     assert features["p256"] == ["dep:p256"], features["p256"]
     assert features["aes-gcm"] == ["dep:aes-gcm", "dep:getrandom"], features["aes-gcm"]
 
     dependencies = manifest["dependencies"]
-    assert dependencies["md-5"].get("optional") is True, "md-5 must be optional"
+    assert "md-5" not in dependencies, "RustCrypto must not depend on md-5"
     assert dependencies["p256"].get("optional") is True, "p256 must be optional"
     assert dependencies["p256"].get("default-features") is False, (
         "p256 must disable default features"

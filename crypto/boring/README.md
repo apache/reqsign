@@ -3,9 +3,7 @@
 BoringSSL [`CryptoProvider`][provider] for Reqsign.
 
 The provider implements every Reqsign crypto operation with BoringSSL's safe,
-one-shot APIs. MD5 is available only when BoringSSL is not running in FIPS mode;
-a FIPS build returns `ConfigInvalid` for MD5 instead of computing a digest that
-the security policy excludes.
+one-shot APIs.
 
 This crate is native-only and excluded from the Reqsign workspace, so the main
 workspace stays pure Rust. Building it requires a C/C++ compiler and CMake.

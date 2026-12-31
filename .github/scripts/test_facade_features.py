@@ -87,13 +87,6 @@ fn main() {
         .hmac_sha512(b"key", b"message")
         .expect("HMAC-SHA512 must always work");
 
-    if expected.contains(&"md5") {
-        provider.md5(b"abc").expect("MD5 must be enabled");
-    } else {
-        let err = provider.md5(b"abc").expect_err("MD5 must be disabled");
-        assert_missing(err, "md5");
-    }
-
     if expected.contains(&"rsa") {
         provider
             .rsa_pkcs1v15_sha256_sign(RSA_PKCS8, b"message")
@@ -256,9 +249,7 @@ def run_probe(
     )
 
     packages = dependencies(f"default-crypto,{service}")
-    assert ("md-5" in packages) == ("md5" in expected), (
-        f"unexpected md-5 dependency selection for default-crypto,{service}"
-    )
+    assert "md-5" not in packages, f"default-crypto,{service} pulled in md-5"
 
     cargo(
         ["check", "--quiet", "--no-default-features", "--features", service],

@@ -19,9 +19,10 @@ under the License.
 
 # CryptoProvider API Design
 
-This document defines the repository's authoritative public contract for
-request-signing cryptography in reqsign 4.x. Implementations that do not match
-this document are legacy debt; new work and reviews must follow it.
+This document defines the authoritative request-signing crypto contract for
+this source tree.
+For the released core 4.x API and Upyun feature requirements, see
+[Upgrading reqsign-crypto-rustcrypto from 1.x to 2.x](#upgrading-reqsign-crypto-rustcrypto-from-1x-to-2x).
 
 ## Summary
 
@@ -31,9 +32,9 @@ and secure random generation are provided by a
 `reqsign_core::crypto::CryptoProvider` resolved through the `Context` supplied
 to each signer, granter, or credential provider.
 
-The sole exception is Upyun's legacy signing key. The signer in this tree
+The sole exception is Upyun's legacy signing key. `reqsign-upyun` always
 computes the lowercase hex MD5 of the operator password privately in Rust
-(RFC 1321). It never calls `CryptoProvider::md5` or hashes the body. The
+(RFC 1321). It does not hash the request body. The
 selected provider performs HMAC-SHA1. A FIPS backend does not make the
 local derivation or Upyun signing FIPS compliant.
 
@@ -50,7 +51,7 @@ Reqsign provides three backend crates:
   workspace.
 
 Providers version independently of each other and the core and service
-lockstep line. RustCrypto 2.x uses the same `reqsign-core` 4.x contract as 1.x.
+lockstep line.
 
 ## Provider Contract
 
@@ -58,7 +59,6 @@ lockstep line. RustCrypto 2.x uses the same `reqsign-core` 4.x contract as 1.x.
 pub trait CryptoProvider: Debug + Send + Sync + 'static {
     fn sha1(&self, input: &[u8]) -> Result<[u8; 20]>;
     fn sha256(&self, input: &[u8]) -> Result<[u8; 32]>;
-    fn md5(&self, input: &[u8]) -> Result<[u8; 16]>;
     fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]>;
     fn hmac_sha256(&self, key: &[u8], input: &[u8]) -> Result<[u8; 32]>;
     fn hmac_sha512(&self, key: &[u8], input: &[u8]) -> Result<[u8; 64]>;
@@ -108,9 +108,6 @@ operation, including optional methods, to the wrapped provider.
 ### Operation Semantics
 
 - `sha1` and `sha256` return the digest as a fixed-width byte array.
-- `md5` returns a 16-byte digest. MD5 is not collision resistant and exists
-  only for compatibility with legacy callers. A provider that
-  cannot offer MD5 for policy reasons returns `ConfigInvalid`.
 - `hmac_sha1`, `hmac_sha256`, and `hmac_sha512` return the MAC as a fixed-width
   byte array. HMAC accepts keys of any length, including empty and
   longer-than-block keys.
@@ -204,7 +201,7 @@ application's choice and can race with the application's own initialization.
 | No provider resolvable through the context | `ConfigInvalid` | no |
 | Installed provider does not support the operation | `ConfigInvalid` | no |
 | A backend feature for the operation is disabled | `ConfigInvalid` | no |
-| Provider policy excludes the operation, such as MD5 in a FIPS build | `ConfigInvalid` | no |
+| Provider policy excludes the operation | `ConfigInvalid` | no |
 | Unencrypted-key material is malformed, not RSA, out of range, or has an invalid AES key length | `CredentialInvalid` | no |
 | Backend, FFI, allocator, or random-source failure | `Unexpected` | no |
 
@@ -268,14 +265,13 @@ Azure Storage's `ServiceSharedAccessSignature::token` takes
 The `crypto/rustcrypto` workspace member exposes `RustCryptoProvider::new()`,
 `Default`, and `RustCryptoProvider::install_default()`.
 
-Version 2 enables no optional features by default. Direct users can select
-algorithms individually, combine service presets, or enable `all` for all four
+RustCrypto enables no optional features by default. Direct users can select
+algorithms individually, combine service presets, or enable `all` for all three
 algorithm features. Presets only select algorithms and add no service dependencies.
 
 | Feature | Service presets | Operation | Native | `wasm32-unknown-unknown` |
 | --- | --- | --- | --- | --- |
 | Always available | — | SHA-1, SHA-256, HMAC-SHA-1/256/512 | yes | yes |
-| `md5` | `upyun` | MD5 | yes | yes |
 | `p256` | `aws-v4a` | ECDSA P-256 with SHA-256 | yes | yes |
 | `rsa` | `azure`, `google`, `http-message-signatures`, `oracle` | RSA PKCS#1 v1.5 and RSA-PSS with SHA-256 | yes | unsupported (`ConfigInvalid`) |
 | `aes-gcm` | — | AES-128/256-GCM and secure random bytes | yes | unsupported (`ConfigInvalid`) |
@@ -294,7 +290,7 @@ blinding and PSS salts. The WASM subset matches the services reqsign supports on
 Bind `AwsLcCryptoProvider::new()` or `AwsLcCryptoProvider::default()` to a
 context, or call `AwsLcCryptoProvider::install_default()` at application
 startup. The provider uses safe `aws-lc-rs` APIs with per-call state. It
-supports every operation except MD5, which returns `ConfigInvalid`. AWS-LC
+supports every provider operation. AWS-LC
 accepts 2048–8192-bit RSA keys for both RS256 and PS256 and rejects keys
 outside that range with `CredentialInvalid`. The optional `fips` feature
 forwards to `aws-lc-rs/fips`.
@@ -316,10 +312,6 @@ provider implements the operations through safe, stateless BoringSSL calls
 and contains no `unsafe` code. The optional `fips` feature forwards to
 `boring/fips`.
 
-When BoringSSL runs in FIPS mode, `md5` returns `ConfigInvalid` because FIPS
-does not approve MD5. The provider does not fall back to a non-FIPS MD5
-implementation. SHA-512 and HMAC-SHA-512 remain available.
-
 The crate has an independent version cadence (`1.0.0` initially) and is
 verified by `.github/workflows/crypto_boring.yml`. It is excluded from
 `cargo publish --workspace`; the release plan carries it as an explicit
@@ -337,15 +329,13 @@ default-crypto = ["dep:reqsign-crypto-rustcrypto"]
 
 The facade has no algorithm features. Its workspace dependency on the backend
 sets `default-features = false`. Service features weakly enable backend
-operations. On the core 4.x line, the facade and RustCrypto both retain
-the `upyun` mapping to `md5` for compatibility.
+operations. Upyun needs only the always-available HMAC-SHA1.
 
 ```toml
 aws-v4a = ["dep:reqsign-aws-v4a", "reqsign-crypto-rustcrypto?/p256"]
 azure = ["dep:reqsign-azure-storage", "reqsign-crypto-rustcrypto?/rsa"]
 google = ["dep:reqsign-google", "reqsign-crypto-rustcrypto?/rsa"]
 oracle = ["dep:reqsign-oracle", "reqsign-crypto-rustcrypto?/rsa"]
-upyun = ["dep:reqsign-upyun", "reqsign-crypto-rustcrypto?/md5"]
 http-message-signatures = [
   "dep:reqsign-http-message-signatures",
   "reqsign-crypto-rustcrypto?/rsa",
@@ -354,10 +344,10 @@ http-message-signatures = [
 
 The weak `?` mapping enables the algorithm only when `default-crypto` has
 already pulled the backend. A service feature without `default-crypto` does not
-pull the backend. With `default-crypto`, the six services above select the same
+pull the backend. With `default-crypto`, the five services above select the same
 algorithms as their RustCrypto presets. No other service feature selects an
-optional algorithm. `full` includes every service, so it selects `md5`, `rsa`,
-and `p256` with `default-crypto`. No facade feature enables `aes-gcm` or
+optional algorithm. `full` selects both `rsa` and `p256` with `default-crypto`.
+No facade feature enables `aes-gcm` or
 client-side Google Credential Access Boundary generation.
 Enabling `reqsign-google/credential-access-boundary-client-side` directly adds
 the API. If the same graph also enables the facade `google` feature, Cargo
@@ -477,35 +467,43 @@ Notable service-specific details:
 
 ### Upgrading reqsign-crypto-rustcrypto from 1.x to 2.x
 
-Direct users who need only SHA-1, SHA-256, and HMAC can depend on
-`reqsign-crypto-rustcrypto = "2"`. To retain the 1.x default operations, enable
-`all`. If you disabled defaults in 1.x, keep your existing algorithm features
-and add `md5` if you used MD5.
+Both backend majors implement the released core 4.x API. The 0.21.0 facade
+uses RustCrypto 1.x, which includes MD5 even with default features disabled.
+The 0.22.0 facade uses RustCrypto 2.x, which provides SHA and HMAC by default.
+Enable `all` to retain the 1.x defaults or select individual features. Match the
+facade's backend major when using its re-export. Cargo does not unify features
+across majors.
 
-Reqsign 0.21.0 shipped `reqsign-upyun` 1.0.0 with RustCrypto 1.x, which
-includes MD5 unconditionally. Reqsign 0.22.0 shipped `reqsign-upyun` 1.0.1
-with RustCrypto 2.x. Both released signers call `CryptoProvider::md5`.
-When using either directly with RustCrypto 2.x, enable `upyun` or `md5` to
-avoid `ConfigInvalid`. This example also enables AWS SigV4a.
+Released `reqsign-upyun` 1.0.0 and [1.0.1](https://github.com/apache/reqsign/blob/v0.22.0/services/upyun/src/sign_request.rs#L163)
+call the provider for both MD5 and HMAC-SHA1. Direct RustCrypto 2.x users
+must enable `upyun` (or `md5`) for these signers. Without MD5, signing returns
+`ConfigInvalid`. This example enables both AWS SigV4a and Upyun.
 
 ```toml
 [dependencies]
 reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }
 ```
 
-The Upyun signer in this tree derives its key locally and needs only HMAC-SHA1
-from the provider. The facade keeps the `upyun` mapping for compatibility.
-
-The 0.22.0 facade re-exports `RustCryptoProvider` from 2.x. A direct 1.x
-dependency gives you a different concrete type, and Cargo does not unify
-features across majors. Upgrade the direct dependency to 2.x and explicitly
-enable the features your code needs.
+With `default-crypto`, the 0.22.0 facade enables `md5` through `upyun` or `full`.
 
 When using the facade with `default-crypto`, select service features on
 `reqsign` itself. For client-side Google Credential Access Boundary generation,
 enable `reqsign-google/credential-access-boundary-client-side` directly and
 add `aes-gcm` to the RustCrypto dependency. The `google` preset covers RSA
 signing only.
+
+### Moving to the provider API without MD5
+
+The Upyun signer that derives its key locally needs only HMAC-SHA1. The
+core 4.x implementation of that change retains `CryptoProvider::md5`, the
+RustCrypto `upyun` and `md5` features, and the facade's weak mapping for
+compatibility. The signer no longer depends on them.
+
+In this source tree the provider method and both backend features are gone.
+Remove `md5` overrides from custom providers and obtain any unrelated MD5
+digests separately. Remove `md5` and `upyun` from the RustCrypto dependency,
+but keep `upyun` on the facade. With `default-crypto`, `full` now selects only
+`rsa` and `p256` as optional algorithms.
 
 ### Removed APIs
 
@@ -534,7 +532,7 @@ The repository verifies this contract with:
   and after context construction, OnceLock non-occupation, a default signer
   using its bound provider, and a signer whose explicitly selected provider is
   used.
-- RustCrypto provider tests for published MD5, SHA-1, SHA-256, and
+- RustCrypto provider tests for published SHA-1, SHA-256, and
   HMAC-SHA-1/256/512 vectors, block-size key boundaries, PKCS#1 and PKCS#8 PEM
   signing with both RSA algorithms, AES-128/256-GCM with and without AAD, ECDSA verification, invalid scalars,
   invalid AES key lengths, random output, and unsupported-operation defaults.
@@ -543,8 +541,8 @@ The repository verifies this contract with:
   Disabled operations must report `ConfigInvalid` and name the missing feature.
   WASM checks cover both default modes, each algorithm, and `all`.
 - A downstream probe runs every facade service and `full` in isolation with
-  `default-crypto`. It exercises the selected operations and checks that only
-  `upyun` and `full` pull in `md-5`. It also checks that every service builds
+  `default-crypto`. It exercises the selected operations and verifies that
+  no service or `full` pulls in `md-5`. It also checks that every service builds
   without the backend when `default-crypto` is disabled.
 - Google's client-side Credential Access Boundary tests run with the direct
   `reqsign-google` feature; its dev-dependency enables the RustCrypto `rsa` and
@@ -554,8 +552,8 @@ The repository verifies this contract with:
   byte-identical hashes, HMACs, RS256 signatures, and AES-GCM output. Both
   suites verify PS256 and ECDSA signatures, check error kinds, and exercise
   AWS SigV4 signing with an explicit context. AWS-LC tests also cover
-  concurrent signing and a 2047-bit RSA key. BoringSSL tests check MD5
-  availability outside FIPS and `ConfigInvalid` in FIPS mode.
+  concurrent signing and a 2047-bit RSA key. BoringSSL tests verify that the
+  `fips` feature activates FIPS mode.
 - A per-root `cargo tree --all-features --target all --edges normal` check
   confirms that no core or service production graph contains a cryptographic
   implementation crate, without workspace feature unification hiding optional

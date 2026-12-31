@@ -24,7 +24,7 @@ AWS-LC [`CryptoProvider`][provider] for Apache Reqsign.
 This provider supports SHA-1, SHA-256, HMAC-SHA-1/256/512, RS256, PS256,
 ECDSA P-256 with SHA-256, AES-128/256-GCM, and secure random generation.
 AWS-LC accepts unencrypted PKCS#8 or PKCS#1 PEM keys with 2048–8192-bit
-RSA moduli. MD5 returns `ConfigInvalid`.
+RSA moduli.
 
 ## Quick start
 

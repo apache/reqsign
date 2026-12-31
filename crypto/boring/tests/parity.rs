@@ -100,37 +100,18 @@ fn hashes_and_hmacs_match_rustcrypto() {
     }
 }
 
+#[cfg(feature = "fips")]
 #[test]
-fn md5_and_hmac_sha512_match_published_vectors() {
-    let provider = boring();
-
-    #[cfg(feature = "fips")]
+fn fips_feature_enables_fips_mode() {
     assert!(
         boring::fips::enabled(),
         "the fips feature must enable BoringSSL FIPS mode"
     );
+}
 
-    if boring::fips::enabled() {
-        assert_eq!(
-            provider
-                .md5(b"abc")
-                .expect_err("MD5 must be unavailable in FIPS mode")
-                .kind(),
-            ErrorKind::ConfigInvalid
-        );
-    } else {
-        assert_eq!(
-            hex::encode(provider.md5(b"abc").expect("BoringSSL MD5 must succeed")),
-            "900150983cd24fb0d6963f7d28e17f72"
-        );
-        assert_eq!(
-            provider.md5(b"abc").expect("BoringSSL MD5 must succeed"),
-            rustcrypto()
-                .md5(b"abc")
-                .expect("RustCrypto MD5 must succeed")
-        );
-    }
-
+#[test]
+fn hmac_sha512_matches_published_vector() {
+    let provider = boring();
     assert_eq!(
         hex::encode(
             provider

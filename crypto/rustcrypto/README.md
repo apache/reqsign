@@ -3,7 +3,7 @@
 Pure Rust [`CryptoProvider`][provider] for Reqsign, built on the RustCrypto
 crates.
 
-Version 2 always provides SHA-1, SHA-256, and HMAC-SHA-1/256/512. The default
+This backend always provides SHA-1, SHA-256, and HMAC-SHA-1/256/512. The default
 build enables no optional features. Choose a service preset or an algorithm
 feature to add operations. Presets do not pull in service crates.
 
@@ -11,11 +11,10 @@ feature to add operations. Presets do not pull in service crates.
 | --- | --- | --- |
 | `aws-v4a` | `p256` | ECDSA P-256 signing |
 | `azure`, `google`, `http-message-signatures`, `oracle` | `rsa` | RSA PKCS#1 v1.5 and RSA-PSS signing on native targets |
-| `upyun` | `md5` | MD5 for `reqsign-upyun` 1.0.0 and 1.0.1 |
 | — | `aes-gcm` | AES-128/256-GCM and secure random generation on native targets |
 
-Enable `all` to keep the default operations from 1.x. For client-side Google
-Credential Access Boundary generation, enable `aes-gcm` explicitly.
+Enable `all` for every optional algorithm. Client-side Google Credential Access
+Boundary generation requires `aes-gcm`.
 
 An operation whose feature is disabled returns `ConfigInvalid` and names the
 missing feature. On `wasm32-unknown-unknown`, RSA, AES-GCM, and secure random
@@ -24,19 +23,20 @@ generation remain unavailable even when their feature is enabled; they return
 
 ## Quick Start
 
-AWS SigV4 works with `reqsign-crypto-rustcrypto = "2"`. For `reqsign-upyun`
-1.0.0 or 1.0.1, enable `upyun` or `md5`. Those releases call `CryptoProvider::md5`
-and signing fails with `ConfigInvalid` without MD5. This example also enables
-P-256 for AWS SigV4a.
+AWS SigV4 and the Upyun signer in this tree need no optional features.
+This backend has no `upyun` or `md5` feature.
+
+**Released core 4.x example**
+
+The released `reqsign-upyun` 1.0.0 and 1.0.1 signers also need provider MD5.
+With core 4.x and RustCrypto 2.x, enable `upyun` for those releases and
+`aws-v4a` for AWS SigV4a.
 
 ```toml
 [dependencies]
 reqsign-core = "4"
 reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }
 ```
-
-The Upyun signer in this source tree derives its key locally and needs only
-HMAC-SHA1 from the provider. With that signer you can omit the `upyun` preset.
 
 Bind the provider to a context.
 

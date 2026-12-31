@@ -302,13 +302,14 @@ let signer = seafile::default_signer(ctx.clone());
 - `yandex-disk`: Enable Yandex Disk support
 - `full`: Enable all service features
 
-The facade has no algorithm features. With `default-crypto`, `upyun` selects
-`md5`, `aws-v4a` selects `p256`, and `azure`, `google`, `oracle`, and
-`http-message-signatures` select `rsa`. `full` selects all three. No facade
-feature selects `aes-gcm`. The `upyun` mapping is retained for compatibility.
-The Upyun signers shipped with Reqsign 0.21.0 and 0.22.0 require provider MD5
-and HMAC-SHA1. The signer in this source tree derives its key locally with MD5
-and requires only HMAC-SHA1 from the provider.
+The facade has no algorithm features. With `default-crypto`, `aws-v4a` selects
+`p256`, and `azure`, `google`, `oracle`, and `http-message-signatures` select
+`rsa`. `full` selects both. No facade feature selects `aes-gcm`. Upyun derives
+its key locally with MD5 and requires only HMAC-SHA1 from the provider.
+Selecting a FIPS backend does not make Upyun signing FIPS compliant.
+
+In `reqsign` 0.22.0, `upyun` and `full` also enable RustCrypto MD5 with
+`default-crypto` because `reqsign-upyun` 1.0.1 requires provider MD5.
 
 The facade also has no client-side Google Credential Access Boundary feature.
 Enable `reqsign-google/credential-access-boundary-client-side` directly; if the

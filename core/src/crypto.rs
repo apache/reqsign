@@ -21,10 +21,9 @@
 //! first checks for an explicit [`Context::with_crypto`](crate::Context::with_crypto)
 //! binding, then the process-wide provider installed with [`install_default`].
 //!
-//! `reqsign-upyun` 1.0.0 and 1.0.1 require [`CryptoProvider::md5`]. The Upyun
-//! signer in this source tree derives its key locally using MD5. The provider
-//! still computes HMAC-SHA1. Choosing a FIPS backend does not make Upyun
-//! signing FIPS compliant.
+//! Upyun derives its legacy signing key locally using MD5. The provider
+//! computes [`CryptoProvider::hmac_sha1`]. Choosing a FIPS backend does not
+//! make Upyun signing FIPS compliant.
 //!
 //! A process can install at most one global provider. Installation is not
 //! idempotent: later attempts return the provider they tried to install and
@@ -64,19 +63,6 @@ pub trait CryptoProvider: Debug + Send + Sync + 'static {
 
     /// Compute the SHA-256 digest of `input`.
     fn sha256(&self, input: &[u8]) -> Result<[u8; 32]>;
-
-    /// Compute the MD5 digest of `input`.
-    ///
-    /// MD5 is not collision resistant. Use it only for legacy protocols that
-    /// require MD5, not for new security-sensitive designs. A provider that
-    /// cannot offer MD5, such as a FIPS-restricted backend, returns
-    /// [`crate::ErrorKind::ConfigInvalid`].
-    fn md5(&self, input: &[u8]) -> Result<[u8; 16]> {
-        let _ = input;
-        Err(Error::config_invalid(
-            "configured CryptoProvider does not support MD5 hashing",
-        ))
-    }
 
     /// Compute HMAC-SHA-1 over `input` with `key`.
     fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]>;
@@ -173,10 +159,6 @@ impl<T: CryptoProvider + ?Sized> CryptoProvider for Arc<T> {
 
     fn sha256(&self, input: &[u8]) -> Result<[u8; 32]> {
         (**self).sha256(input)
-    }
-
-    fn md5(&self, input: &[u8]) -> Result<[u8; 16]> {
-        (**self).md5(input)
     }
 
     fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {

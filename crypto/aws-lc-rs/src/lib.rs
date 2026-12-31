@@ -19,7 +19,7 @@
 //!
 //! Bind [`AwsLcCryptoProvider`] to a context with [`reqsign_core::Context::with_crypto`]
 //! or install it once at application startup. Each operation uses independent
-//! state. AWS-LC accepts 2048–8192-bit RSA signing keys. MD5 is unsupported.
+//! state. AWS-LC accepts 2048–8192-bit RSA signing keys.
 //! The optional `fips` feature selects the AWS-LC FIPS module.
 
 #![forbid(unsafe_code)]

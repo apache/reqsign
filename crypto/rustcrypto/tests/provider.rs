@@ -83,46 +83,6 @@ fn hashes_delegate_to_the_expected_algorithms() {
     }
 }
 
-#[cfg(not(feature = "md5"))]
-#[test]
-fn md5_reports_the_missing_feature() {
-    let err = provider()
-        .md5(b"abc")
-        .expect_err("MD5 must be unavailable without its feature");
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(err.to_string().contains("`md5`"), "{err}");
-}
-
-#[cfg(feature = "md5")]
-#[test]
-fn md5_matches_published_vectors() {
-    let provider = provider();
-
-    for (input, expected) in [
-        (&b""[..], "d41d8cd98f00b204e9800998ecf8427e"),
-        (b"a", "0cc175b9c0f1b6a831c399e269772661"),
-        (b"abc", "900150983cd24fb0d6963f7d28e17f72"),
-        (b"message digest", "f96b697d7cb7938d525a2f31aaf161d0"),
-        (
-            b"abcdefghijklmnopqrstuvwxyz",
-            "c3fcd3d76192e4007dfb496cca67e13b",
-        ),
-        (
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-            "d174ab98d277d9f5a5611c2c9f419d9f",
-        ),
-        (
-            b"12345678901234567890123456789012345678901234567890123456789012345678901234567890",
-            "57edf4a22be3c955ac49da2e2107b67a",
-        ),
-    ] {
-        assert_eq!(
-            hex(&provider.md5(input).expect("MD5 must succeed")),
-            expected
-        );
-    }
-}
-
 #[test]
 fn hmac_handles_block_boundaries_without_changing_key_or_input() {
     let provider = provider();
@@ -492,13 +452,6 @@ impl CryptoProvider for MinimalProvider {
 #[test]
 fn minimal_provider_reports_unsupported_operations_as_config_invalid() {
     let provider = MinimalProvider;
-    assert_eq!(
-        provider
-            .md5(b"message")
-            .expect_err("MD5 must be unsupported")
-            .kind(),
-        ErrorKind::ConfigInvalid
-    );
     assert_eq!(
         provider
             .hmac_sha512(b"key", b"message")

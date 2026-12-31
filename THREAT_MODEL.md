@@ -507,8 +507,8 @@ Examples:
   account, and provider-specific fields as required by their implemented
   contract.
 - Upyun requires the lowercase hex MD5 of the operator password as a reusable
-  signing key. The signer derives it locally regardless of provider policy,
-  zeroizes the buffered password, digest state and key on drop, and delegates
+  signing key. MD5 is outside the provider API. The signer derives the key
+  locally, zeroizes the buffered password, digest state and key on drop, and delegates
   HMAC-SHA1 to the selected provider. It signs a nonempty caller-supplied
   `Content-MD5` without computing a body digest. Selecting a FIPS backend
   does not make this protocol FIPS compliant. Hosts that prohibit MD5 must

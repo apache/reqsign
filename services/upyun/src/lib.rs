@@ -38,7 +38,7 @@
 //! Signing resolves a [`CryptoProvider`](reqsign_core::crypto::CryptoProvider)
 //! through the supplied [`Context`](reqsign_core::Context). The provider performs
 //! HMAC-SHA1. Upyun derives the key locally as the lowercase hex MD5 of the
-//! operator password, even when the provider disables MD5. Selecting a FIPS
+//! operator password. Selecting a FIPS
 //! backend does not make Upyun signing FIPS compliant.
 //!
 //! ```no_run

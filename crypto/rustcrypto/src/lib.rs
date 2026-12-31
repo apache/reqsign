@@ -19,9 +19,9 @@
 //!
 //! SHA-1, SHA-256, HMAC-SHA-1, HMAC-SHA-256, and HMAC-SHA-512 are always
 //! available. No optional features are enabled by default. Select `aws-v4a`
-//! for P-256, `upyun` for MD5, or `azure`, `google`, `http-message-signatures`,
-//! or `oracle` for RSA. You can also select `md5`, `p256`, `rsa`, and `aes-gcm`
-//! directly or enable all four with `all`.
+//! for P-256 or `azure`, `google`, `http-message-signatures`, or `oracle` for
+//! RSA. You can also select `p256`, `rsa`, and `aes-gcm` directly or enable
+//! all three with `all`.
 //!
 //! Disabled operations return [`reqsign_core::ErrorKind::ConfigInvalid`] and
 //! name the missing feature. RSA, AES-GCM, and secure random generation
@@ -30,8 +30,6 @@
 use std::sync::Arc;
 
 use hmac::{Hmac, KeyInit, Mac};
-#[cfg(feature = "md5")]
-use md5::Md5;
 #[cfg(feature = "p256")]
 use p256::ecdsa::signature::Signer;
 #[cfg(feature = "p256")]
@@ -41,12 +39,7 @@ use reqsign_core::{Error, Result};
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 
-#[cfg(not(all(
-    feature = "md5",
-    feature = "rsa",
-    feature = "p256",
-    feature = "aes-gcm"
-)))]
+#[cfg(not(all(feature = "rsa", feature = "p256", feature = "aes-gcm")))]
 fn missing_feature(operation: &str, feature: &str) -> Error {
     Error::config_invalid(format!(
         "{operation} requires the `{feature}` feature of reqsign-crypto-rustcrypto"
@@ -101,16 +94,6 @@ impl CryptoProvider for RustCryptoProvider {
 
     fn sha256(&self, input: &[u8]) -> Result<[u8; 32]> {
         Ok(Sha256::digest(input).into())
-    }
-
-    #[cfg(feature = "md5")]
-    fn md5(&self, input: &[u8]) -> Result<[u8; 16]> {
-        Ok(Md5::digest(input).into())
-    }
-
-    #[cfg(not(feature = "md5"))]
-    fn md5(&self, _: &[u8]) -> Result<[u8; 16]> {
-        Err(missing_feature("MD5", "md5"))
     }
 
     fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {

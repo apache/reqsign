@@ -164,13 +164,9 @@ on RustCrypto directly, choose the features you need when upgrading.
 
 - SHA-1, SHA-256, and HMAC-SHA-1/256/512 are always available. For AWS SigV4,
   `reqsign-crypto-rustcrypto = "2"` is sufficient.
-- Enable `all` to retain the 1.x defaults. If you used `default-features = false`
-  in 1.x, keep your algorithm features and add `md5` for any MD5 calls.
-- You can also select service presets. For example,
-  `reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`
-  adds P-256 and MD5 without pulling in the service crates. Keep MD5 enabled
-  for `reqsign-upyun` 1.0.0 (Reqsign 0.21.0) and 1.0.1 (Reqsign 0.22.0).
-  Both call the provider for MD5, which RustCrypto 1.x included unconditionally.
+- Enable `all` for every optional algorithm or select a service preset.
+  For example, `reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a"] }`
+  adds P-256 without pulling in the service crate.
 - Disabled operations return `ConfigInvalid` and name the missing feature. On
   `wasm32-unknown-unknown`, RSA, AES-GCM, and random generation remain
   unsupported even when their feature is enabled, and report `ConfigInvalid`.
@@ -186,9 +182,8 @@ and Cargo does not unify features across those majors. When the facade
 re-exports 2.x, upgrade your direct dependency to `"2"` and enable the
 features you need there.
 
-With RustCrypto 2.x and `default-crypto`, the facade selects the following
-algorithms automatically. Direct users can use the same service names as
-RustCrypto presets.
+With `default-crypto`, the 0.22.0 facade selects these RustCrypto 2.x
+features. Direct users can select the corresponding service presets.
 
 | Facade feature or RustCrypto preset | Backend feature |
 | --- | --- |
@@ -200,10 +195,18 @@ RustCrypto presets.
 | `upyun` | `md5` |
 | all other facade services | none (SHA and HMAC only) |
 
-The facade's `full` feature selects `md5`, `rsa`, and `p256`. A service feature
-without `default-crypto` does not pull the crypto backend. If you need
-`aes-gcm`, depend on `reqsign-crypto-rustcrypto` directly or use a backend that
-provides it.
+With `default-crypto`, `full` in 0.22.0 selects `md5`, `rsa`, and `p256`. A service
+feature alone does not pull in the backend. For `aes-gcm`, depend on
+`reqsign-crypto-rustcrypto` directly or use a backend that provides it.
+
+Released `reqsign-upyun` 1.0.0 and 1.0.1 require provider MD5 and HMAC-SHA1.
+RustCrypto 1.x includes MD5 unconditionally. With RustCrypto 2.x directly,
+enable `upyun` or `md5` for these signers or signing returns `ConfigInvalid`.
+
+The [Upyun signer](../providers/upyun.mdx) with local key derivation needs
+only HMAC-SHA1. The core 4.x variant retains the backend features for
+compatibility. When migrating to the provider API without MD5, drop both
+`upyun` and `md5` from the backend and keep `upyun` on the facade.
 
 The facade's `google-credential-access-boundary-client-side` feature is
 removed. Enable `reqsign-google/credential-access-boundary-client-side`

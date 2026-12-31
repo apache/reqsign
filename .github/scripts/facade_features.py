@@ -49,7 +49,7 @@ SERVICE_ALGORITHMS = {
     "oracle": {"rsa"},
     "seafile": set(),
     "tencent": set(),
-    "upyun": {"md5"},
+    "upyun": set(),
     "vercel": set(),
     "volcengine": set(),
     "yandex-disk": set(),

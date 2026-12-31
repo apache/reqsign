@@ -28,7 +28,7 @@ const AES_NONCE: &[u8; 12] = b"marker nonce";
 const AES_AAD: &[u8] = b"marker aad";
 const AES_PLAINTEXT: &[u8] = b"marker plaintext";
 const RANDOM_LEN: usize = 13;
-const MD5_ERROR: &str = "marker provider rejected MD5";
+const HMAC_ERROR: &str = "marker provider rejected HMAC-SHA512";
 
 /// Provider that overrides every [`CryptoProvider`] method.
 ///
@@ -49,11 +49,6 @@ impl CryptoProvider for MarkerProvider {
         Ok([2; 32])
     }
 
-    fn md5(&self, input: &[u8]) -> Result<[u8; 16]> {
-        assert_eq!(input, INPUT, "md5 input must be forwarded");
-        Err(Error::config_invalid(MD5_ERROR))
-    }
-
     fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {
         assert_eq!(key, KEY, "HMAC-SHA1 key must be forwarded");
         assert_eq!(input, INPUT, "HMAC-SHA1 input must be forwarded");
@@ -69,7 +64,7 @@ impl CryptoProvider for MarkerProvider {
     fn hmac_sha512(&self, key: &[u8], input: &[u8]) -> Result<[u8; 64]> {
         assert_eq!(key, KEY, "HMAC-SHA512 key must be forwarded");
         assert_eq!(input, INPUT, "HMAC-SHA512 input must be forwarded");
-        Ok([6; 64])
+        Err(Error::config_invalid(HMAC_ERROR))
     }
 
     fn rsa_pkcs1v15_sha256_sign(&self, private_key_pem: &[u8], message: &[u8]) -> Result<Vec<u8>> {
@@ -130,12 +125,6 @@ pub fn assert_all_forwarded<P: CryptoProvider + ?Sized>(provider: &P) {
         [2; 32]
     );
 
-    let err = provider
-        .md5(INPUT)
-        .expect_err("the marker provider must reject MD5");
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert_eq!(err.to_string(), MD5_ERROR);
-
     assert_eq!(
         provider
             .hmac_sha1(KEY, INPUT)
@@ -148,12 +137,11 @@ pub fn assert_all_forwarded<P: CryptoProvider + ?Sized>(provider: &P) {
             .expect("HMAC-SHA256 must succeed"),
         [5; 32]
     );
-    assert_eq!(
-        provider
-            .hmac_sha512(KEY, INPUT)
-            .expect("HMAC-SHA512 must succeed"),
-        [6; 64]
-    );
+    let err = provider
+        .hmac_sha512(KEY, INPUT)
+        .expect_err("the marker provider must reject HMAC-SHA512");
+    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+    assert_eq!(err.to_string(), HMAC_ERROR);
     assert_eq!(
         provider
             .rsa_pkcs1v15_sha256_sign(KEY, INPUT)
