@@ -337,7 +337,8 @@ default-crypto = ["dep:reqsign-crypto-rustcrypto"]
 
 The facade has no algorithm features. Its workspace dependency on the backend
 sets `default-features = false`. Service features weakly enable backend
-operations. The `upyun` mapping to `md5` remains for compatibility.
+operations. On the core 4.x line, the facade and RustCrypto both retain
+the `upyun` mapping to `md5` for compatibility.
 
 ```toml
 aws-v4a = ["dep:reqsign-aws-v4a", "reqsign-crypto-rustcrypto?/p256"]
@@ -449,10 +450,10 @@ zeroization (`zeroize`), and interoperability reference harnesses such as
 `aws-sigv4` remain ordinary dependencies where needed. Backend crates under
 `crypto/*` own primitive verification and cross-backend parity.
 
-All former hash and MAC call sites propagate `?` and resolve the provider from
-the `Context` supplied to the signing, granting, or credential-loading entry
-point. Public signing, granting, and credential entry points already return
-`Result`, so this changes error propagation but not their success contracts.
+Signing, granting, and credential loading resolve the provider from the
+supplied `Context` and propagate provider errors through `Result`. Only Upyun's
+legacy password hash is computed locally. Its HMAC-SHA1 call follows the same
+provider resolution and error handling as other MACs.
 AWS SigV4/SigV4a, Azure Storage SAS and Shared Key, Google signed URLs and CAB
 tokens, Oracle, Aliyun OSS, Huawei Cloud OBS, Tencent COS, and Volcengine TOS
 keep their existing canonicalization and encodings.
