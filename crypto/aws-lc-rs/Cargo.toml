@@ -31,7 +31,7 @@ default = []
 fips = ["aws-lc-rs/fips"]
 
 [dependencies]
-aws-lc-rs = "1.20.0"
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
 pem-rfc7468 = { version = "1", features = ["alloc"] }
 reqsign-core = { version = "4.1.0", path = "../../core" }
 zeroize = "1"
