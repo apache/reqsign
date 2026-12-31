@@ -63,9 +63,10 @@ credentials are unscoped unless the caller sets a bucket. The default source
 and prepended providers fail closed: a provider error is returned instead of
 falling through to a lower-priority source.
 
-Upyun signing always requires MD5 for the operator password. The facade
-selects it with `upyun` and `default-crypto`. If you use
-`reqsign-crypto-rustcrypto` 2.x directly, enable its `upyun` preset.
+Upyun derives its signing key locally using the lowercase hex MD5 of the
+operator password. The selected provider only needs HMAC-SHA1. RustCrypto 2.x
+works without optional features. Selecting a FIPS backend does not make
+Upyun signing FIPS compliant.
 
 The signer adds `Date` and `Authorization`. Set `Content-MD5` before signing
 when the request body should participate in the signature. The signed URI is

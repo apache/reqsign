@@ -25,15 +25,20 @@ this document are legacy debt; new work and reviews must follow it.
 
 ## Summary
 
-Reqsign no longer links a cryptographic implementation into `reqsign-core` or
-any `services/*` crate. Hashing, MACs, asymmetric signing, AES-GCM encryption,
+Core and service crates have no crypto implementation dependencies.
+Hashing, MACs, asymmetric signing, AES-GCM encryption,
 and secure random generation are provided by a
 `reqsign_core::crypto::CryptoProvider` resolved through the `Context` supplied
 to each signer, granter, or credential provider.
 
-The change is deliberately breaking: a context without a resolvable provider,
-or a provider that does not implement a requested operation, returns
-`ErrorKind::ConfigInvalid` instead of falling back to a bundled implementation.
+The sole exception is Upyun's legacy signing key. `reqsign-upyun` always
+computes the lowercase hex MD5 of the operator password privately in Rust
+(RFC 1321). It never calls `CryptoProvider::md5` or hashes the body. The
+selected provider performs HMAC-SHA1. A FIPS backend does not make the
+local derivation or Upyun signing FIPS compliant.
+
+If the context cannot resolve a provider or the provider lacks a requested
+operation, signing returns `ErrorKind::ConfigInvalid`. There is no fallback.
 
 Reqsign provides three backend crates:
 
@@ -104,7 +109,7 @@ operation, including optional methods, to the wrapped provider.
 
 - `sha1` and `sha256` return the digest as a fixed-width byte array.
 - `md5` returns a 16-byte digest. MD5 is not collision resistant and exists
-  only for legacy protocols such as Upyun's request signature. A provider that
+  only for compatibility with legacy callers. A provider that
   cannot offer MD5 for policy reasons returns `ConfigInvalid`.
 - `hmac_sha1`, `hmac_sha256`, and `hmac_sha512` return the MAC as a fixed-width
   byte array. HMAC accepts keys of any length, including empty and
@@ -331,8 +336,8 @@ default-crypto = ["dep:reqsign-crypto-rustcrypto"]
 ```
 
 The facade has no algorithm features. Its workspace dependency on the backend
-sets `default-features = false`, and service features weakly enable only the
-operations those services need:
+sets `default-features = false`. Service features weakly enable backend
+operations. The `upyun` mapping to `md5` remains for compatibility.
 
 ```toml
 aws-v4a = ["dep:reqsign-aws-v4a", "reqsign-crypto-rustcrypto?/p256"]
@@ -476,11 +481,11 @@ Direct users who need only SHA-1, SHA-256, and HMAC can depend on
 `all`. If you disabled defaults in 1.x, keep your existing algorithm features
 and add `md5` if you used MD5.
 
-For AWS SigV4a and Upyun, combine their presets in your manifest.
+Upyun needs no optional features. For AWS SigV4a, enable the `aws-v4a` preset.
 
 ```toml
 [dependencies]
-reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }
+reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a"] }
 ```
 
 The facade now re-exports `RustCryptoProvider` from 2.x. A direct 1.x
