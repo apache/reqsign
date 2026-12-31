@@ -28,6 +28,10 @@ The default RustCrypto operations suffice. Upyun derives its legacy key from
 the operator password using MD5 inside this service, outside the selected backend.
 Avoid Upyun if your deployment prohibits MD5.
 
+Released `reqsign-upyun` 1.0.0 and 1.0.1 also require provider MD5. With
+RustCrypto 2.x, keep `upyun` or `md5` enabled for those versions.
+See [Upyun migration](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md#upyun-migration).
+
 ```rust,no_run
 use reqsign_core::{Context, Signer};
 use reqsign_crypto_rustcrypto::default_provider;

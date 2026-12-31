@@ -351,9 +351,25 @@ return `Ok(None)` when exhausted. In that case `Signer::sign` reports
 4. Call the provider directly for raw digests and MACs. Keep using
    `reqsign_core::hash` for encoded output.
 5. Replace RustCrypto service features with the algorithms in the table above.
-   Remove `upyun` and `md5`. Select `hmac-sha512` for HMAC-SHA-512. Native
-   and WASI targets provide secure randomness without a feature. On bare
-   WASM, opt into `wasm-js` or supply a host CSPRNG.
+   Replace `all` with the features you need, including `hmac-sha512` for
+   HMAC-SHA-512. Native and WASI targets provide secure randomness without
+   a feature. On bare WASM, opt into `wasm-js` or supply a host CSPRNG.
+
+### Upyun migration
+
+Released `reqsign-upyun` [1.0.0](https://github.com/apache/reqsign/blob/v0.21.0/services/upyun/src/sign_request.rs#L163-L165)
+and [1.0.1](https://github.com/apache/reqsign/blob/v0.22.0/services/upyun/src/sign_request.rs#L163-L165)
+require both MD5 and HMAC-SHA-1 from the provider. RustCrypto 1.x includes
+both unconditionally. With a direct dependency on `reqsign-crypto-rustcrypto`
+2.x, enable `upyun` or `md5`. Without MD5, signing returns `ConfigInvalid`.
+The `reqsign` 0.22.0 facade enables MD5 automatically with `default-crypto`
+and either `upyun` or `full`.
+
+Once the signer derives its key locally, it needs only HMAC-SHA-1 from the
+provider. The core 4.x compatibility change retains the MD5 method and flags.
+When moving to the 5.0 contract, remove custom provider MD5 implementations
+and drop `md5` and `upyun` from the RustCrypto dependency. Keep `upyun` on the
+facade to select the service. Callers still supply any body `Content-MD5`.
 
 ## Verification
 

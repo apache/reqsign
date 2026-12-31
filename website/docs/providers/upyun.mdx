@@ -63,9 +63,13 @@ credentials are unscoped unless the caller sets a bucket. The default source
 and prepended providers fail closed: a provider error is returned instead of
 falling through to a lower-priority source.
 
-Upyun needs only HMAC-SHA-1 from the configured provider. The service derives
+The new signer needs only HMAC-SHA-1 from the provider. The service derives
 the operator signing key with MD5 outside that provider. Avoid this protocol
 when policy forbids MD5, even when using a FIPS backend.
+
+Released `reqsign-upyun` 1.0.0 and 1.0.1 also need provider MD5. With
+`reqsign` 0.22.0, keep `default-crypto` and either `upyun` or `full` enabled
+for automatic MD5 support. See [Upyun migration](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md#upyun-migration).
 
 The signer adds `Date` and `Authorization`. Set `Content-MD5` before signing
 when the request body should participate in the signature. The signed URI is
