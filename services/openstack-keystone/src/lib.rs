@@ -82,11 +82,11 @@
 //! use std::time::Duration;
 //!
 //! use reqsign_core::{Context, Result};
-//! use reqsign_crypto_rustcrypto::RustCryptoProvider;
+//! use reqsign_crypto_rustcrypto::default_provider;
 //! use reqsign_openstack_keystone::TempUrlSigner;
 //!
 //! # fn main() -> Result<()> {
-//! let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+//! let ctx = Context::new().with_crypto(default_provider());
 //! let signer = TempUrlSigner::new("account-tempurl-key");
 //! let uri = "https://swift.example.com/v1/AUTH_test/container/object"
 //!     .parse()

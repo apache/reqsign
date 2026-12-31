@@ -27,8 +27,8 @@ This crate provides a unified interface for signing HTTP requests across multipl
 
 0.22 ships `reqsign-google 5.0.0` (see
 [Upgrading the Google credential model](https://github.com/apache/reqsign/blob/main/website/docs/guides/upgrading-google-credential-model.md))
-and `reqsign-crypto-rustcrypto 2.0.0` (which slims default features to hash and
-HMAC operations and adds per-service presets). If you are upgrading from 0.20,
+and `reqsign-crypto-rustcrypto 2.0.0`. The facade selects RustCrypto algorithms
+through its service features. If you are upgrading from 0.20,
 see [Upgrading to Reqsign 0.21](https://github.com/apache/reqsign/blob/main/website/docs/guides/upgrading-to-0.21.md)
 for the `4.0.0` context and `CryptoProvider` migration.
 
@@ -68,10 +68,8 @@ By default, this includes `default-context` (a ready-to-use context using
 `reqwest` and `tokio`) and `default-crypto` (the RustCrypto provider).
 `default-crypto` makes `default_context()` bind RustCrypto when the process-wide
 slot is empty, so default signers work without startup boilerplate. It never
-writes the global slot. RustCrypto always provides SHA-1, SHA-256, and
-HMAC-SHA-1/256/512. Service features select additional algorithms, including
-P-256 for AWS SigV4a. To choose a global provider, install it before
-constructing facade contexts; contexts already bound to RustCrypto keep that
+writes the global slot. To choose a global provider, install it
+before constructing facade contexts. Contexts already bound to RustCrypto keep that
 binding, and an explicit `Context::with_crypto` binding always wins.
 
 To use specific services only:
@@ -133,21 +131,17 @@ http = "1"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
-```rust,ignore
+```rust,no_run
+# #[cfg(all(feature = "aws", feature = "default-context", feature = "default-crypto"))]
+# mod example {
 use anyhow::Result;
-use reqsign::{Context, RustCryptoProvider, Signer, default_context};
+use reqsign::{Signer, default_context};
 use reqsign::aws::{DefaultCredentialProvider, RequestSigner};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    // Create a context with default implementations
-    // (including a RustCrypto binding when default-crypto is enabled).
-    let ctx = default_context();
-
-    // Or build your own context with specific implementations.
-    // A bare Context starts unbound, so bind the provider explicitly.
-    let ctx = Context::new()
-        .with_crypto(RustCryptoProvider::new())
+    // Keep the facade's crypto binding and replace the runtime adapters.
+    let ctx = default_context()
         .with_file_read(reqsign_file_read_tokio::TokioFileRead)
         .with_http_send(reqsign_http_send_reqwest::ReqwestHttpSend::default())
         .with_env(reqsign::OsEnv);
@@ -173,6 +167,7 @@ async fn main() -> Result<()> {
     println!("Request signed successfully!");
     Ok(())
 }
+# }
 ```
 
 ### Customizing Default Signers
@@ -269,9 +264,14 @@ let signer = seafile::default_signer(ctx.clone());
 
 ## Feature Flags
 
+The crypto features below describe the [core 5.0 development API](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
+Use `reqsign::crypto::CryptoProvider::get_default()` to read the global
+registration in this API. Released `reqsign` 0.22.0 exposes `RustCryptoProvider`
+and always includes HMAC-SHA-512 with `default-crypto`.
+
 - `default`: Enables `default-context` and `default-crypto`
 - `default-context`: Provides a default context implementation: `ReqwestHttpSend` and `OsEnv` on every target, plus `TokioFileRead`, `TokioCommandExecute`, and `TokioSleep` on native targets
-- `default-crypto`: Re-exports `RustCryptoProvider`; `default_context()` binds
+- `default-crypto`: Re-exports the backend as `reqsign::rustcrypto`; `default_context()` binds
   it when no process-wide provider is installed. A service feature alone
   does not pull in the backend.
 - `aliyun`: Enable Aliyun OSS support
@@ -302,13 +302,10 @@ let signer = seafile::default_signer(ctx.clone());
 - `yandex-disk`: Enable Yandex Disk support
 - `full`: Enable all service features
 
-The facade has no algorithm features. With `default-crypto`, `upyun` selects
-`md5`, `aws-v4a` selects `p256`, and `azure`, `google`, `oracle`, and
+The facade has no algorithm features. With `default-crypto`, `openstack` selects
+`hmac-sha512`, `aws-v4a` selects `p256`, and `azure`, `google`, `oracle`, and
 `http-message-signatures` select `rsa`. `full` selects all three. No facade
-feature selects `aes-gcm`. The `upyun` mapping is retained for compatibility.
-The Upyun signers shipped with Reqsign 0.21.0 and 0.22.0 require provider MD5
-and HMAC-SHA1. The signer in this source tree derives its key locally with MD5
-and requires only HMAC-SHA1 from the provider.
+feature selects `aes-gcm`.
 
 The facade also has no client-side Google Credential Access Boundary feature.
 Enable `reqsign-google/credential-access-boundary-client-side` directly; if the
@@ -331,8 +328,11 @@ host timer with `Context::with_sleep`. File reading and command execution have n
 browser equivalent and fail when a credential source needs them; `OsEnv` reads
 no variables on WASM because there is no process environment, so prefer static
 or externally injected credentials. Service features still select the same
-backend algorithms on WASM, but RSA, AES-GCM, and secure random generation
-remain unsupported there and return `ConfigInvalid`.
+backend algorithms on WASM. Released RustCrypto 2.x does not support RSA,
+AES-GCM or random bytes on this target. The development backend supports
+AES-GCM independently of randomness. For RSA and secure random bytes,
+enable `wasm-js` on the backend or supply a CSPRNG with
+`rustcrypto::provider_with_random`.
 
 AWS HTTP Bearer signing can run without a crypto provider or JavaScript clock.
 AWS SigV4 and SigV4a stamp each request with `Timestamp::now()` by default.

@@ -19,16 +19,16 @@ use std::time::Duration;
 
 use http::{Method, Uri};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
-use reqsign_core::hash::{base64_encode, hmac_sha256};
+use reqsign_core::hash::base64_encode;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, ErrorKind};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_openstack_keystone::{TempUrlHashAlgorithm, TempUrlSigner};
 
 #[test]
 fn public_presign_until_preserves_unsigned_expiration() {
     const OBJECT_URL: &str = "https://swift.invalid/v1/AUTH_test/c/a%20b";
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(default_provider());
     let uri: Uri = OBJECT_URL.parse().expect("test URI must parse");
     let signer = TempUrlSigner::new("fixture-key").with_algorithm(TempUrlHashAlgorithm::Sha512);
 
@@ -59,7 +59,7 @@ fn public_presign_until_preserves_unsigned_expiration() {
 
 #[test]
 fn public_presign_truncates_duration_and_signs_the_expected_sha256_query() {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(default_provider());
     let uri: Uri =
         "https://swift.example.com/v1/AUTH_account/container/a%20b?filename=My+Test+File.pdf&x=a%2Fb"
             .parse()
@@ -90,12 +90,10 @@ fn public_presign_truncates_duration_and_signs_the_expected_sha256_query() {
     let signature = format!(
         "sha256:{}",
         base64_encode(
-            &hmac_sha256(
-                ctx.crypto_provider().expect("provider is bound"),
-                b"mykey",
-                message.as_bytes(),
-            )
-            .expect("HMAC must succeed")
+            &ctx.crypto_provider()
+                .expect("provider is bound")
+                .hmac_sha256(b"mykey", message.as_bytes())
+                .expect("HMAC must succeed")
         )
     );
     let encoded_signature = utf8_percent_encode(&signature, NON_ALPHANUMERIC);
@@ -107,7 +105,7 @@ fn public_presign_truncates_duration_and_signs_the_expected_sha256_query() {
 
 #[test]
 fn public_presign_rejects_duration_overflow() {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(default_provider());
     let uri: Uri = "https://swift.invalid/v1/AUTH_test/c/object"
         .parse()
         .expect("test URI must parse");

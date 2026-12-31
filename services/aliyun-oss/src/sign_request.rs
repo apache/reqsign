@@ -21,9 +21,7 @@ use http::{HeaderValue, Uri};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, utf8_percent_encode};
 use reqsign_core::Result;
 use reqsign_core::crypto::CryptoProvider;
-use reqsign_core::hash::{
-    base64_hmac_sha1, base64_hmac_sha256, hex_hmac_sha256, hex_sha256, hmac_sha256,
-};
+use reqsign_core::hash::{base64_hmac_sha1, base64_hmac_sha256, hex_hmac_sha256, hex_sha256};
 use reqsign_core::time::Timestamp;
 use reqsign_core::utils::append_query_fragment;
 use reqsign_core::{Context, Error, SignRequest, SigningCredential, SigningRequest};
@@ -217,7 +215,7 @@ impl SignRequest for RequestSigner {
 impl RequestSigner {
     fn sign_v2(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         req: &mut http::request::Parts,
         cred: &Credential,
         signing_time: Timestamp,
@@ -231,7 +229,7 @@ impl RequestSigner {
 
     fn sign_v2_header(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         req: &mut http::request::Parts,
         cred: &Credential,
         signing_time: Timestamp,
@@ -279,7 +277,7 @@ impl RequestSigner {
 
     fn sign_v2_query(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         req: &mut http::request::Parts,
         cred: &Credential,
         signing_time: Timestamp,
@@ -324,7 +322,7 @@ impl RequestSigner {
 
     fn sign_header(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         req: &mut http::request::Parts,
         cred: &Credential,
         signing_time: Timestamp,
@@ -356,7 +354,7 @@ impl RequestSigner {
 
     fn sign_query(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         req: &mut http::request::Parts,
         cred: &Credential,
         signing_time: Timestamp,
@@ -493,7 +491,7 @@ impl RequestSigner {
 
     fn sign_v4(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         req: &mut http::request::Parts,
         cred: &Credential,
         signing_time: Timestamp,
@@ -743,7 +741,7 @@ impl RequestSigner {
 
     fn build_v4_string_to_sign(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         signing_time: Timestamp,
         scope: &str,
         canonical_request: &str,
@@ -762,20 +760,19 @@ impl RequestSigner {
 
     fn build_v4_signature(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         cred: &Credential,
         signing_time: Timestamp,
         region: &str,
         string_to_sign: &str,
     ) -> Result<String> {
-        let date_key = hmac_sha256(
-            provider,
+        let date_key = provider.hmac_sha256(
             format!("aliyun_v4{}", cred.access_key_secret).as_bytes(),
             signing_time.format_date().as_bytes(),
         )?;
-        let region_key = hmac_sha256(provider, &date_key, region.as_bytes())?;
-        let service_key = hmac_sha256(provider, &region_key, OSS_V4_SERVICE.as_bytes())?;
-        let signing_key = hmac_sha256(provider, &service_key, OSS_V4_REQUEST.as_bytes())?;
+        let region_key = provider.hmac_sha256(&date_key, region.as_bytes())?;
+        let service_key = provider.hmac_sha256(&region_key, OSS_V4_SERVICE.as_bytes())?;
+        let signing_key = provider.hmac_sha256(&service_key, OSS_V4_REQUEST.as_bytes())?;
         hex_hmac_sha256(provider, &signing_key, string_to_sign.as_bytes())
     }
 
@@ -1639,7 +1636,7 @@ mod tests {
         RequestSigner::new("bucket")
             .with_time(time)
             .sign_header(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut without_region,
                 &credential,
                 time,
@@ -1656,7 +1653,7 @@ mod tests {
             .with_region("oss-cn-beijing")
             .with_time(time)
             .sign_header(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut with_region,
                 &credential,
                 time,
@@ -1722,7 +1719,7 @@ mod tests {
                 .0;
         signer
             .sign_v2_header(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut signed_req,
                 &credential,
                 time,
@@ -1795,7 +1792,7 @@ mod tests {
                 .0;
         signer
             .sign_v2_header(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut signed_req,
                 &credential,
                 time,
@@ -1859,7 +1856,7 @@ mod tests {
                 .0;
         signer
             .sign_v2_query(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut signed_req,
                 &credential,
                 time,
@@ -1918,7 +1915,7 @@ mod tests {
         .0;
         signer
             .sign_v2_query(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut signed_req,
                 &credential,
                 time,
@@ -1992,7 +1989,7 @@ mod tests {
         .0;
         signer
             .sign_v2_query(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut signed_req,
                 &credential,
                 time,
@@ -2096,7 +2093,7 @@ mod tests {
         );
         let string_to_sign = signer
             .build_v4_string_to_sign(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 time,
                 &signer.v4_scope(time, "cn-hangzhou"),
                 &canonical_request,
@@ -2120,7 +2117,7 @@ mod tests {
 
         signer
             .sign_v4(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut req,
                 &credential,
                 time,
@@ -2201,7 +2198,7 @@ mod tests {
             .with_signing_version(SigningVersion::V4)
             .with_time(time)
             .sign_v4(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut req,
                 &credential,
                 time,
@@ -2237,7 +2234,7 @@ mod tests {
             .with_signing_version(SigningVersion::V4)
             .with_time(time)
             .sign_v4(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &mut req,
                 &credential,
                 time,

@@ -20,9 +20,9 @@ use hmac::{Hmac, KeyInit, Mac};
 use p256::ecdsa::signature::Verifier;
 #[cfg(feature = "p256")]
 use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
-use reqsign_core::crypto::{CryptoProvider, get_default};
-use reqsign_core::{ErrorKind, Result};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_core::ErrorKind;
+use reqsign_core::crypto::CryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider as provider;
 #[cfg(feature = "rsa")]
 use rsa::PrivateKey;
 #[cfg(feature = "rsa")]
@@ -41,24 +41,12 @@ const RSA_PKCS1: &[u8] = include_bytes!("fixtures/rsa_pkcs1.pem");
 #[cfg(feature = "rsa")]
 const EC_PKCS8: &[u8] = include_bytes!("fixtures/ec_p256_pkcs8.pem");
 
-fn provider() -> RustCryptoProvider {
-    RustCryptoProvider::new()
-}
-
-fn install_provider() {
-    let _ = RustCryptoProvider::install_default();
-}
-
-fn hex(bytes: &[u8]) -> String {
-    hex::encode(bytes)
-}
-
 #[test]
 fn installs_one_process_wide_provider() {
-    install_provider();
-    assert!(get_default().is_some());
+    provider().install_default().unwrap();
+    assert!(CryptoProvider::get_default().is_some());
     assert!(
-        RustCryptoProvider::install_default().is_err(),
+        provider().install_default().is_err(),
         "a second installation must be rejected"
     );
 }
@@ -79,46 +67,6 @@ fn hashes_delegate_to_the_expected_algorithms() {
         assert_eq!(
             provider.sha256(input).expect("SHA-256 must succeed"),
             expected_sha256
-        );
-    }
-}
-
-#[cfg(not(feature = "md5"))]
-#[test]
-fn md5_reports_the_missing_feature() {
-    let err = provider()
-        .md5(b"abc")
-        .expect_err("MD5 must be unavailable without its feature");
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(err.to_string().contains("`md5`"), "{err}");
-}
-
-#[cfg(feature = "md5")]
-#[test]
-fn md5_matches_published_vectors() {
-    let provider = provider();
-
-    for (input, expected) in [
-        (&b""[..], "d41d8cd98f00b204e9800998ecf8427e"),
-        (b"a", "0cc175b9c0f1b6a831c399e269772661"),
-        (b"abc", "900150983cd24fb0d6963f7d28e17f72"),
-        (b"message digest", "f96b697d7cb7938d525a2f31aaf161d0"),
-        (
-            b"abcdefghijklmnopqrstuvwxyz",
-            "c3fcd3d76192e4007dfb496cca67e13b",
-        ),
-        (
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789",
-            "d174ab98d277d9f5a5611c2c9f419d9f",
-        ),
-        (
-            b"12345678901234567890123456789012345678901234567890123456789012345678901234567890",
-            "57edf4a22be3c955ac49da2e2107b67a",
-        ),
-    ] {
-        assert_eq!(
-            hex(&provider.md5(input).expect("MD5 must succeed")),
-            expected
         );
     }
 }
@@ -163,6 +111,7 @@ fn reference_hmac_sha256(key: &[u8], input: &[u8]) -> [u8; 32] {
     mac.finalize().into_bytes().into()
 }
 
+#[cfg(feature = "hmac-sha512")]
 #[test]
 fn hmac_sha512_matches_published_vectors() {
     let provider = provider();
@@ -211,9 +160,11 @@ fn hmac_sha512_matches_published_vectors() {
 
     for (key, input, expected) in cases {
         assert_eq!(
-            hex(&provider
-                .hmac_sha512(key, input)
-                .expect("HMAC-SHA512 must succeed")),
+            hex::encode(
+                provider
+                    .hmac_sha512(key, input)
+                    .expect("HMAC-SHA512 must succeed")
+            ),
             *expected
         );
     }
@@ -281,7 +232,7 @@ fn rsa_signature_is_deterministic_for_both_pem_formats() {
         let signature = provider
             .rsa_pkcs1v15_sha256_sign(pem, b"reqsign-rsa-0.10-vector")
             .expect("RSA signing must succeed");
-        assert_eq!(hex(&signature), EXPECTED);
+        assert_eq!(hex::encode(signature), EXPECTED);
     }
 }
 
@@ -353,21 +304,27 @@ fn aes_gcm_matches_nist_vectors() {
     let provider = provider();
 
     assert_eq!(
-        hex(&provider
-            .aes_gcm_encrypt(&[0u8; 16], &[0u8; 12], b"", b"")
-            .expect("AES-128-GCM must succeed")),
+        hex::encode(
+            provider
+                .aes_gcm_encrypt(&[0u8; 16], &[0u8; 12], b"", b"")
+                .expect("AES-128-GCM must succeed")
+        ),
         "58e2fccefa7e3061367f1d57a4e7455a"
     );
     assert_eq!(
-        hex(&provider
-            .aes_gcm_encrypt(&[0u8; 16], &[0u8; 12], b"", &[0u8; 16])
-            .expect("AES-128-GCM must succeed")),
+        hex::encode(
+            provider
+                .aes_gcm_encrypt(&[0u8; 16], &[0u8; 12], b"", &[0u8; 16])
+                .expect("AES-128-GCM must succeed")
+        ),
         "0388dace60b6a392f328c2b971b2fe78ab6e47d42cec13bdf53a67b21257bddf"
     );
     assert_eq!(
-        hex(&provider
-            .aes_gcm_encrypt(&[0u8; 32], &[0u8; 12], b"", b"")
-            .expect("AES-256-GCM must succeed")),
+        hex::encode(
+            provider
+                .aes_gcm_encrypt(&[0u8; 32], &[0u8; 12], b"", b"")
+                .expect("AES-256-GCM must succeed")
+        ),
         "530f8afbc74536b9a963b4f1c4cb738b"
     );
 
@@ -382,9 +339,11 @@ fn aes_gcm_matches_nist_vectors() {
     .expect("plaintext must decode");
     let aad = hex::decode("feedfacedeadbeeffeedfacedeadbeefabaddad2").expect("aad must decode");
     assert_eq!(
-        hex(&provider
-            .aes_gcm_encrypt(&key, &nonce, &aad, &plaintext)
-            .expect("AES-128-GCM with AAD must succeed")),
+        hex::encode(
+            provider
+                .aes_gcm_encrypt(&key, &nonce, &aad, &plaintext)
+                .expect("AES-128-GCM with AAD must succeed")
+        ),
         "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e0915bc94fbc3221a5db94fae95ae7121a47"
     );
 }
@@ -404,7 +363,10 @@ fn aes_gcm_rejects_invalid_key_lengths() {
     }
 }
 
-#[cfg(feature = "aes-gcm")]
+#[cfg(any(
+    not(all(target_arch = "wasm32", target_os = "unknown")),
+    feature = "wasm-js"
+))]
 #[test]
 fn fill_random_produces_distinct_nonzero_bytes() {
     let provider = provider();
@@ -423,123 +385,75 @@ fn fill_random_produces_distinct_nonzero_bytes() {
         .expect("filling an empty buffer must succeed");
 }
 
-#[cfg(not(feature = "rsa"))]
+#[cfg(not(feature = "hmac-sha512"))]
 #[test]
-fn rsa_reports_the_missing_feature() {
-    let provider = provider();
+fn disabled_hmac_sha512_can_be_supplied_by_composition() {
+    #[derive(Debug)]
+    struct Fallback;
+    impl reqsign_core::crypto::Hmac<64> for Fallback {
+        fn hmac(&self, _: &[u8], _: &[u8]) -> reqsign_core::Result<[u8; 64]> {
+            Ok([7; 64])
+        }
+    }
+    let combined = provider().or(CryptoProvider::new().with_hmac_sha512(Fallback));
+    assert_eq!(combined.hmac_sha512(b"key", b"message").unwrap(), [7; 64]);
+}
+
+#[cfg(all(feature = "rsa", not(target_arch = "wasm32")))]
+#[test]
+fn both_rsa_signers_use_the_source_bound_at_construction() {
+    use reqsign_core::crypto::SecureRandom;
+
+    #[derive(Debug)]
+    struct Unavailable;
+    impl SecureRandom for Unavailable {
+        fn fill(&self, _: &mut [u8]) -> reqsign_core::Result<()> {
+            Err(reqsign_core::Error::unexpected("random source unavailable"))
+        }
+    }
+
+    use reqsign_crypto_rustcrypto::{RsaPkcs1v15Sha256, RsaPssSha256, provider_with_random};
+    let provider = provider_with_random(Unavailable).with_random(reqsign_crypto_rustcrypto::Random);
+    provider.fill_random(&mut [0; 8]).unwrap();
+    let individual = CryptoProvider::new()
+        .with_rsa_pkcs1v15_sha256(RsaPkcs1v15Sha256::new(Unavailable))
+        .with_rsa_pss_sha256(RsaPssSha256::new(Unavailable));
     for result in [
-        provider.rsa_pkcs1v15_sha256_sign(b"pem", b"message"),
-        provider.rsa_pss_sha256_sign(b"pem", b"message"),
+        individual.rsa_pkcs1v15_sha256_sign(RSA_PKCS8, b"message"),
+        individual.rsa_pss_sha256_sign(RSA_PKCS8, b"message"),
+        provider.rsa_pkcs1v15_sha256_sign(RSA_PKCS8, b"message"),
+        provider.rsa_pss_sha256_sign(RSA_PKCS8, b"message"),
     ] {
-        let err = result.expect_err("RSA must be unavailable without its feature");
-        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-        assert!(err.to_string().contains("`rsa`"), "{err}");
-    }
-}
-
-#[cfg(not(feature = "p256"))]
-#[test]
-fn ecdsa_reports_the_missing_feature() {
-    let err = provider()
-        .ecdsa_p256_sha256_sign(&[1; 32], b"message")
-        .expect_err("ECDSA P-256 must be unavailable without its feature");
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(err.to_string().contains("`p256`"), "{err}");
-}
-
-#[cfg(not(feature = "aes-gcm"))]
-#[test]
-fn aes_gcm_reports_the_missing_feature() {
-    let err = provider()
-        .aes_gcm_encrypt(&[0; 16], &[0; 12], b"", b"message")
-        .expect_err("AES-GCM must be unavailable without its feature");
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(err.to_string().contains("`aes-gcm`"), "{err}");
-}
-
-#[cfg(not(feature = "aes-gcm"))]
-#[test]
-fn random_generation_reports_the_missing_aes_gcm_feature() {
-    let mut dest = [0; 8];
-    let err = provider()
-        .fill_random(&mut dest)
-        .expect_err("random generation must be unavailable without the aes-gcm feature");
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(err.to_string().contains("`aes-gcm`"), "{err}");
-}
-
-#[derive(Debug)]
-struct MinimalProvider;
-
-impl CryptoProvider for MinimalProvider {
-    fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
-        Ok([0; 20])
-    }
-
-    fn sha256(&self, _: &[u8]) -> Result<[u8; 32]> {
-        Ok([0; 32])
-    }
-
-    fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-        Ok([0; 20])
-    }
-
-    fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
-        Ok([0; 32])
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::Unexpected);
     }
 }
 
 #[test]
-fn minimal_provider_reports_unsupported_operations_as_config_invalid() {
-    let provider = MinimalProvider;
-    assert_eq!(
-        provider
-            .md5(b"message")
-            .expect_err("MD5 must be unsupported")
-            .kind(),
-        ErrorKind::ConfigInvalid
-    );
-    assert_eq!(
-        provider
-            .hmac_sha512(b"key", b"message")
-            .expect_err("HMAC-SHA512 must be unsupported")
-            .kind(),
-        ErrorKind::ConfigInvalid
-    );
-    assert_eq!(
-        provider
-            .rsa_pkcs1v15_sha256_sign(b"pem", b"message")
-            .expect_err("RSA must be unsupported")
-            .kind(),
-        ErrorKind::ConfigInvalid
-    );
-    let err = provider
-        .rsa_pss_sha256_sign(b"pem", b"message")
-        .expect_err("RSA-PSS must be unsupported");
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(
-        err.to_string().contains("does not support RSA-PSS"),
-        "{err}"
-    );
-    assert_eq!(
-        provider
-            .ecdsa_p256_sha256_sign(&[1; 32], b"message")
-            .expect_err("ECDSA must be unsupported")
-            .kind(),
-        ErrorKind::ConfigInvalid
-    );
-    assert_eq!(
-        provider
-            .aes_gcm_encrypt(&[0; 16], &[0; 12], b"", b"message")
-            .expect_err("AES-GCM must be unsupported")
-            .kind(),
-        ErrorKind::ConfigInvalid
-    );
-    assert_eq!(
-        provider
-            .fill_random(&mut [0; 8])
-            .expect_err("random must be unsupported")
-            .kind(),
-        ErrorKind::ConfigInvalid
-    );
+fn disabled_slots_are_configuration_errors() {
+    let provider = provider();
+    let missing = |error: reqsign_core::Error| assert_eq!(error.kind(), ErrorKind::ConfigInvalid);
+    if !cfg!(feature = "hmac-sha512") {
+        missing(provider.hmac_sha512(b"key", b"message").unwrap_err());
+    }
+    if !cfg!(feature = "rsa") {
+        missing(provider.rsa_pkcs1v15_sha256_sign(b"pem", b"x").unwrap_err());
+        missing(provider.rsa_pss_sha256_sign(b"pem", b"x").unwrap_err());
+    }
+    if !cfg!(feature = "p256") {
+        missing(provider.ecdsa_p256_sha256_sign(&[1; 32], b"x").unwrap_err());
+    }
+    if !cfg!(feature = "aes-gcm") {
+        missing(
+            provider
+                .aes_gcm_encrypt(&[0; 16], &[0; 12], b"", b"")
+                .unwrap_err(),
+        );
+    }
+    if cfg!(all(
+        target_arch = "wasm32",
+        target_os = "unknown",
+        not(feature = "wasm-js")
+    )) {
+        missing(provider.fill_random(&mut [0; 8]).unwrap_err());
+    }
 }

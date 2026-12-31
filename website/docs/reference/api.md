@@ -73,13 +73,17 @@ rustdoc owns signatures.
 
 ## Crypto providers
 
+The feature descriptions below cover the [development contract](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md).
+The docs.rs links describe published versions.
+
 - [`reqsign-crypto-rustcrypto`](https://docs.rs/reqsign-crypto-rustcrypto) —
-  pure-Rust provider with SHA and HMAC by default. Version 2 adds optional
-  operations through [service presets](../guides/upgrading-to-0.21.md#backend-crates-and-features),
-  `md5`, `rsa`, `p256`, `aes-gcm`, or `all`. WASM supports SHA, HMAC, MD5, and P-256.
+  pure Rust with SHA-1, SHA-256 and their HMACs by default. Optional operations
+  use `hmac-sha512`, `rsa`, `p256`, and `aes-gcm`. Native and WASI targets
+  always include system randomness. On `wasm32-unknown-unknown`, RSA and random
+  bytes require `wasm-js` or a host CSPRNG via `provider_with_random`.
 - [`reqsign-crypto-aws-lc-rs`](https://github.com/apache/reqsign/tree/main/crypto/aws-lc-rs) —
   native AWS-LC provider with an optional `fips` feature and support for
-  2048–8192-bit RSA keys. MD5 is unavailable.
+  2048–8192-bit RSA keys.
 - [`reqsign-crypto-boring`](https://docs.rs/reqsign-crypto-boring) —
   native BoringSSL provider, built outside the main workspace and published to
   crates.io from the explicit standalone release-plan entry

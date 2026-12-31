@@ -36,11 +36,5 @@ reqsign-core = { version = "4.1.0", path = "../../core" }
 
 [dev-dependencies]
 hex = "0.4"
-hmac = "0.13"
-http = "1"
 p256 = { version = "0.14.0", default-features = false, features = ["ecdsa"] }
-reqsign-aws-core = { version = "4.1.0", path = "../../services/aws-core" }
-reqsign-aws-v4 = { version = "4.1.0", path = "../../services/aws-v4" }
-reqsign-crypto-rustcrypto = { version = "2.0.0", path = "../rustcrypto", features = ["all"] }
-sha2 = "0.11"
-tokio = { version = "1", features = ["macros", "rt"] }
+rsa = { version = "0.10.0", default-features = false, features = ["std", "encoding"] }

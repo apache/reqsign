@@ -25,7 +25,7 @@ use anyhow::Result;
 use http::{Request, header, request::Parts};
 use reqsign::aws::{v4, v4a};
 use reqsign::time::Timestamp;
-use reqsign::{Context, ErrorKind, ProvideCredential, RustCryptoProvider, SignRequest, Signer};
+use reqsign::{Context, ErrorKind, ProvideCredential, SignRequest, Signer, rustcrypto};
 use v4::Credential;
 
 const REGION: &str = "us-east-1";
@@ -70,7 +70,7 @@ async fn sigv4a_signing_time() -> Result<()> {
 async fn presigned_urls_must_expire_before_environment_credentials() -> Result<()> {
     let time = "2030-01-02T03:04:00Z".parse()?;
     let ctx = Context::new()
-        .with_crypto(RustCryptoProvider::new())
+        .with_crypto(rustcrypto::default_provider())
         .with_env(reqsign::StaticEnv {
             home_dir: None,
             envs: [
@@ -110,7 +110,7 @@ async fn presigned_urls_must_expire_before_environment_credentials() -> Result<(
 }
 
 async fn assert_system_clock(signer: impl SignRequest<Credential = Credential>) -> Result<()> {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(rustcrypto::default_provider());
     let credential = credential("test-key", None);
     let mut parts = request();
 
@@ -133,7 +133,7 @@ async fn assert_fixed_signing_time<S: SignRequest<Credential = Credential>>(
     new_signer: impl Fn(Timestamp) -> S,
     scope_suffix: &str,
 ) -> Result<()> {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(rustcrypto::default_provider());
     let utc_midnight: Timestamp = "2025-01-01T00:00:00Z".parse()?;
     let adjustment = Duration::from_millis(500);
     for (time, wire_date) in [
@@ -209,7 +209,7 @@ async fn assert_cache_after_time_change<S: SignRequest<Credential = Credential>>
         credential("refreshed-key", None),
     ])));
     let signer = Signer::new(
-        Context::new().with_crypto(RustCryptoProvider::new()),
+        Context::new().with_crypto(rustcrypto::default_provider()),
         provider,
         new_signer(now),
     );

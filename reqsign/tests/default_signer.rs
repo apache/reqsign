@@ -19,32 +19,11 @@
 
 use reqsign::aws::{StaticCredentialProvider, default_signer};
 use reqsign::crypto::CryptoProvider;
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 use reqsign::default_context;
-use reqsign::{Context, ErrorKind, Result};
+use reqsign::{Context, ErrorKind};
 
-#[derive(Debug)]
-struct UnsupportedProvider;
-
-impl CryptoProvider for UnsupportedProvider {
-    fn sha1(&self, _: &[u8]) -> Result<[u8; 20]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-
-    fn sha256(&self, _: &[u8]) -> Result<[u8; 32]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-
-    fn hmac_sha1(&self, _: &[u8], _: &[u8]) -> Result<[u8; 20]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-
-    fn hmac_sha256(&self, _: &[u8], _: &[u8]) -> Result<[u8; 32]> {
-        Err(reqsign::Error::config_invalid("unsupported test provider"))
-    }
-}
-
-#[cfg(feature = "default-context")]
+#[cfg(all(feature = "default-context", feature = "default-crypto"))]
 #[tokio::test]
 async fn default_signer_signs_with_the_context_provider() {
     let signer = default_signer(default_context(), "s3", "test-region")
@@ -69,7 +48,7 @@ async fn default_signer_signs_with_the_context_provider() {
 
 #[tokio::test]
 async fn default_signer_uses_an_explicitly_selected_context_provider() {
-    let context = Context::new().with_crypto(UnsupportedProvider);
+    let context = Context::new().with_crypto(CryptoProvider::new());
     let signer = default_signer(context, "s3", "test-region")
         .with_credential_provider(StaticCredentialProvider::new("access-key", "secret-key"));
     let mut parts = http::Request::get("https://example.amazonaws.com/object")

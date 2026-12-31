@@ -68,15 +68,16 @@ cargo add http anyhow
 The default features include `default-context`, which wires a ready-to-use
 runtime (Tokio file reading, reqwest HTTP, Tokio command execution), and
 `default-crypto`, which lets `default_context()` bind RustCrypto when no
-process-wide provider is installed. The facade has no algorithm features: with
-`default-crypto`, `aws-v4a` selects `p256`; `azure`, `google`, `oracle`, and
-`http-message-signatures` select `rsa`; other service features use only the
-unconditional hash and HMAC operations. A service feature alone does not pull
-the crypto backend. Keep `default-context` unless you are
+process-wide provider is installed. The facade has no algorithm features. With
+`default-crypto`, `aws-v4a` selects `p256` and `azure`, `google`, `oracle`, and
+`http-message-signatures` select `rsa`. In 0.22.0, `upyun` selects `md5` and
+HMAC-SHA-512 is built in. In the development checkout, `upyun` needs no
+optional algorithm and `openstack` selects `hmac-sha512`. A service feature
+alone does not pull the crypto backend. Keep `default-context` unless you are
 [bringing your own runtime](/docs/guides/custom-runtimes/); a custom context
 must bind a `CryptoProvider` explicitly. Client-side Google Credential Access
 Boundary generation requires the `credential-access-boundary-client-side`
-feature on `reqsign-google` directly, a provider that supports AES-GCM, and an
+feature on `reqsign-google` directly, a provider that supports AES-GCM and secure random bytes, and an
 `HttpSend` transport for the STS exchange; the facade `google` feature covers
 request signing and server-side CAB. Requires
 Rust 1.88.0+.

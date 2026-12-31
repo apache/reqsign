@@ -36,18 +36,17 @@
 //! ## Crypto
 //!
 //! Signing resolves a [`CryptoProvider`](reqsign_core::crypto::CryptoProvider)
-//! through the supplied [`Context`](reqsign_core::Context). The provider performs
-//! HMAC-SHA1. Upyun derives the key locally as the lowercase hex MD5 of the
-//! operator password, even when the provider disables MD5. Selecting a FIPS
-//! backend does not make Upyun signing FIPS compliant.
+//! through the supplied [`Context`](reqsign_core::Context). Only HMAC-SHA-1
+//! is required. The service derives the legacy MD5 password key privately,
+//! outside the selected backend. Avoid Upyun if your policy prohibits MD5.
 //!
 //! ```no_run
 //! use reqsign_core::{Context, Signer};
-//! use reqsign_crypto_rustcrypto::RustCryptoProvider;
+//! use reqsign_crypto_rustcrypto::default_provider;
 //! use reqsign_upyun::{RequestSigner, StaticCredentialProvider};
 //!
 //! # async fn example() -> reqsign_core::Result<()> {
-//! let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+//! let ctx = Context::new().with_crypto(default_provider());
 //! let signer = Signer::new(
 //!     ctx,
 //!     StaticCredentialProvider::new("operator", "password"),
@@ -93,5 +92,5 @@ pub use sign_request::RequestSigner;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) fn test_context() -> reqsign_core::Context {
-    reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+    reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::default_provider())
 }

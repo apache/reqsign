@@ -18,7 +18,7 @@
 #![cfg(target_arch = "wasm32")]
 
 use reqsign_core::{Context, Signer};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_http_message_signatures::{
     Component, Credential, RequestSigner, StaticCredentialProvider,
 };
@@ -34,7 +34,7 @@ async fn public_signer_signs_hmac_with_the_wasm_clock() {
     )
     .expect("policy must be valid");
     let signer = Signer::new(
-        Context::new().with_crypto(RustCryptoProvider::new()),
+        Context::new().with_crypto(default_provider()),
         StaticCredentialProvider::new(credential),
         request_signer,
     );

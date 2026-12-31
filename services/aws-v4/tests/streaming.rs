@@ -29,10 +29,10 @@ use aws_sigv4::sign::v4;
 use http::request::Parts;
 use http::{HeaderMap, Request, header};
 use reqsign_aws_v4::{Credential, RequestSigner, SessionTokenMode};
-use reqsign_core::crypto::CryptoProvider;
+use reqsign_core::crypto::Hmac;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, ErrorKind, SignRequest};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 
 const SIGNED: &str = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD";
 const SIGNED_TRAILER: &str = "STREAMING-AWS4-HMAC-SHA256-PAYLOAD-TRAILER";
@@ -95,7 +95,7 @@ fn example_trailers() -> HeaderMap {
 fn published_s3_streaming_signatures() -> Result<()> {
     // https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-streaming.html
     // https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-streaming-trailers.html
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(default_provider());
     let signer = RequestSigner::new("s3", "us-east-1").with_time(example_time()?);
     let credential = example_credentials();
     let first_chunk = vec![b'a'; 65_536];
@@ -144,7 +144,7 @@ fn published_s3_streaming_signatures() -> Result<()> {
 
 #[tokio::test]
 async fn streaming_seed_uses_the_same_signing_options_as_header_retry() -> Result<()> {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(default_provider());
     let credential = Credential {
         session_token: Some("fixture-session-token".to_owned()),
         ..example_credentials()
@@ -255,7 +255,7 @@ fn unsigned_s3_express_trailer_authenticates_only_the_head() -> Result<()> {
             .to_owned()
     };
 
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(default_provider());
     let mut stream = RequestSigner::new(service, region)
         .with_time(now)
         .sign_streaming_request(&ctx, &mut head, &credential)?;
@@ -279,27 +279,14 @@ fn unsigned_s3_express_trailer_authenticates_only_the_head() -> Result<()> {
 #[derive(Debug)]
 struct FailNextMac {
     fail: Arc<AtomicBool>,
-    backend: RustCryptoProvider,
 }
 
-impl CryptoProvider for FailNextMac {
-    fn sha1(&self, input: &[u8]) -> reqsign_core::Result<[u8; 20]> {
-        self.backend.sha1(input)
-    }
-
-    fn sha256(&self, input: &[u8]) -> reqsign_core::Result<[u8; 32]> {
-        self.backend.sha256(input)
-    }
-
-    fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; 20]> {
-        self.backend.hmac_sha1(key, input)
-    }
-
-    fn hmac_sha256(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; 32]> {
+impl Hmac<32> for FailNextMac {
+    fn hmac(&self, key: &[u8], input: &[u8]) -> reqsign_core::Result<[u8; 32]> {
         if self.fail.swap(false, Ordering::Relaxed) {
             return Err(Error::unexpected("injected HMAC failure"));
         }
-        self.backend.hmac_sha256(key, input)
+        reqsign_crypto_rustcrypto::HmacSha256.hmac(key, input)
     }
 }
 
@@ -310,10 +297,8 @@ fn uploads_keep_independent_chains_and_allow_retrying_a_failed_chunk() -> Result
     let signer = RequestSigner::new("s3", "us-east-1").with_time(now);
     let fail = Arc::new(AtomicBool::new(false));
     let (mut stream, mut other) = {
-        let ctx = Context::new().with_crypto(FailNextMac {
-            fail: fail.clone(),
-            backend: RustCryptoProvider::new(),
-        });
+        let ctx = Context::new()
+            .with_crypto(default_provider().with_hmac_sha256(FailNextMac { fail: fail.clone() }));
         let mut head = example_head(SIGNED_TRAILER)?;
         head.headers.insert(
             "x-amz-date",
@@ -375,7 +360,7 @@ fn uploads_keep_independent_chains_and_allow_retrying_a_failed_chunk() -> Result
 
 #[test]
 fn streaming_head_rejects_inconsistent_signing_inputs_atomically() -> Result<()> {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new());
+    let ctx = Context::new().with_crypto(default_provider());
     let now = example_time()?;
     let signer = RequestSigner::new("s3", "us-east-1").with_time(now);
     let mut credential = example_credentials();

@@ -25,7 +25,6 @@ use std::fmt;
 
 use reqsign_core::SigningCredential;
 use reqsign_core::crypto::CryptoProvider;
-use reqsign_core::hash::hmac_sha256;
 use reqsign_core::{Error, Result};
 
 const REDACTED: &str = "REDACTED";
@@ -107,9 +106,9 @@ impl Credential {
         }
     }
 
-    pub(crate) fn sign(&self, provider: &dyn CryptoProvider, base: &[u8]) -> Result<Vec<u8>> {
+    pub(crate) fn sign(&self, provider: &CryptoProvider, base: &[u8]) -> Result<Vec<u8>> {
         match &self.key {
-            KeyMaterial::HmacSha256(key) => Ok(hmac_sha256(provider, key, base)?.to_vec()),
+            KeyMaterial::HmacSha256(key) => Ok(provider.hmac_sha256(key, base)?.to_vec()),
             KeyMaterial::RsaV1_5Sha256(pem) => provider.rsa_pkcs1v15_sha256_sign(pem, base),
         }
     }

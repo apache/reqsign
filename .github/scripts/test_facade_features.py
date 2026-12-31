@@ -47,20 +47,20 @@ PROBE_MAIN = r'''
 use std::env;
 
 #[cfg(feature = "default-crypto")]
-use reqsign::crypto::CryptoProvider;
-#[cfg(feature = "default-crypto")]
-use reqsign::{ErrorKind, RustCryptoProvider};
+use reqsign::{ErrorKind, rustcrypto};
 
 #[cfg(feature = "default-crypto")]
 const RSA_PKCS8: &[u8] = include_bytes!("rsa_pkcs8.pem");
 
 #[cfg(feature = "default-crypto")]
-fn assert_missing(err: reqsign::Error, feature: &str) {
-    assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
-    assert!(
-        err.to_string().contains(&format!("`{feature}`")),
-        "error did not name the `{feature}` feature: {err}"
-    );
+fn check<T>(result: reqsign::Result<T>, enabled: bool, operation: &str) {
+    match result {
+        Ok(_) => assert!(enabled, "{operation} unexpectedly available"),
+        Err(err) => {
+            assert!(!enabled, "{operation} failed: {err}");
+            assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+        }
+    }
 }
 
 #[cfg(feature = "default-crypto")]
@@ -72,9 +72,9 @@ fn main() {
     } else {
         expected_raw.split(',').collect()
     };
-    let provider = RustCryptoProvider::new();
+    let provider = rustcrypto::default_provider();
 
-    // SHA and HMAC operations are unconditional.
+    // The base provider includes SHA-1 and SHA-256 with their HMACs.
     provider.sha1(b"abc").expect("SHA-1 must always work");
     provider.sha256(b"abc").expect("SHA-256 must always work");
     provider
@@ -83,58 +83,12 @@ fn main() {
     provider
         .hmac_sha256(b"key", b"message")
         .expect("HMAC-SHA256 must always work");
-    provider
-        .hmac_sha512(b"key", b"message")
-        .expect("HMAC-SHA512 must always work");
-
-    if expected.contains(&"md5") {
-        provider.md5(b"abc").expect("MD5 must be enabled");
-    } else {
-        let err = provider.md5(b"abc").expect_err("MD5 must be disabled");
-        assert_missing(err, "md5");
-    }
-
-    if expected.contains(&"rsa") {
-        provider
-            .rsa_pkcs1v15_sha256_sign(RSA_PKCS8, b"message")
-            .expect("RSA must be enabled");
-    } else {
-        let err = provider
-            .rsa_pkcs1v15_sha256_sign(RSA_PKCS8, b"message")
-            .expect_err("RSA must be disabled");
-        assert_missing(err, "rsa");
-    }
-
-    if expected.contains(&"p256") {
-        provider
-            .ecdsa_p256_sha256_sign(&[7u8; 32], b"message")
-            .expect("P-256 must be enabled");
-    } else {
-        let err = provider
-            .ecdsa_p256_sha256_sign(&[7u8; 32], b"message")
-            .expect_err("P-256 must be disabled");
-        assert_missing(err, "p256");
-    }
-
-    if expected.contains(&"aes-gcm") {
-        provider
-            .aes_gcm_encrypt(&[0u8; 16], &[0u8; 12], b"", b"message")
-            .expect("AES-GCM must be enabled");
-        let mut random = [0u8; 16];
-        provider
-            .fill_random(&mut random)
-            .expect("random generation must be enabled");
-    } else {
-        let err = provider
-            .aes_gcm_encrypt(&[0u8; 16], &[0u8; 12], b"", b"message")
-            .expect_err("AES-GCM must be disabled");
-        assert_missing(err, "aes-gcm");
-        let mut random = [0u8; 16];
-        let err = provider
-            .fill_random(&mut random)
-            .expect_err("random generation must be disabled");
-        assert_missing(err, "aes-gcm");
-    }
+    provider.fill_random(&mut [0; 16]).expect("native randomness must always work");
+    check(provider.hmac_sha512(b"key", b"message"), expected.contains(&"hmac-sha512"), "HMAC-SHA512");
+    check(provider.rsa_pkcs1v15_sha256_sign(RSA_PKCS8, b"message"), expected.contains(&"rsa"), "RS256");
+    check(provider.rsa_pss_sha256_sign(RSA_PKCS8, b"message"), expected.contains(&"rsa"), "PS256");
+    check(provider.ecdsa_p256_sha256_sign(&[7; 32], b"message"), expected.contains(&"p256"), "ECDSA");
+    check(provider.aes_gcm_encrypt(&[0; 16], &[0; 12], b"", b"message"), expected.contains(&"aes-gcm"), "AES-GCM");
 
     println!("{service}: ok ({expected_raw})");
 }
@@ -256,7 +210,7 @@ def run_probe(
     )
 
     packages = dependencies(f"default-crypto,{service}")
-    assert ("md-5" in packages) == ("md5" in expected), (
+    assert "md-5" not in packages, (
         f"unexpected md-5 dependency selection for default-crypto,{service}"
     )
 

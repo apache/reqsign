@@ -71,8 +71,8 @@ const MAX_SAFE_UNIX_SECOND: i64 = 253_402_207_200;
 /// HMAC-SHA256 needs [`CryptoProvider::hmac_sha256`](reqsign_core::crypto::CryptoProvider::hmac_sha256).
 /// RSA needs
 /// [`CryptoProvider::rsa_pkcs1v15_sha256_sign`](reqsign_core::crypto::CryptoProvider::rsa_pkcs1v15_sha256_sign).
-/// The RustCrypto provider supports RSA on native targets; on
-/// `wasm32-unknown-unknown` the RSA operation returns `ConfigInvalid`.
+/// RustCrypto RSA on `wasm32-unknown-unknown` needs `wasm-js` or a host
+/// random source supplied to `provider_with_random`.
 #[derive(Debug)]
 pub struct RequestSigner {
     label: String,

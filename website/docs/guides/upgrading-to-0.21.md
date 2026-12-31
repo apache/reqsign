@@ -170,7 +170,10 @@ on RustCrypto directly, choose the features you need when upgrading.
   `reqsign-crypto-rustcrypto = { version = "2", features = ["aws-v4a", "upyun"] }`
   adds P-256 and MD5 without pulling in the service crates. Keep MD5 enabled
   for `reqsign-upyun` 1.0.0 (Reqsign 0.21.0) and 1.0.1 (Reqsign 0.22.0).
-  Both call the provider for MD5, which RustCrypto 1.x included unconditionally.
+  Both require provider MD5 and HMAC-SHA-1. RustCrypto 1.x includes both.
+  For these releases, enable `upyun` or `md5` on RustCrypto 2.x directly.
+  See [Upyun migration](https://github.com/apache/reqsign/blob/main/docs/crypto-provider.md#upyun-migration)
+  for the later signer that derives its key locally.
 - Disabled operations return `ConfigInvalid` and name the missing feature. On
   `wasm32-unknown-unknown`, RSA, AES-GCM, and random generation remain
   unsupported even when their feature is enabled, and report `ConfigInvalid`.
@@ -186,7 +189,7 @@ and Cargo does not unify features across those majors. When the facade
 re-exports 2.x, upgrade your direct dependency to `"2"` and enable the
 features you need there.
 
-With RustCrypto 2.x and `default-crypto`, the facade selects the following
+With RustCrypto 2.x and `default-crypto`, the 0.22.0 facade selects the following
 algorithms automatically. Direct users can use the same service names as
 RustCrypto presets.
 

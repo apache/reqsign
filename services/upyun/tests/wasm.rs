@@ -23,7 +23,7 @@ use http::Request;
 use http::header::{AUTHORIZATION, DATE};
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Signer};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_upyun::{RequestSigner, StaticCredentialProvider};
 use wasm_bindgen_test::*;
 
@@ -31,7 +31,7 @@ use wasm_bindgen_test::*;
 async fn signs_the_published_upyun_vector_on_wasm() {
     let signing_time: Timestamp = "2016-11-09T14:26:58Z".parse().expect("timestamp parses");
     let signer = Signer::new(
-        Context::new().with_crypto(RustCryptoProvider::new()),
+        Context::new().with_crypto(default_provider()),
         StaticCredentialProvider::new("operator123", "password123"),
         RequestSigner::new().with_time(signing_time),
     );
@@ -57,7 +57,7 @@ async fn signs_the_published_upyun_vector_on_wasm() {
 #[wasm_bindgen_test]
 async fn default_clock_sets_date_and_ignores_expires_in() {
     let signer = Signer::new(
-        Context::new().with_crypto(RustCryptoProvider::new()),
+        Context::new().with_crypto(default_provider()),
         StaticCredentialProvider::new("operator123", "password123"),
         RequestSigner::new(),
     );

@@ -29,6 +29,18 @@ signer.sign(&mut parts, None).await?;
 - **Environment Integration**: Access environment variables through the Context
 - **Type Safety**: Strong typing ensures compile-time correctness
 
+## CryptoProvider in the 5.0 design
+
+`crypto::CryptoProvider` combines synchronous components. Start with
+`CryptoProvider::new()` for an empty set or a backend's `default_provider()`.
+Use `with_sha256` to replace one operation, `or` to fill missing slots, and
+`without_sha256` to clear one. Bind the result with `Context::with_crypto`
+or call `provider.install_default()` at application startup. Read the global
+registration with `CryptoProvider::get_default()`. Call `provider.sha256(input)?`
+or `provider.hmac_sha256(key, input)?` for raw bytes. The hex and Base64
+digest and MAC helpers in `hash` accept `&CryptoProvider`. See the
+[contract](../docs/crypto-provider.md).
+
 ## Changelog: 4.0.0
 
 - Cryptography moved behind `reqsign_core::crypto::CryptoProvider`, resolved

@@ -454,7 +454,7 @@ mod tests {
         let canonicalized = canonicalized_query_string(&expected_params);
         let string_to_sign = format!("GET&%2F&{}", percent_encode_query_value(&canonicalized));
         let expected_signature = base64_hmac_sha1(
-            &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+            &reqsign_crypto_rustcrypto::default_provider(),
             format!("{}&", base_credential.access_key_secret).as_bytes(),
             string_to_sign.as_bytes(),
         )?;

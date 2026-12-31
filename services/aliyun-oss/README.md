@@ -14,8 +14,11 @@ This crate provides signing support for Alibaba Cloud Object Storage Service (OS
 
 ## Quick Start
 
+The examples use `default_provider()` from this checkout. With core 4.x and
+RustCrypto 2.x, import `RustCryptoProvider` and call `RustCryptoProvider::new()`.
+
 ```rust
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use reqsign_aliyun_oss::{
     AssumeRoleCredentialProvider, AssumeRoleWithOidcCredentialProvider,
     ConfigFileCredentialProvider, CredentialsFileCredentialProvider,
@@ -29,7 +32,7 @@ use reqsign_http_send_reqwest::ReqwestHttpSend;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let ctx = Context::new().with_crypto(RustCryptoProvider::new())
+    let ctx = Context::new().with_crypto(default_provider())
         .with_file_read(TokioFileRead)
         .with_http_send(ReqwestHttpSend::default());
 

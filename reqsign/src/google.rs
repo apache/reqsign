@@ -29,7 +29,7 @@
 //! bind a [`CryptoProvider`](reqsign_core::crypto::CryptoProvider) that supports
 //! AES-GCM and secure random generation, and supply an `HttpSend` transport for
 //! the STS exchange. For example, bind
-//! `reqsign_crypto_rustcrypto::RustCryptoProvider` with its `aes-gcm` feature.
+//! `reqsign_crypto_rustcrypto::default_provider()` with its `aes-gcm` feature.
 //! If the graph also enables the facade `google` feature, Cargo
 //! unifies features on the single `reqsign-google` package, so
 //! `reqsign::google` re-exports can still expose the type; that is feature

@@ -106,7 +106,7 @@ pub(crate) fn sign_service_account_jwt(
 
 /// Encode a compact RS256 JWS using the selected provider.
 fn encode_rs256<H, C>(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     header: &H,
     claims: &C,
     private_key_pem: &[u8],
@@ -141,7 +141,7 @@ mod tests {
     use super::*;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use reqsign_core::ErrorKind;
-    use reqsign_crypto_rustcrypto::RustCryptoProvider;
+    use reqsign_crypto_rustcrypto::default_provider;
     use serde::Serialize;
 
     const RSA_PKCS8: &[u8] = include_bytes!("../tests/fixtures/rsa_pkcs8.pem");
@@ -176,7 +176,7 @@ mod tests {
 
     #[test]
     fn formats_three_unpadded_verifiable_segments_for_both_pem_formats() {
-        let provider = RustCryptoProvider::new();
+        let provider = default_provider();
         let header = Header {
             alg: "RS256",
             typ: "JWT",
@@ -215,7 +215,7 @@ mod tests {
 
     #[test]
     fn malformed_private_key_is_credential_invalid() {
-        let provider = RustCryptoProvider::new();
+        let provider = default_provider();
         let err = encode_rs256(
             &provider,
             &Header {

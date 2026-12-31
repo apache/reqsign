@@ -555,7 +555,7 @@ mod tests {
                     Some(3_600),
                 )
                 .expect("operation must build");
-                let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+                let provider = reqsign_crypto_rustcrypto::default_provider();
                 operation
                     .build_request(&provider)
                     .expect("request must build")
@@ -588,7 +588,7 @@ mod tests {
                 let operation =
                     AssumeRoleOperation::new("sts.us-east-1.amazonaws.com", &grant, Some(3_600))
                         .expect("operation must build");
-                let provider = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+                let provider = reqsign_crypto_rustcrypto::default_provider();
                 operation
                     .build_request(&provider)
                     .expect("request must build")
@@ -624,7 +624,7 @@ mod tests {
                 .to_str()
                 .expect("payload hash must be text"),
             hex_sha256(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 &request.body,
             )
             .expect("SHA-256 must succeed")

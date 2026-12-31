@@ -26,9 +26,6 @@ on:
       - "rust-toolchain.toml"
       - "core/**"
       - "crypto/aws-lc-rs/**"
-      - "crypto/rustcrypto/**"
-      - "services/aws-core/**"
-      - "services/aws-v4/**"
       - ".github/workflows/crypto_aws_lc_rs.yml"
   pull_request:
     branches:
@@ -38,9 +35,6 @@ on:
       - "rust-toolchain.toml"
       - "core/**"
       - "crypto/aws-lc-rs/**"
-      - "crypto/rustcrypto/**"
-      - "services/aws-core/**"
-      - "services/aws-v4/**"
       - ".github/workflows/crypto_aws_lc_rs.yml"
 
 concurrency:

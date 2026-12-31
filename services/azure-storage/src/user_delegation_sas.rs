@@ -671,7 +671,7 @@ impl UserDelegationSasGranter {
 
     fn cache_key(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         account_endpoint: String,
         bearer_token: &str,
     ) -> Result<UserDelegationKeyCacheKey> {

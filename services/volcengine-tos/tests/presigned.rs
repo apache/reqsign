@@ -135,7 +135,7 @@ async fn signed_request(
     *req.uri_mut() = http::Uri::from_str(url)?;
     if !req.body().is_empty() {
         let content_sha256 = hex_sha256(
-            &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+            &reqsign_crypto_rustcrypto::default_provider(),
             req.body().as_bytes(),
         )?;
         req.headers_mut()

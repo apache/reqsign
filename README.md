@@ -64,7 +64,8 @@ async fn main() -> Result<()> {
 ### Option 2: Custom Assembly
 
 For more control over the components, you can manually assemble the signer.
-This example uses the AWS signer and native context crates directly:
+This example uses the AWS signer and native context crates with `reqsign` 0.22.
+For the development API, see [provider migration](docs/crypto-provider.md#migration-from-the-4x-contract).
 
 ```toml
 [dependencies]

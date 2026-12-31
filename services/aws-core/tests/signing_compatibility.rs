@@ -30,7 +30,7 @@ use reqsign_aws_core::signing::{
 use reqsign_aws_core::{Credential, EMPTY_STRING_SHA256, PercentEncodingMode};
 use reqsign_core::SigningRequest;
 use reqsign_core::time::Timestamp;
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 
 const TOKEN: &str = "tttttttttttt";
 
@@ -113,7 +113,7 @@ fn released_sigv4_entry_point_keeps_wire_signatures() -> Result<()> {
     const URI: &str = "https://example.com/a%2Fb//next/../key?list=1";
     let now: Timestamp = "2026-07-22T00:00:00Z".parse()?;
     let credential = credential();
-    let provider = RustCryptoProvider::new();
+    let provider = default_provider();
     let options = SigV4SigningOptions {
         service: "s3",
         region: "us-east-1",

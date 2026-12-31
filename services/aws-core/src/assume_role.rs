@@ -222,7 +222,7 @@ impl AssumeRoleOperation {
 
     /// Build the unsigned request shared by fixed and explicit-source flows.
     #[doc(hidden)]
-    pub fn build_request(&self, provider: &dyn CryptoProvider) -> Result<http::Request<Bytes>> {
+    pub fn build_request(&self, provider: &CryptoProvider) -> Result<http::Request<Bytes>> {
         let get_uri = format!("{}?{}", self.endpoint.url(), self.parameters);
         let (method, uri, body) = if get_uri.len() <= MAX_GET_URI_LENGTH {
             (http::Method::GET, get_uri, Bytes::new())
@@ -747,7 +747,7 @@ mod tests {
         let operation =
             AssumeRoleOperation::new("sts.us-east-1.amazonaws.com", &grant, Some(3_600))
                 .expect("large grant must be valid");
-        let crypto = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+        let crypto = reqsign_crypto_rustcrypto::default_provider();
         let request = operation
             .build_request(&crypto)
             .expect("large request must build");

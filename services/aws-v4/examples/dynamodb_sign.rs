@@ -31,11 +31,11 @@ async fn main() -> Result<()> {
     // Create HTTP client
     let client = Client::new();
 
-    let crypto = reqsign_crypto_rustcrypto::RustCryptoProvider::new();
+    let crypto = reqsign_crypto_rustcrypto::default_provider();
 
     // Create context
     let ctx = Context::new()
-        .with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+        .with_crypto(reqsign_crypto_rustcrypto::default_provider())
         .with_file_read(TokioFileRead)
         .with_http_send(ReqwestHttpSend::new(client.clone()))
         .with_env(OsEnv);

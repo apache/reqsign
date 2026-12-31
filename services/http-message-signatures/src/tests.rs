@@ -22,7 +22,7 @@ use http::request::Parts;
 use reqsign_core::hash::base64_decode;
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, ErrorKind, SignRequest, Signer};
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 use std::time::Duration;
 
 const CONTENT_DIGEST: HeaderName = HeaderName::from_static("content-digest");
@@ -52,7 +52,7 @@ fn hmac_credential() -> Credential {
 }
 
 fn signing_context() -> Context {
-    Context::new().with_crypto(RustCryptoProvider::new())
+    Context::new().with_crypto(default_provider())
 }
 
 fn official_b25_request() -> Parts {

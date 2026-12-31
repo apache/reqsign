@@ -623,6 +623,11 @@ In scope:
 - core request manipulation must not corrupt the request being signed;
 - default helpers must not downgrade a custom caller's explicit `Context`,
   credential provider, or request signer.
+- An explicit `CryptoProvider` applies to the whole context. An empty slot must
+  fail closed. A failed operation must never switch to a second implementation.
+  Hosts control each component and must supply cryptographically secure
+  randomness when injecting a source. Replacing the random slot leaves the
+  RSA signers' own sources unchanged.
 
 Out of scope by default:
 

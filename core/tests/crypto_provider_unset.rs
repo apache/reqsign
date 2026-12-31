@@ -20,11 +20,11 @@
 
 use reqsign_core::Context;
 use reqsign_core::ErrorKind;
-use reqsign_core::crypto::get_default;
+use reqsign_core::crypto::CryptoProvider;
 
 #[test]
 fn bare_context_without_a_provider_returns_config_invalid() {
-    assert!(get_default().is_none());
+    assert!(CryptoProvider::get_default().is_none());
 
     let err = Context::new()
         .crypto_provider()

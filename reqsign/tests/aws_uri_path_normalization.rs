@@ -22,7 +22,7 @@ use std::time::Duration;
 use anyhow::Result;
 use http::{Request, header, request::Parts};
 use reqsign::aws::{v4, v4a};
-use reqsign::{Context, RustCryptoProvider, SignRequest, Signer};
+use reqsign::{Context, SignRequest, Signer, rustcrypto};
 use v4::{Credential, StaticCredentialProvider, UriPathNormalizationMode};
 
 #[tokio::test]
@@ -57,7 +57,7 @@ async fn assert_path_normalization<S: SignRequest<Credential = Credential>>(
     let normalized = format!("https://example.com/a/c/?{QUERY}");
     let signer = |mode| {
         Signer::new(
-            Context::new().with_crypto(RustCryptoProvider::new()),
+            Context::new().with_crypto(rustcrypto::default_provider()),
             StaticCredentialProvider::new("test-access-key", "test-secret-key"),
             new_request_signer(mode),
         )

@@ -18,7 +18,7 @@
 use reqsign_core::{Context, OsEnv};
 
 #[cfg(feature = "default-crypto")]
-use reqsign_crypto_rustcrypto::RustCryptoProvider;
+use reqsign_crypto_rustcrypto::default_provider;
 
 #[cfg(not(target_arch = "wasm32"))]
 use reqsign_command_execute_tokio::TokioCommandExecute;
@@ -36,7 +36,7 @@ use reqsign_sleep_tokio::TokioSleep;
 /// - `TokioSleep` for deadlines (non-WASM only, requires a Tokio time driver)
 /// - `ReqwestHttpSend` for HTTP requests
 /// - `OsEnv` for environment variable access
-/// - `RustCryptoProvider` bound to the context when `default-crypto` is enabled
+/// - RustCrypto bound to the context when `default-crypto` is enabled
 ///   and no process-wide provider is installed at construction time
 ///
 /// This makes `reqsign` examples and default signers usable without installation
@@ -94,8 +94,8 @@ pub fn default_context() -> Context {
         .with_env(OsEnv);
 
     #[cfg(feature = "default-crypto")]
-    let ctx = if reqsign_core::crypto::get_default().is_none() {
-        ctx.with_crypto(RustCryptoProvider::new())
+    let ctx = if reqsign_core::crypto::CryptoProvider::get_default().is_none() {
+        ctx.with_crypto(default_provider())
     } else {
         ctx
     };

@@ -333,7 +333,7 @@ impl AccountSasConfig {
 ///     AccountSasResourceTypes, AccountSasServices, StaticCredentialProvider,
 /// };
 /// use reqsign_core::{Context, Granter};
-/// use reqsign_crypto_rustcrypto::RustCryptoProvider;
+/// use reqsign_crypto_rustcrypto::default_provider;
 /// use std::time::Duration;
 ///
 /// # async fn example(account_key: &str) -> reqsign_core::Result<()> {
@@ -343,7 +343,7 @@ impl AccountSasConfig {
 ///     AccountSasResourceTypes::SERVICE,
 ///     AccountSasPermissions::LIST,
 /// );
-/// let context = Context::new().with_crypto(RustCryptoProvider::new());
+/// let context = Context::new().with_crypto(default_provider());
 /// let source = StaticCredentialProvider::new_shared_key(account, account_key);
 /// let operation = AccountSasGranter::new(AccountSasConfig::new(account), grant);
 /// let sas = Granter::new(context, source, operation)

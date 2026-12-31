@@ -32,7 +32,7 @@
 //! ```no_run
 //! use reqsign_aws_v4::{DefaultCredentialProvider, EMPTY_STRING_SHA256, RequestSigner};
 //! use reqsign_core::{Context, Signer};
-//! use reqsign_crypto_rustcrypto::RustCryptoProvider;
+//! use reqsign_crypto_rustcrypto::default_provider;
 //! use reqsign_file_read_tokio::TokioFileRead;
 //! use reqsign_http_send_reqwest::ReqwestHttpSend;
 //!
@@ -40,7 +40,7 @@
 //! async fn main() -> Result<(), Box<dyn std::error::Error>> {
 //!     // Create context
 //!     let ctx = Context::new()
-//!         .with_crypto(RustCryptoProvider::new())
+//!         .with_crypto(default_provider())
 //!         .with_file_read(TokioFileRead::default())
 //!         .with_http_send(ReqwestHttpSend::default());
 //!
@@ -227,5 +227,5 @@ pub const EMPTY_STRING_SHA256: &str = reqsign_aws_core::EMPTY_STRING_SHA256;
 
 #[cfg(test)]
 pub(crate) fn test_context() -> reqsign_core::Context {
-    reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+    reqsign_core::Context::new().with_crypto(reqsign_crypto_rustcrypto::default_provider())
 }

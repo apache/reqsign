@@ -34,7 +34,7 @@ use std::time::Duration;
 use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use percent_encoding::utf8_percent_encode;
 use reqsign_core::crypto::CryptoProvider;
-use reqsign_core::hash::{hex_hmac_sha256, hex_sha256, hmac_sha256};
+use reqsign_core::hash::{hex_hmac_sha256, hex_sha256};
 use reqsign_core::time::Timestamp;
 use reqsign_core::{Context, Error, GrantCredential, Result, SigningCredential};
 use serde::{Deserialize, Serialize};
@@ -307,7 +307,7 @@ impl GetFederationTokenGranter {
 
     fn build_request(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         credential: &Credential,
         duration_seconds: Option<u64>,
         signing_time: Timestamp,
@@ -339,13 +339,12 @@ impl GetFederationTokenGranter {
             "TC3-HMAC-SHA256\n{timestamp}\n{credential_scope}\n{}",
             hex_sha256(provider, canonical_request.as_bytes())?
         );
-        let secret_date = hmac_sha256(
-            provider,
+        let secret_date = provider.hmac_sha256(
             format!("TC3{}", credential.secret_key).as_bytes(),
             date.as_bytes(),
         )?;
-        let secret_service = hmac_sha256(provider, &secret_date, STS_SERVICE.as_bytes())?;
-        let secret_signing = hmac_sha256(provider, &secret_service, b"tc3_request")?;
+        let secret_service = provider.hmac_sha256(&secret_date, STS_SERVICE.as_bytes())?;
+        let secret_signing = provider.hmac_sha256(&secret_service, b"tc3_request")?;
         let signature = hex_hmac_sha256(provider, &secret_signing, string_to_sign.as_bytes())?;
         let authorization = format!(
             "TC3-HMAC-SHA256 Credential={}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}",

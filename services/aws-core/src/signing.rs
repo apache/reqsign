@@ -729,7 +729,7 @@ pub fn validate_presign_lifetime(expires_in: Option<Duration>) -> Result<()> {
 /// This entry point uses the request signing defaults from SigV4 4.0.0.
 #[doc(hidden)]
 pub fn sign_request_parts(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     req: &mut Parts,
     credential: &Credential,
     expires_in: Option<Duration>,
@@ -752,7 +752,7 @@ pub fn sign_request_parts(
 /// `None` selects header authentication with the standard operation headroom.
 #[doc(hidden)]
 pub fn sign_request_parts_with_options(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     req: &mut Parts,
     credential: &Credential,
     expires_in: Option<Duration>,
@@ -789,7 +789,7 @@ struct SigV4RequestSignature {
 }
 
 fn sign_sigv4(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     req: &mut Parts,
     credential: &Credential,
     expires_in: Option<Duration>,
@@ -1048,7 +1048,7 @@ fn sigv4_session_token_query_name(uses_s3_express_session_token: bool) -> &'stat
 /// Sign a string with the SigV4 key scoped to the date, region, and service.
 #[doc(hidden)]
 pub fn sigv4_signature(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     secret: &str,
     time: Timestamp,
     region: &str,
@@ -1060,23 +1060,17 @@ pub fn sigv4_signature(
 }
 
 fn generate_signing_key(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     secret: &str,
     time: Timestamp,
     region: &str,
     service: &str,
 ) -> Result<[u8; 32]> {
     let secret = format!("AWS4{secret}");
-    let sign_date = reqsign_core::hash::hmac_sha256(
-        provider,
-        secret.as_bytes(),
-        time.format_date().as_bytes(),
-    )?;
-    let sign_region =
-        reqsign_core::hash::hmac_sha256(provider, sign_date.as_slice(), region.as_bytes())?;
-    let sign_service =
-        reqsign_core::hash::hmac_sha256(provider, sign_region.as_slice(), service.as_bytes())?;
-    reqsign_core::hash::hmac_sha256(provider, &sign_service, b"aws4_request")
+    let sign_date = provider.hmac_sha256(secret.as_bytes(), time.format_date().as_bytes())?;
+    let sign_region = provider.hmac_sha256(sign_date.as_slice(), region.as_bytes())?;
+    let sign_service = provider.hmac_sha256(sign_region.as_slice(), service.as_bytes())?;
+    provider.hmac_sha256(&sign_service, b"aws4_request")
 }
 
 #[cfg(test)]

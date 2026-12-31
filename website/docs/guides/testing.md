@@ -33,12 +33,11 @@ still uses the current time, so this example checks the authentication header
 rather than asserting a timestamp-dependent signature:
 
 ```rust
-use reqsign::{Context, RustCryptoProvider, Signer};
+use reqsign::{Signer, default_context};
 use reqsign::aws::{RequestSigner, StaticCredentialProvider};
 
 let signer = Signer::new(
-    // No I/O needed with static credentials; bind crypto locally.
-    Context::new().with_crypto(RustCryptoProvider::new()),
+    default_context(),
     StaticCredentialProvider::new("AKIDEXAMPLE", "example-secret-key"),
     RequestSigner::new("s3", "us-east-1"),
 );

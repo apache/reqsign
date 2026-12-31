@@ -38,7 +38,7 @@ serde_json = { workspace = true }
 bytes = { workspace = true }
 dotenvy = { workspace = true }
 env_logger = { workspace = true }
-reqsign-crypto-rustcrypto = { workspace = true }
+reqsign-crypto-rustcrypto = { workspace = true, features = ["hmac-sha512"] }
 reqsign-file-read-tokio = { workspace = true }
 reqsign-http-send-reqwest = { workspace = true }
 reqwest = { workspace = true, features = ["default-tls"] }

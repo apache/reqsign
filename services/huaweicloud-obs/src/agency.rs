@@ -313,7 +313,7 @@ impl AgencyGranter {
 
     fn build_request(
         &self,
-        provider: &dyn CryptoProvider,
+        provider: &CryptoProvider,
         credential: &Credential,
         duration_seconds: Option<u64>,
         signing_time: Timestamp,
@@ -486,7 +486,7 @@ struct ValidatedEndpoint {
 
 #[allow(clippy::too_many_arguments)]
 fn authorization_header(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     method: &str,
     path: &str,
     query: &str,
@@ -1018,7 +1018,7 @@ mod tests {
         let headers = BTreeMap::from([("x-sdk-date".to_string(), "20060102T150405Z".to_string())]);
 
         let authorization = authorization_header(
-            &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+            &reqsign_crypto_rustcrypto::default_provider(),
             "GET",
             "/path",
             "limit=1",

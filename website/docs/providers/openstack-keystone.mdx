@@ -127,7 +127,10 @@ form, and the selected digest must be in the deployment's
 deprecated, and deployments may restrict the list. A capability that exposes
 `tempurl` without `allowed_digests` belongs to the legacy raw-hex-only boundary,
 such as Swift 2.16, and is not supported even with SHA-1 selected. SHA-512
-requires a `CryptoProvider` that implements `hmac_sha512`. Prefix-based and
+requires a `CryptoProvider` that implements `hmac_sha512`. RustCrypto 2.x includes it
+unconditionally. In the development checkout, enable the backend’s
+`hmac-sha512` feature or the facade’s `openstack` feature
+with `default-crypto`. Prefix-based and
 IP-restricted TempURLs are not provided.
 
 Swift rebuilds the downstream query string from its recognized TempURL fields

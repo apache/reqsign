@@ -7,7 +7,7 @@
     },
     {
       "name": "reqsign-crypto-rustcrypto",
-      "role": "Pure-Rust CryptoProvider with SHA and HMAC by default. Service presets or individual features enable MD5, RSA, and P-256. Enable aes-gcm separately or use all for every operation supported on the target. Re-exported by the reqsign facade's default-crypto feature and bound by the facade default context when no global provider is installed."
+      "role": "Pure-Rust backend with SHA-1, SHA-256, HMAC-SHA-1 and HMAC-SHA-256 built in. Optional features are hmac-sha512, rsa, p256, aes-gcm and wasm-js. The facade's default-crypto feature re-exports this backend and binds it in the default context when no global provider is installed."
     },
     {
       "name": "reqsign-aws-core",
@@ -1298,7 +1298,7 @@
       "credential_granting": [],
       "wasm": {
         "supported": true,
-        "verified_by": "CI builds the crate and facade feature for wasm32-unknown-unknown and runs a public HMAC Signer test under wasm-bindgen in Node. The RustCrypto RSA operation returns ConfigInvalid on wasm."
+        "verified_by": "CI builds the crate and facade feature for wasm32-unknown-unknown and runs a public HMAC Signer test under wasm-bindgen in Node. RustCrypto 2.x returns ConfigInvalid for RSA on WASM. The development backend supports RSA on wasm32-unknown-unknown with wasm-js or a host CSPRNG."
       },
       "integration_tests": {
         "level": "fixture",

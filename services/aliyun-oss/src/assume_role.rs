@@ -157,7 +157,7 @@ pub(crate) fn signature_nonce(signing_time: Timestamp) -> String {
 /// parameter except `Signature`; the caller owns action-specific parameters.
 /// The request is signed with HMAC-SHA1 using `access_key_secret`.
 pub(crate) fn signed_rpc_request(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     endpoint: &str,
     params: &BTreeMap<String, String>,
     access_key_secret: &str,
@@ -666,7 +666,7 @@ mod tests {
         let canonical = canonicalized_query_string(&expected);
         let string_to_sign = format!("GET&%2F&{}", percent_encode_query_value(&canonical));
         let expected_signature = base64_hmac_sha1(
-            &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+            &reqsign_crypto_rustcrypto::default_provider(),
             "base-sk&".as_bytes(),
             string_to_sign.as_bytes(),
         )?;

@@ -20,7 +20,7 @@ import shutil
 import unittest
 from unittest import mock
 
-from plan import PROJECT_DIR, plan
+from plan import PROJECT_DIR, local_packages, plan
 
 
 def package(name, *, dependencies=(), publish=None, manifest_path=None):
@@ -218,13 +218,20 @@ class PublishPlanTest(unittest.TestCase):
             },
         )
         for package in standalone:
-            for dependency in (
-                "reqsign-core",
-                "reqsign-crypto-rustcrypto",
-                "reqsign-aws-core",
-                "reqsign-aws-v4",
-            ):
-                self.assertLess(by_name[dependency], by_name[package.name])
+            self.assertLess(by_name["reqsign-core"], by_name[package.name])
+            self.assertLess(by_name[package.name], by_name["reqsign-crypto-rustcrypto"])
+            self.assertLess(by_name[package.name], by_name["reqsign-aws-core"])
+
+    @unittest.skipUnless(shutil.which("cargo"), "cargo is required")
+    def test_crypto_backends_only_depend_on_core_locally(self):
+        for path, package in local_packages().items():
+            if path.parent != PROJECT_DIR / "crypto":
+                continue
+            with self.subTest(package=package["name"]):
+                self.assertEqual(
+                    {dep["name"] for dep in package["dependencies"] if "path" in dep},
+                    {"reqsign-core"},
+                )
 
 
 if __name__ == "__main__":

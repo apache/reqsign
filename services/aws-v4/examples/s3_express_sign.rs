@@ -32,7 +32,7 @@ async fn main() -> Result<()> {
 
     // Create context with Tokio file reader and reqwest HTTP client
     let ctx = Context::new()
-        .with_crypto(reqsign_crypto_rustcrypto::RustCryptoProvider::new())
+        .with_crypto(reqsign_crypto_rustcrypto::default_provider())
         .with_file_read(TokioFileRead)
         .with_http_send(ReqwestHttpSend::new(client.clone()))
         .with_env(OsEnv);
@@ -90,7 +90,7 @@ async fn main() -> Result<()> {
     println!("\nExample: PUT object to S3 Express One Zone");
     let content = "Hello from S3 Express!";
     let payload_hash = reqsign_core::hash::hex_sha256(
-        &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+        &reqsign_crypto_rustcrypto::default_provider(),
         content.as_bytes(),
     )?;
     let req = http::Request::put(&url)

@@ -24,13 +24,13 @@ use reqsign::azure::{
     AddressingStyle, RequestSigner, SharedKeyMode, StaticCredentialProvider, default_signer,
 };
 use reqsign::hash::{base64_encode, base64_hmac_sha256};
-use reqsign::{Context, RustCryptoProvider, StaticEnv};
+use reqsign::{Context, StaticEnv, rustcrypto};
 
 #[tokio::test]
 async fn default_signer_uses_x_ms_date_and_preserves_date() -> anyhow::Result<()> {
     let key = b"reqsign-azure-shared-key-fixture";
     let context = Context::new()
-        .with_crypto(RustCryptoProvider::new())
+        .with_crypto(rustcrypto::default_provider())
         .with_env(StaticEnv {
             home_dir: None,
             envs: HashMap::from([
@@ -85,7 +85,7 @@ async fn default_signer_uses_x_ms_date_and_preserves_date() -> anyhow::Result<()
 #[tokio::test]
 async fn default_signer_accepts_table_shared_key_on_a_path_style_endpoint() -> anyhow::Result<()> {
     let key = b"table-fixture-key";
-    let context = Context::new().with_crypto(RustCryptoProvider::new());
+    let context = Context::new().with_crypto(rustcrypto::default_provider());
     let signer = default_signer(context.clone())
         .with_credential_provider(StaticCredentialProvider::new_shared_key(
             "devstoreaccount1",

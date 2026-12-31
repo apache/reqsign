@@ -260,15 +260,19 @@ impl Drop for RefreshLockLease {
 /// # Example
 ///
 /// This example drives the public [`Granter`](reqsign_core::Granter) path with a
-/// mock STS response and no real credentials. It needs only the `aes-gcm`
-/// backend feature; RSA and P-256 are not used. The session key is a public test
+/// mock STS response and no real credentials. It uses RustCrypto with `aes-gcm`
+/// and native randomness. The session key is a public test
 /// vector from `google-auth-library-java`, not a credential.
+///
+/// For a crate next to a checkout named `reqsign`, use all three Reqsign
+/// crates from that checkout. Released RustCrypto 2.x uses
+/// `RustCryptoProvider::new()` with core 4.x instead of `default_provider()`.
 ///
 /// ```toml
 /// [dependencies]
-/// reqsign-core = "4"
-/// reqsign-google = { version = "5", features = ["credential-access-boundary-client-side"] }
-/// reqsign-crypto-rustcrypto = { version = "2", features = ["aes-gcm"] }
+/// reqsign-core = { path = "../reqsign/core" }
+/// reqsign-google = { path = "../reqsign/services/google", features = ["credential-access-boundary-client-side"] }
+/// reqsign-crypto-rustcrypto = { path = "../reqsign/crypto/rustcrypto", features = ["aes-gcm"] }
 /// bytes = "1"
 /// http = "1"
 /// tokio = { version = "1", features = ["macros", "rt"] }
@@ -280,7 +284,7 @@ impl Drop for RefreshLockLease {
 /// use bytes::Bytes;
 /// use reqsign_core::time::Timestamp;
 /// use reqsign_core::{Context, Granter, HttpSend, Result};
-/// use reqsign_crypto_rustcrypto::RustCryptoProvider;
+/// use reqsign_crypto_rustcrypto::default_provider;
 /// use reqsign_google::{
 ///     ClientSideCredentialAccessBoundaryGranter, CredentialAccessBoundaryGrant,
 ///     CredentialAccessBoundaryPermissions, TokenCredentialProvider,
@@ -306,7 +310,7 @@ impl Drop for RefreshLockLease {
 /// #[tokio::main(flavor = "current_thread")]
 /// async fn main() -> Result<()> {
 ///     let context = Context::new()
-///         .with_crypto(RustCryptoProvider::new())
+///         .with_crypto(default_provider())
 ///         .with_http_send(MockSts);
 ///     let source = TokenCredentialProvider::new("source-token")
 ///         .with_expires_at(Timestamp::now() + Duration::from_secs(7200));
@@ -344,8 +348,6 @@ pub struct ClientSideCredentialAccessBoundaryGranter {
     time_after_request: Option<Timestamp>,
     #[cfg(test)]
     time_after_generation: Option<Timestamp>,
-    #[cfg(test)]
-    nonces: Option<Arc<std::sync::Mutex<VecDeque<[u8; AES_GCM_NONCE_BYTES]>>>>,
 }
 
 impl Debug for ClientSideCredentialAccessBoundaryGranter {
@@ -368,8 +370,6 @@ impl ClientSideCredentialAccessBoundaryGranter {
             time_after_request: None,
             #[cfg(test)]
             time_after_generation: None,
-            #[cfg(test)]
-            nonces: None,
         }
     }
 
@@ -444,14 +444,6 @@ impl ClientSideCredentialAccessBoundaryGranter {
     #[cfg(test)]
     fn with_time_after_generation(mut self, now: Timestamp) -> Self {
         self.time_after_generation = Some(now);
-        self
-    }
-
-    #[cfg(test)]
-    fn with_nonces(mut self, nonces: impl IntoIterator<Item = [u8; AES_GCM_NONCE_BYTES]>) -> Self {
-        self.nonces = Some(Arc::new(std::sync::Mutex::new(
-            nonces.into_iter().collect(),
-        )));
         self
     }
 
@@ -597,7 +589,7 @@ impl ClientSideCredentialAccessBoundaryGranter {
 
     fn cache_key(
         &self,
-        provider: &dyn crypto::CryptoProvider,
+        provider: &crypto::CryptoProvider,
         source: &Token,
     ) -> Result<IntermediaryCacheKey> {
         let source_expires_at = source.expires_at().ok_or_else(|| {
@@ -615,7 +607,7 @@ impl ClientSideCredentialAccessBoundaryGranter {
     async fn intermediary_credentials(
         &self,
         ctx: &Context,
-        provider: &dyn crypto::CryptoProvider,
+        provider: &crypto::CryptoProvider,
         source: &Token,
         minimum_lifetime: Duration,
     ) -> Result<Arc<IntermediaryCredentials>> {
@@ -677,24 +669,6 @@ impl ClientSideCredentialAccessBoundaryGranter {
         Ok(credentials)
     }
 
-    fn next_nonce(
-        &self,
-        provider: &dyn crypto::CryptoProvider,
-    ) -> Result<[u8; AES_GCM_NONCE_BYTES]> {
-        #[cfg(test)]
-        if let Some(nonces) = &self.nonces {
-            return nonces
-                .lock()
-                .expect("lock poisoned")
-                .pop_front()
-                .ok_or_else(|| Error::unexpected("test CAB nonce queue is empty"));
-        }
-
-        let mut nonce = [0u8; AES_GCM_NONCE_BYTES];
-        provider.fill_random(&mut nonce)?;
-        Ok(nonce)
-    }
-
     #[cfg(test)]
     async fn cache_len(&self) -> usize {
         self.intermediary_state.cache.lock().await.len()
@@ -739,7 +713,8 @@ impl GrantCredential for ClientSideCredentialAccessBoundaryGranter {
             .intermediary_credentials(ctx, provider, source, minimum_lifetime)
             .await?;
 
-        let nonce = self.next_nonce(provider)?;
+        let mut nonce = [0; AES_GCM_NONCE_BYTES];
+        provider.fill_random(&mut nonce)?;
         let encrypted = intermediary
             .aead_key
             .encrypt(provider, &restrictions, &nonce)?;
@@ -870,7 +845,7 @@ impl TinkAesGcmKey {
 
     fn encrypt(
         &self,
-        provider: &dyn crypto::CryptoProvider,
+        provider: &crypto::CryptoProvider,
         restrictions: &[u8],
         nonce: &[u8; AES_GCM_NONCE_BYTES],
     ) -> Result<Vec<u8>> {
@@ -1109,7 +1084,7 @@ mod tests {
     use bytes::Bytes;
     use http::header::{AUTHORIZATION, HeaderMap};
     use reqsign_core::{ErrorKind, Granter, HttpSend, ProvideCredential, Signer, time::Timestamp};
-    use reqsign_crypto_rustcrypto::RustCryptoProvider;
+    use reqsign_crypto_rustcrypto::default_provider;
 
     use super::*;
     use crate::{CredentialAccessBoundaryPermissions, RequestSigner, ServiceAccount};
@@ -1132,11 +1107,11 @@ mod tests {
     }
 
     #[derive(Clone, Debug, Default)]
-    struct TestCryptoProvider {
+    struct RecordingAesGcm {
         aes_calls: Arc<StdMutex<Vec<AesCall>>>,
     }
 
-    impl TestCryptoProvider {
+    impl RecordingAesGcm {
         fn new() -> Self {
             Self::default()
         }
@@ -1146,40 +1121,8 @@ mod tests {
         }
     }
 
-    impl crypto::CryptoProvider for TestCryptoProvider {
-        fn sha1(&self, input: &[u8]) -> Result<[u8; 20]> {
-            RustCryptoProvider::new().sha1(input)
-        }
-
-        fn sha256(&self, input: &[u8]) -> Result<[u8; 32]> {
-            RustCryptoProvider::new().sha256(input)
-        }
-
-        fn hmac_sha1(&self, key: &[u8], input: &[u8]) -> Result<[u8; 20]> {
-            RustCryptoProvider::new().hmac_sha1(key, input)
-        }
-
-        fn hmac_sha256(&self, key: &[u8], input: &[u8]) -> Result<[u8; 32]> {
-            RustCryptoProvider::new().hmac_sha256(key, input)
-        }
-
-        fn rsa_pkcs1v15_sha256_sign(
-            &self,
-            private_key_pem: &[u8],
-            message: &[u8],
-        ) -> Result<Vec<u8>> {
-            RustCryptoProvider::new().rsa_pkcs1v15_sha256_sign(private_key_pem, message)
-        }
-
-        fn ecdsa_p256_sha256_sign(
-            &self,
-            private_key_scalar: &[u8; 32],
-            message: &[u8],
-        ) -> Result<Vec<u8>> {
-            RustCryptoProvider::new().ecdsa_p256_sha256_sign(private_key_scalar, message)
-        }
-
-        fn aes_gcm_encrypt(
+    impl crypto::AesGcmEncrypt for RecordingAesGcm {
+        fn encrypt(
             &self,
             key: &[u8],
             nonce: &[u8; 12],
@@ -1198,14 +1141,31 @@ mod tests {
             output.extend_from_slice(&[0x5a; 16]);
             Ok(output)
         }
+    }
 
-        fn fill_random(&self, dest: &mut [u8]) -> Result<()> {
-            RustCryptoProvider::new().fill_random(dest)
+    #[derive(Debug)]
+    struct TestNonces(StdMutex<VecDeque<u8>>);
+
+    impl crypto::SecureRandom for TestNonces {
+        fn fill(&self, dest: &mut [u8]) -> Result<()> {
+            assert_eq!(dest.len(), AES_GCM_NONCE_BYTES);
+            let byte = self
+                .0
+                .lock()
+                .expect("lock poisoned")
+                .pop_front()
+                .expect("unexpected CAB nonce request");
+            dest.fill(byte);
+            Ok(())
         }
     }
 
-    fn test_context() -> Context {
-        Context::new().with_crypto(TestCryptoProvider::new())
+    fn test_context(nonces: impl IntoIterator<Item = u8>) -> Context {
+        Context::new().with_crypto(
+            default_provider()
+                .with_random(TestNonces(StdMutex::new(nonces.into_iter().collect())))
+                .with_aes_gcm(RecordingAesGcm::new()),
+        )
     }
 
     // This is the access-boundary session key returned by Google's
@@ -1451,7 +1411,7 @@ mod tests {
             matches!(key.key_value.len(), 16 | 32),
             "Tink session key must select AES-128 or AES-256"
         );
-        // TestCryptoProvider returns plaintext||tag so the framing can be
+        // RecordingAesGcm returns plaintext||tag so the framing can be
         // inspected without a second AES implementation in this crate.
         assert!(ciphertext.ends_with(&[0x5a; 16]));
         let plaintext = &ciphertext[..ciphertext.len() - 16];
@@ -1491,16 +1451,19 @@ mod tests {
     #[tokio::test]
     async fn captures_tink_key_nonce_aad_and_plaintext() -> Result<()> {
         let now = timestamp("2030-01-01T00:00:00Z");
-        let provider = TestCryptoProvider::new();
+        let provider = RecordingAesGcm::new();
         let http = MockHttpSend::new([success_response("intermediary", Some(3600))]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[7; AES_GCM_NONCE_BYTES]]);
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
 
         let output = operation
             .grant_credential(
                 &Context::new()
-                    .with_crypto(provider.clone())
+                    .with_crypto(
+                        default_provider()
+                            .with_aes_gcm(provider.clone())
+                            .with_random(TestNonces(StdMutex::new([7].into()))),
+                    )
                     .with_http_send(http),
                 &source_token("source", Some(now + Duration::from_secs(2 * 60 * 60))),
                 None,
@@ -1558,7 +1521,7 @@ mod tests {
         let nonce = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
         let encrypted = key
             .encrypt(
-                &reqsign_crypto_rustcrypto::RustCryptoProvider::new(),
+                &reqsign_crypto_rustcrypto::default_provider(),
                 b"restriction",
                 &nonce,
             )
@@ -1590,13 +1553,16 @@ mod tests {
         let now = timestamp("2030-01-01T00:00:00Z");
         let source_expiry = timestamp("2030-01-01T02:00:00Z");
         let http = MockHttpSend::new([success_response("intermediary-token", Some(3600))]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[0; AES_GCM_NONCE_BYTES]]);
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
         let source = source_token("source+token/with=reserved", Some(source_expiry));
 
         operation
-            .grant_credential(&test_context().with_http_send(http.clone()), &source, None)
+            .grant_credential(
+                &test_context([0]).with_http_send(http.clone()),
+                &source,
+                None,
+            )
             .await
             .expect("client-side grant must succeed");
 
@@ -1644,13 +1610,11 @@ mod tests {
             CredentialAccessBoundaryPermissions::OBJECT_VIEWER
                 | CredentialAccessBoundaryPermissions::OBJECT_CREATOR,
         );
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(grant)
-            .with_time(now)
-            .with_nonces([[7; AES_GCM_NONCE_BYTES]]);
+        let operation = ClientSideCredentialAccessBoundaryGranter::new(grant).with_time(now);
         let http = MockHttpSend::new([success_response("intermediary", Some(3600))]);
         let output = operation
             .grant_credential(
-                &test_context().with_http_send(http),
+                &test_context([7]).with_http_send(http),
                 &source_token("source", Some(now + Duration::from_secs(2 * 60 * 60))),
                 None,
             )
@@ -1760,12 +1724,10 @@ mod tests {
             "tenant/",
             CredentialAccessBoundaryPermissions::OBJECT_USER,
         );
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(grant)
-            .with_time(now)
-            .with_nonces([[9; AES_GCM_NONCE_BYTES]]);
+        let operation = ClientSideCredentialAccessBoundaryGranter::new(grant).with_time(now);
         let output = operation
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([success_response(
+                &test_context([9]).with_http_send(MockHttpSend::new([success_response(
                     "intermediary",
                     Some(3600),
                 )])),
@@ -1811,7 +1773,7 @@ mod tests {
         .with_time(now);
         let err = operation
             .grant_credential(
-                &test_context().with_http_send(http.clone()),
+                &test_context([]).with_http_send(http.clone()),
                 &source_token("source", Some(now + Duration::from_secs(2 * 60 * 60))),
                 None,
             )
@@ -1826,7 +1788,7 @@ mod tests {
     async fn rejects_incompatible_sources_and_lifetimes_before_io() {
         let now = timestamp("2030-01-01T00:00:00Z");
         let http = MockHttpSend::new([]);
-        let ctx = test_context().with_http_send(http.clone());
+        let ctx = test_context([]).with_http_send(http.clone());
         let operation =
             ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
         let valid_token = Token::new("source", Some(now + Duration::from_secs(2 * 60 * 60)));
@@ -1891,11 +1853,10 @@ mod tests {
         let response_time = timestamp("2030-01-01T00:00:01Z");
         let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
             .with_time(request_time)
-            .with_time_after_request(response_time)
-            .with_nonces([[4; AES_GCM_NONCE_BYTES]]);
+            .with_time_after_request(response_time);
         let output = operation
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([success_response(
+                &test_context([4]).with_http_send(MockHttpSend::new([success_response(
                     "intermediary",
                     Some(MAX_ACCESS_TOKEN_LIFETIME.as_secs()),
                 )])),
@@ -1921,17 +1882,12 @@ mod tests {
         let source_expiry = timestamp("2030-01-01T02:00:00Z");
         let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
             .with_time(request_time)
-            .with_time_after_request(response_time)
-            .with_nonces([
-                [1; AES_GCM_NONCE_BYTES],
-                [2; AES_GCM_NONCE_BYTES],
-                [3; AES_GCM_NONCE_BYTES],
-            ]);
+            .with_time_after_request(response_time);
         let source = source_token("source", Some(source_expiry));
 
         let explicit = operation
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([success_response(
+                &test_context([1]).with_http_send(MockHttpSend::new([success_response(
                     "explicit",
                     Some(3600),
                 )])),
@@ -1951,7 +1907,7 @@ mod tests {
                 .with_time_after_request(response_time);
         let err = missing_expiration_operation
             .grant_credential(
-                &test_context()
+                &test_context([])
                     .with_http_send(MockHttpSend::new([success_response("inherited", None)])),
                 &source,
                 None,
@@ -1963,11 +1919,10 @@ mod tests {
         let clamped_operation =
             ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
                 .with_time(request_time)
-                .with_time_after_request(response_time)
-                .with_nonces([[3; AES_GCM_NONCE_BYTES]]);
+                .with_time_after_request(response_time);
         let clamped = clamped_operation
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([success_response(
+                &test_context([3]).with_http_send(MockHttpSend::new([success_response(
                     "clamped",
                     Some(3 * 60 * 60),
                 )])),
@@ -2003,7 +1958,7 @@ mod tests {
             let http = MockHttpSend::new([response]);
             let err = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
                 .with_time(now)
-                .grant_credential(&test_context().with_http_send(http), &source, None)
+                .grant_credential(&test_context([]).with_http_send(http), &source, None)
                 .await
                 .expect_err("malformed response must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
@@ -2075,18 +2030,17 @@ mod tests {
         ];
 
         for key in keys {
-            let err =
-                ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-                    .with_time(now)
-                    .grant_credential(
-                        &test_context().with_http_send(MockHttpSend::new([
-                            success_response_with_key("intermediary", &key, Some(3600)),
-                        ])),
-                        &source,
-                        None,
-                    )
-                    .await
-                    .expect_err("invalid keyset must fail");
+            let err = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
+                .with_time(now)
+                .grant_credential(
+                    &test_context([]).with_http_send(MockHttpSend::new([
+                        success_response_with_key("intermediary", &key, Some(3600)),
+                    ])),
+                    &source,
+                    None,
+                )
+                .await
+                .expect_err("invalid keyset must fail");
             assert_eq!(err.kind(), ErrorKind::Unexpected);
             assert!(!format!("{err:?}").contains(&key));
         }
@@ -2102,7 +2056,7 @@ mod tests {
             .with_time_after_request(now + Duration::from_secs(31 * 60));
         let err = post_io
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([success_response(
+                &test_context([]).with_http_send(MockHttpSend::new([success_response(
                     "intermediary",
                     Some(3600),
                 )])),
@@ -2115,11 +2069,10 @@ mod tests {
 
         let post_generation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
             .with_time(now)
-            .with_time_after_generation(now + Duration::from_secs(30 * 60))
-            .with_nonces([[4; AES_GCM_NONCE_BYTES]]);
+            .with_time_after_generation(now + Duration::from_secs(30 * 60));
         let err = post_generation
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([success_response(
+                &test_context([4]).with_http_send(MockHttpSend::new([success_response(
                     "intermediary",
                     Some(60 * 60),
                 )])),
@@ -2135,11 +2088,10 @@ mod tests {
     async fn reuses_intermediary_but_never_caches_outputs() {
         let now = timestamp("2030-01-01T00:00:00Z");
         let http = MockHttpSend::new([success_response("intermediary", Some(3600))]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[1; AES_GCM_NONCE_BYTES], [2; AES_GCM_NONCE_BYTES]]);
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
         let source = source_token("source", Some(now + Duration::from_secs(2 * 60 * 60)));
-        let ctx = test_context().with_http_send(http.clone());
+        let ctx = test_context([1, 2]).with_http_send(http.clone());
 
         let first = operation
             .grant_credential(&ctx, &source, None)
@@ -2181,15 +2133,10 @@ mod tests {
             success_response("intermediary-1", Some(3600)),
             success_response("intermediary-2", Some(3600)),
         ]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([
-                [1; AES_GCM_NONCE_BYTES],
-                [2; AES_GCM_NONCE_BYTES],
-                [3; AES_GCM_NONCE_BYTES],
-            ]);
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
         let source = source_token("source", Some(now + Duration::from_secs(3 * 60 * 60)));
-        let ctx = test_context().with_http_send(http.clone());
+        let ctx = test_context([1, 2, 3]).with_http_send(http.clone());
 
         let first = operation
             .grant_credential(&ctx, &source, None)
@@ -2224,11 +2171,10 @@ mod tests {
                 r#"{"error":"backend_error","error_description":"do not return stale material"}"#,
             ),
         ]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[1; AES_GCM_NONCE_BYTES]]);
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
         let source = source_token("source", Some(now + Duration::from_secs(3 * 60 * 60)));
-        let ctx = test_context().with_http_send(http.clone());
+        let ctx = test_context([1]).with_http_send(http.clone());
         operation
             .grant_credential(&ctx, &source, None)
             .await
@@ -2253,13 +2199,10 @@ mod tests {
             .map(|index| success_response(&format!("intermediary-{index}"), Some(3600)))
             .collect::<Vec<_>>();
         let http = MockHttpSend::new(responses);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces(
-                (0..INTERMEDIARY_CACHE_CAPACITY + 2)
-                    .map(|index| [index as u8; AES_GCM_NONCE_BYTES]),
-            );
-        let ctx = test_context().with_http_send(http.clone());
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
+        let ctx = test_context((0..INTERMEDIARY_CACHE_CAPACITY + 2).map(|i| i as u8))
+            .with_http_send(http.clone());
         let source_expiry = now + Duration::from_secs(2 * 60 * 60);
 
         for index in 0..=INTERMEDIARY_CACHE_CAPACITY {
@@ -2308,14 +2251,9 @@ mod tests {
             success_response("intermediary-a", Some(3600)),
             success_response("intermediary-b", Some(3600)),
         ]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([
-                [1; AES_GCM_NONCE_BYTES],
-                [2; AES_GCM_NONCE_BYTES],
-                [3; AES_GCM_NONCE_BYTES],
-            ]);
-        let ctx = test_context().with_http_send(http.clone());
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
+        let ctx = test_context([1, 2, 3]).with_http_send(http.clone());
         let expiry = now + Duration::from_secs(2 * 60 * 60);
         let source_a = source_token("source-a", Some(expiry));
         let source_b = source_token("source-b", Some(expiry));
@@ -2347,10 +2285,9 @@ mod tests {
             success_response("intermediary-a", Some(3600)),
             success_response("intermediary-b", Some(3600)),
         ]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[1; AES_GCM_NONCE_BYTES], [2; AES_GCM_NONCE_BYTES]]);
-        let ctx = test_context().with_http_send(http.clone());
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
+        let ctx = test_context([1, 2]).with_http_send(http.clone());
         let expiry = now + Duration::from_secs(2 * 60 * 60);
 
         let first = tokio::spawn({
@@ -2399,10 +2336,9 @@ mod tests {
     async fn concurrent_grants_share_successful_intermediary_refresh() {
         let now = timestamp("2030-01-01T00:00:00Z");
         let (http, gate) = MockHttpSend::gated([success_response("intermediary", Some(3600))]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces((0..8).map(|index| [index; AES_GCM_NONCE_BYTES]));
-        let ctx = test_context().with_http_send(http.clone());
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
+        let ctx = test_context(0..8).with_http_send(http.clone());
         let source = source_token("source", Some(now + Duration::from_secs(2 * 60 * 60)));
         let mut tasks = Vec::new();
         for _ in 0..8 {
@@ -2445,10 +2381,9 @@ mod tests {
             ),
             success_response("intermediary", Some(3600)),
         ]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[3; AES_GCM_NONCE_BYTES]]);
-        let ctx = test_context().with_http_send(http.clone());
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
+        let ctx = test_context([3]).with_http_send(http.clone());
         let source = source_token("source", Some(now + Duration::from_secs(2 * 60 * 60)));
 
         let leader = tokio::spawn({
@@ -2492,10 +2427,9 @@ mod tests {
     async fn cancelled_refresh_releases_partition_lock_without_caching_partial_state() {
         let now = timestamp("2030-01-01T00:00:00Z");
         let (http, gate) = MockHttpSend::gated([success_response("intermediary", Some(3600))]);
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[5; AES_GCM_NONCE_BYTES]]);
-        let ctx = test_context().with_http_send(http.clone());
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
+        let ctx = test_context([5]).with_http_send(http.clone());
         let source = source_token("source", Some(now + Duration::from_secs(2 * 60 * 60)));
 
         let cancelled = {
@@ -2533,9 +2467,8 @@ mod tests {
     async fn with_grant_shares_intermediary_for_distinct_authorization() {
         let now = timestamp("2030-01-01T00:00:00Z");
         let http = MockHttpSend::new([success_response("intermediary", Some(3600))]);
-        let bucket = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_time(now)
-            .with_nonces([[1; AES_GCM_NONCE_BYTES], [2; AES_GCM_NONCE_BYTES]]);
+        let bucket =
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
         let prefix = bucket
             .clone()
             .with_grant(CredentialAccessBoundaryGrant::for_object_prefix(
@@ -2543,7 +2476,7 @@ mod tests {
                 "tenant/",
                 CredentialAccessBoundaryPermissions::OBJECT_VIEWER,
             ));
-        let ctx = test_context().with_http_send(http.clone());
+        let ctx = test_context([1, 2]).with_http_send(http.clone());
         let source = source_token("source", Some(now + Duration::from_secs(2 * 60 * 60)));
 
         let bucket_output = bucket
@@ -2574,10 +2507,9 @@ mod tests {
         let (provider, provider_calls) = FixedCredentialProvider::new(source);
         let http = MockHttpSend::new([success_response("intermediary", Some(3600))]);
         let granter = Granter::new(
-            test_context().with_http_send(http.clone()),
+            test_context([1, 2]).with_http_send(http.clone()),
             provider,
-            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-                .with_nonces([[1; AES_GCM_NONCE_BYTES], [2; AES_GCM_NONCE_BYTES]]),
+            ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()),
         );
 
         let first = granter.grant(None).await.expect("first grant must succeed");
@@ -2596,11 +2528,10 @@ mod tests {
     #[tokio::test]
     async fn generated_token_is_consumed_by_existing_google_signer() {
         let now = Timestamp::now();
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant())
-            .with_nonces([[8; AES_GCM_NONCE_BYTES]]);
+        let operation = ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant());
         let output = operation
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([success_response(
+                &test_context([8]).with_http_send(MockHttpSend::new([success_response(
                     "intermediary",
                     Some(3600),
                 )])),
@@ -2611,7 +2542,7 @@ mod tests {
             .expect("client-side grant must succeed");
         let expected = format!("Bearer {}", output_token(&output).access_token());
         let (provider, _) = FixedCredentialProvider::new(output);
-        let signer = Signer::new(test_context(), provider, RequestSigner::new("storage"));
+        let signer = Signer::new(test_context([]), provider, RequestSigner::new("storage"));
         let mut parts =
             http::Request::get("https://storage.googleapis.com/example-bucket/customer/object")
                 .body(())
@@ -2638,7 +2569,7 @@ mod tests {
             ClientSideCredentialAccessBoundaryGranter::new(viewer_bucket_grant()).with_time(now);
         let err = operation
             .grant_credential(
-                &test_context().with_http_send(MockHttpSend::new([response(
+                &test_context([]).with_http_send(MockHttpSend::new([response(
                     http::StatusCode::BAD_REQUEST,
                     r#"{"error":"invalid_grant","error_description":"source-secret raw-response-secret"}"#,
                 )])),
@@ -2654,7 +2585,7 @@ mod tests {
 
         let err = operation
             .grant_credential(
-                &test_context().with_http_send(SecretTransportError),
+                &test_context([]).with_http_send(SecretTransportError),
                 &source,
                 None,
             )
@@ -2674,16 +2605,19 @@ mod tests {
             "sensitive/prefix",
             CredentialAccessBoundaryPermissions::OBJECT_ADMIN,
         );
-        let operation = ClientSideCredentialAccessBoundaryGranter::new(grant.clone())
-            .with_time(now)
-            .with_nonces([[6; AES_GCM_NONCE_BYTES]]);
+        let operation =
+            ClientSideCredentialAccessBoundaryGranter::new(grant.clone()).with_time(now);
         let source = source_token(
             "source-secret",
             Some(now + Duration::from_secs(2 * 60 * 60)),
         );
         let http = MockHttpSend::new([success_response("intermediary-secret", Some(3600))]);
         let output = operation
-            .grant_credential(&test_context().with_http_send(http.clone()), &source, None)
+            .grant_credential(
+                &test_context([6]).with_http_send(http.clone()),
+                &source,
+                None,
+            )
             .await
             .expect("client-side grant must succeed");
         let request = http

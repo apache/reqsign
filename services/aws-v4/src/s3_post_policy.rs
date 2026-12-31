@@ -77,7 +77,7 @@ impl fmt::Debug for S3PostPolicyFields {
 ///
 /// [S3 POST policy]: https://docs.aws.amazon.com/AmazonS3/latest/developerguide/sigv4-HTTPPOSTConstructPolicy.html
 pub fn sign_s3_post_policy(
-    provider: &dyn CryptoProvider,
+    provider: &CryptoProvider,
     policy: &str,
     credential: &Credential,
     region: &str,
