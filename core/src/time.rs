@@ -116,6 +116,26 @@ impl Timestamp {
         SystemTime::try_from(self.0).expect("timestamp is out of range for SystemTime")
     }
 
+    /// Convert a [`SystemTime`] to a timestamp without truncating fractional seconds.
+    ///
+    /// This accepts instants before the Unix epoch and returns an error if the
+    /// instant is outside the supported timestamp range.
+    ///
+    /// ```
+    /// use reqsign_core::time::Timestamp;
+    /// use std::time::{Duration, SystemTime};
+    ///
+    /// let expiry = SystemTime::UNIX_EPOCH + Duration::from_millis(1500);
+    /// let timestamp = Timestamp::from_system_time(expiry)?;
+    /// assert_eq!(timestamp.as_system_time(), expiry);
+    /// # Ok::<(), reqsign_core::Error>(())
+    /// ```
+    pub fn from_system_time(time: SystemTime) -> crate::Result<Self> {
+        jiff::Timestamp::try_from(time).map(Self).map_err(|err| {
+            Error::unexpected("system time is out of range for Timestamp").with_source(err)
+        })
+    }
+
     /// Creates a new instant in time from the number of milliseconds elapsed
     /// since the Unix epoch.
     ///
@@ -309,6 +329,32 @@ mod tests {
         ] {
             let timestamp: Timestamp = value.parse().expect("must be valid time");
             assert_eq!(timestamp.as_system_time(), expected);
+        }
+    }
+
+    #[test]
+    fn from_system_time_preserves_subseconds_on_both_sides_of_the_epoch() {
+        // Use a sub-microsecond offset representable even on Windows (100 ns ticks).
+        let offset = Duration::from_nanos(700);
+        let epoch = SystemTime::UNIX_EPOCH;
+        for (time, expected) in [
+            (epoch - offset, "1969-12-31T23:59:59.999999300Z"),
+            (epoch, "1970-01-01T00:00:00Z"),
+            (epoch + offset, "1970-01-01T00:00:00.000000700Z"),
+        ] {
+            let timestamp = Timestamp::from_system_time(time).unwrap();
+            assert_eq!(timestamp, expected.parse().unwrap());
+            assert_eq!(timestamp.as_system_time(), time);
+        }
+    }
+
+    #[test]
+    fn from_system_time_rejects_out_of_range_instants() {
+        let beyond_max = Duration::from_secs(jiff::Timestamp::MAX.as_second() as u64 + 1);
+        if let Some(time) = SystemTime::UNIX_EPOCH.checked_add(beyond_max) {
+            let err = Timestamp::from_system_time(time).unwrap_err();
+            assert_eq!(err.kind(), crate::ErrorKind::Unexpected);
+            assert!(std::error::Error::source(&err).is_some());
         }
     }
 
