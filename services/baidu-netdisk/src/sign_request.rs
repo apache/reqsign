@@ -51,7 +51,7 @@ impl SignRequest for RequestSigner {
         if credential.expires_at().is_some() {
             Timestamp::now()
         } else {
-            // Static tokens need no host clock.
+            // Tokens without a known expiry need no host clock.
             Timestamp::default()
         }
     }
