@@ -184,6 +184,12 @@ let static_provider = StaticCredentialProvider::new_shared_key(
 );
 ```
 
+For a bearer token obtained outside Reqsign, use
+`StaticCredentialProvider::new_bearer_token_expires_at(token, expires_at)`
+when the issuer provides an absolute expiration. The token must remain valid
+for more than 20 seconds at signing time. Reloading the provider does not
+renew it. Use `new_bearer_token` when the expiration is unknown.
+
 ## Use an Azure CLI session
 
 On native targets, the default Azure CLI provider requests the Azure Storage

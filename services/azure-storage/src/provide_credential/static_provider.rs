@@ -59,6 +59,16 @@ impl StaticCredentialProvider {
             credential: Credential::with_bearer_token(bearer_token, None),
         }
     }
+
+    /// Create a provider for a static bearer token with an absolute expiration.
+    ///
+    /// Use this instead of [`Self::new_bearer_token`] when the issuer supplies
+    /// an expiry. Reloading this provider does not renew the token.
+    pub fn new_bearer_token_expires_at(bearer_token: &str, expires_at: Timestamp) -> Self {
+        Self {
+            credential: Credential::with_bearer_token(bearer_token, Some(expires_at)),
+        }
+    }
 }
 impl ProvideCredential for StaticCredentialProvider {
     type Credential = Credential;
@@ -147,10 +157,48 @@ mod tests {
         let cred = provider.provide_credential(&ctx).await.unwrap();
 
         match cred {
-            Some(Credential::BearerToken { token, .. }) => {
+            Some(Credential::BearerToken { token, expires_in }) => {
                 assert_eq!(token, "mybearertoken");
+                assert!(expires_in.is_none());
             }
             _ => panic!("Expected BearerToken credential"),
         }
+    }
+
+    #[tokio::test]
+    async fn static_bearer_expiry_is_fixed_across_signing_attempts() -> reqsign_core::Result<()> {
+        use crate::RequestSigner;
+        use http::header::AUTHORIZATION;
+        use reqsign_core::{ErrorKind, Signer};
+        use std::time::Duration;
+
+        let now: Timestamp = "2026-01-01T00:00:00Z".parse()?;
+        let expires_at = now + Duration::from_secs(21);
+        let provider =
+            StaticCredentialProvider::new_bearer_token_expires_at("test-token", expires_at);
+        let signer = Signer::new(
+            Context::new(),
+            provider.clone(),
+            RequestSigner::bearer().with_time(now),
+        );
+        let (mut req, _) = http::Request::get("https://management.azure.com/subscriptions")
+            .body(())
+            .unwrap()
+            .into_parts();
+        signer.sign(&mut req, None).await?;
+        assert_eq!(req.headers[AUTHORIZATION], "Bearer test-token");
+        assert!(req.headers[AUTHORIZATION].is_sensitive());
+
+        // Reloading cannot extend the token past Azure's 20-second operation deadline.
+        let signer = Signer::new(
+            Context::new(),
+            provider,
+            RequestSigner::bearer().with_time(now + Duration::from_secs(1)),
+        );
+        req.headers.remove(AUTHORIZATION);
+        let err = signer.sign(&mut req, None).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::CredentialInvalid);
+        assert!(!req.headers.contains_key(AUTHORIZATION));
+        Ok(())
     }
 }
