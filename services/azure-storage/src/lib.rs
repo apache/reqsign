@@ -76,6 +76,9 @@
 //!
 //! For Shared Key, `AZURE_STORAGE_ACCOUNT` is an alias for the account name
 //! when `AZBLOB_ACCOUNT_NAME` and `AZURE_STORAGE_ACCOUNT_NAME` are unset.
+//! After Shared Key, SAS, bearer, and connection string credentials, the
+//! environment provider tries `AZURE_STORAGE_ACCOUNT` and `AZURE_STORAGE_KEY`
+//! together. Both must be nonblank and any other account names must match.
 //!
 //! ```bash
 //! # For Shared Key authentication
