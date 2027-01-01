@@ -84,11 +84,16 @@ export AZURE_STORAGE_ACCOUNT_NAME=mystorageaccount
 export AZURE_STORAGE_ACCOUNT_KEY=base64encodedkey==
 ```
 
-The Azure CLI variables `AZURE_STORAGE_ACCOUNT` and `AZURE_STORAGE_KEY` also
-work for Shared Key authentication. The account name falls back to the CLI
-variable after `AZBLOB_ACCOUNT_NAME` and `AZURE_STORAGE_ACCOUNT_NAME`. The key
-falls back to a nonblank `AZURE_STORAGE_KEY` after `AZBLOB_ACCOUNT_KEY` and
-`AZURE_STORAGE_ACCOUNT_KEY`.
+With `AZBLOB_ACCOUNT_KEY` or `AZURE_STORAGE_ACCOUNT_KEY`, the account name
+comes from `AZBLOB_ACCOUNT_NAME`, `AZURE_STORAGE_ACCOUNT_NAME`, or
+`AZURE_STORAGE_ACCOUNT`, in that order.
+
+Only after checking Shared Key, SAS, bearer, and connection string credentials
+does `EnvCredentialProvider` try the Azure CLI pair `AZURE_STORAGE_ACCOUNT`
+and `AZURE_STORAGE_KEY`. Both must be nonblank. If `AZBLOB_ACCOUNT_NAME` or
+`AZURE_STORAGE_ACCOUNT_NAME` is set, each must match `AZURE_STORAGE_ACCOUNT`
+exactly. `no_env()` disables this fallback along with the other Storage
+environment variables.
 
 SAS token:
 

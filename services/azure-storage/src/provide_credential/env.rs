@@ -23,8 +23,8 @@ use crate::credential::Credential;
 ///
 /// For Shared Key, the account name is selected from `AZBLOB_ACCOUNT_NAME`,
 /// `AZURE_STORAGE_ACCOUNT_NAME`, and `AZURE_STORAGE_ACCOUNT` in that order.
-/// The key is selected from `AZBLOB_ACCOUNT_KEY`, `AZURE_STORAGE_ACCOUNT_KEY`,
-/// then the Azure CLI's `AZURE_STORAGE_KEY` if it is nonblank.
+/// The key is selected from `AZBLOB_ACCOUNT_KEY` or `AZURE_STORAGE_ACCOUNT_KEY`.
+/// Next come `AZURE_STORAGE_SAS_TOKEN` and `AZURE_STORAGE_BEARER_TOKEN`, in order.
 ///
 /// When dedicated variables provide no credential, this provider reads
 /// `AZURE_STORAGE_CONNECTION_STRING` for either `AccountName` and `AccountKey`
@@ -32,6 +32,11 @@ use crate::credential::Credential;
 /// The caller selects the request endpoint. Invalid strings and the
 /// `UseDevelopmentStorage=true` shortcut return
 /// [`ConfigInvalid`](reqsign_core::ErrorKind::ConfigInvalid).
+///
+/// Only when the connection string is absent and none of the above matched,
+/// the provider tries `AZURE_STORAGE_ACCOUNT` and `AZURE_STORAGE_KEY` together.
+/// Both must be nonblank. Any `AZBLOB_ACCOUNT_NAME` and `AZURE_STORAGE_ACCOUNT_NAME`
+/// values must match `AZURE_STORAGE_ACCOUNT` exactly.
 #[derive(Clone, Debug, Default)]
 pub struct EnvCredentialProvider {}
 
@@ -57,10 +62,6 @@ impl ProvideCredential for EnvCredentialProvider {
         if let Some(account_key) = envs
             .get("AZBLOB_ACCOUNT_KEY")
             .or_else(|| envs.get("AZURE_STORAGE_ACCOUNT_KEY"))
-            .or_else(|| {
-                envs.get("AZURE_STORAGE_KEY")
-                    .filter(|key| !key.trim().is_empty())
-            })
             && let Some(account_name) = account_name
         {
             return Ok(Some(Credential::with_shared_key(
@@ -79,9 +80,23 @@ impl ProvideCredential for EnvCredentialProvider {
             return Ok(Some(Credential::with_bearer_token(bearer_token, None)));
         }
 
-        envs.get("AZURE_STORAGE_CONNECTION_STRING")
-            .map(|value| parse_connection_string(value))
-            .transpose()
+        if let Some(value) = envs.get("AZURE_STORAGE_CONNECTION_STRING") {
+            return parse_connection_string(value).map(Some);
+        }
+
+        // Never use a CLI key for an account selected through a different alias.
+        if let (Some(account), Some(key)) = (
+            envs.get("AZURE_STORAGE_ACCOUNT"),
+            envs.get("AZURE_STORAGE_KEY"),
+        ) && !account.trim().is_empty()
+            && !key.trim().is_empty()
+            && ["AZBLOB_ACCOUNT_NAME", "AZURE_STORAGE_ACCOUNT_NAME"]
+                .iter()
+                .all(|alias| envs.get(*alias).is_none_or(|name| name == account))
+        {
+            return Ok(Some(Credential::with_shared_key(account, key)));
+        }
+        Ok(None)
     }
 }
 
@@ -209,11 +224,38 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn azure_cli_shared_key_requires_an_account_and_a_nonblank_key() -> Result<()> {
+    async fn cli_shared_key_requires_a_nonblank_pair_and_matching_aliases() -> Result<()> {
+        let account = ("AZURE_STORAGE_ACCOUNT", "cliaccount");
+        let key = ("AZURE_STORAGE_KEY", "YWJjZA==");
+        let provider = EnvCredentialProvider::new();
+        for vars in [
+            &[key][..],
+            &[account],
+            &[("AZBLOB_ACCOUNT_NAME", "cliaccount"), key],
+            &[("AZURE_STORAGE_ACCOUNT_NAME", "cliaccount"), key],
+            &[("AZURE_STORAGE_ACCOUNT", "  "), key],
+            &[account, ("AZURE_STORAGE_KEY", "\t")],
+            &[account, key, ("AZBLOB_ACCOUNT_NAME", "other")],
+            &[account, key, ("AZURE_STORAGE_ACCOUNT_NAME", "other")],
+            &[
+                account,
+                key,
+                ("AZBLOB_ACCOUNT_NAME", "cliaccount"),
+                ("AZURE_STORAGE_ACCOUNT_NAME", "other"),
+            ],
+        ] {
+            assert!(
+                provider
+                    .provide_credential(&env_context(vars))
+                    .await?
+                    .is_none()
+            );
+        }
         let ctx = env_context(&[
-            ("AZURE_STORAGE_ACCOUNT", "cliaccount"),
-            ("AZURE_STORAGE_KEY", "YWJjZA=="),
-            ("AZURE_STORAGE_SAS_TOKEN", "example-sas"),
+            account,
+            key,
+            ("AZBLOB_ACCOUNT_NAME", "cliaccount"),
+            ("AZURE_STORAGE_ACCOUNT_NAME", "cliaccount"),
         ]);
         let Some(Credential::SharedKey {
             account_name,
@@ -222,32 +264,21 @@ mod tests {
             .provide_credential(&ctx)
             .await?
         else {
-            panic!("expected a Shared Key credential from the Azure CLI variables");
+            panic!("expected the Azure CLI pair");
         };
-        assert_eq!(account_name, "cliaccount");
-        assert_eq!(account_key, "YWJjZA==");
-
-        let provider = EnvCredentialProvider::new();
-        let ctx = env_context(&[("AZURE_STORAGE_KEY", "YWJjZA==")]);
-        assert!(provider.provide_credential(&ctx).await?.is_none());
-
-        let ctx = env_context(&[
-            ("AZURE_STORAGE_ACCOUNT", "cliaccount"),
-            ("AZURE_STORAGE_KEY", "  "),
-            ("AZURE_STORAGE_SAS_TOKEN", "example-sas"),
-        ]);
-        assert!(matches!(
-            provider.provide_credential(&ctx).await?,
-            Some(Credential::SasToken { .. })
-        ));
+        assert_eq!(account_name, account.1);
+        assert_eq!(account_key, key.1);
+        let disabled = DefaultCredentialProvider::builder().no_env().build();
+        assert!(disabled.provide_credential(&ctx).await?.is_none());
         Ok(())
     }
 
     #[tokio::test]
-    async fn dedicated_sas_and_bearer_precede_the_connection_string() {
+    async fn sas_bearer_and_connection_string_precede_the_cli_pair() {
         let mut env = StaticEnv {
             envs: [
                 ("AZURE_STORAGE_ACCOUNT".into(), "alias-account".into()),
+                ("AZURE_STORAGE_KEY".into(), "cli-key".into()),
                 ("AZURE_STORAGE_SAS_TOKEN".into(), "example-sas".into()),
                 ("AZURE_STORAGE_BEARER_TOKEN".into(), "example-bearer".into()),
                 (
@@ -285,7 +316,25 @@ mod tests {
         };
         assert_eq!(account_name, "fallback");
 
+        env.envs
+            .insert("AZURE_STORAGE_CONNECTION_STRING".into(), "malformed".into());
+        let ctx = Context::new().with_env(env.clone());
+        let err = provider.provide_credential(&ctx).await.unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::ConfigInvalid);
+
         env.envs.remove("AZURE_STORAGE_CONNECTION_STRING");
+        let ctx = Context::new().with_env(env.clone());
+        let Some(Credential::SharedKey {
+            account_name,
+            account_key,
+        }) = provider.provide_credential(&ctx).await.unwrap()
+        else {
+            panic!("expected the Azure CLI pair after removing all other sources");
+        };
+        assert_eq!(account_name, "alias-account");
+        assert_eq!(account_key, "cli-key");
+
+        env.envs.remove("AZURE_STORAGE_KEY");
         let ctx = Context::new().with_env(env);
         assert!(provider.provide_credential(&ctx).await.unwrap().is_none());
     }

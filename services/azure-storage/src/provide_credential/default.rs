@@ -31,7 +31,8 @@ use reqsign_core::{Context, ProvideCredential, ProvideCredentialChain, Result};
 /// Default loader that tries multiple credential sources in order.
 ///
 /// The default loader attempts to load credentials from the following sources in order:
-/// 1. Environment variables (account key, SAS token)
+/// 1. Storage environment variables (Shared Key, SAS, bearer token, connection
+///    string, then the Azure CLI account and key pair). See [`EnvCredentialProvider`].
 /// 2. Azure CLI (local development)
 /// 3. Client certificate (service principal with certificate)
 /// 4. Client secret (service principal)

@@ -623,6 +623,13 @@ from `AZURE_STORAGE_CONNECTION_STRING` after checking dedicated credential
 variables. The caller supplies the endpoint. The provider ignores endpoint
 settings and keeps connection string contents out of its diagnostics.
 
+Only when no dedicated Shared Key, SAS, bearer token or connection string is
+present does the environment provider try the Azure CLI pair. Both
+`AZURE_STORAGE_ACCOUNT` and `AZURE_STORAGE_KEY` must be nonblank. Every set
+`AZBLOB_ACCOUNT_NAME` or `AZURE_STORAGE_ACCOUNT_NAME` must match that account
+exactly. The pair can supply an identity before later providers run. `no_env()`
+disables it; the separate Azure CLI command provider is unchanged.
+
 Azure Storage providers use argument vectors for `az account get-access-token`
 and `azd auth token`. The context's `AZURE_TENANT_ID` supplies the Azure CLI
 tenant when the caller leaves it unset. The Azure Developer CLI provider is
