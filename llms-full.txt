@@ -183,7 +183,7 @@ Five minutes to a signed request — with credentials, presigning, and scoped gr
 
 [![Apache Software Foundation](/./img/asf_logo_wide.svg)![Apache Software Foundation](/./img/asf_logo_wide.svg)](https://www.apache.org/)
 
-Copyright © 2022-2026, The Apache Software Foundation  
+Copyright © 2022-2027, The Apache Software Foundation  
 Apache Reqsign, Reqsign, Apache, the Apache feather and the Apache Reqsign project logo are either registered trademarks or trademarks of the Apache Software Foundation.
 
 ---
@@ -237,7 +237,7 @@ Reqsign follows the [Apache Way](https://www.apache.org/theapacheway/): communit
 
 [![Apache Software Foundation](/./img/asf_logo_wide.svg)![Apache Software Foundation](/./img/asf_logo_wide.svg)](https://www.apache.org/)
 
-Copyright © 2022-2026, The Apache Software Foundation  
+Copyright © 2022-2027, The Apache Software Foundation  
 Apache Reqsign, Reqsign, Apache, the Apache feather and the Apache Reqsign project logo are either registered trademarks or trademarks of the Apache Software Foundation.
 
 ---
@@ -331,7 +331,7 @@ Older releases move out of the mirror system and remain permanently available in
 
 [![Apache Software Foundation](/./img/asf_logo_wide.svg)![Apache Software Foundation](/./img/asf_logo_wide.svg)](https://www.apache.org/)
 
-Copyright © 2022-2026, The Apache Software Foundation  
+Copyright © 2022-2027, The Apache Software Foundation  
 Apache Reqsign, Reqsign, Apache, the Apache feather and the Apache Reqsign project logo are either registered trademarks or trademarks of the Apache Software Foundation.
 
 ---
