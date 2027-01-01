@@ -137,8 +137,9 @@ AWS HTTP Bearer, Cloudflare, and Vercel environment, static, and header signing
 need no JavaScript clock.
 
 Yandex Disk static credentials without an expiry and header signing need no
-JavaScript clock; expiring Yandex Disk credentials read it. Baidu Netdisk static
-query signing also needs no JavaScript clock. Seafile signing also needs no
+JavaScript clock; expiring Yandex Disk credentials read it. Baidu Netdisk query
+signing with a static token without an expiry needs no JavaScript clock.
+Expiring Baidu Netdisk credentials read it. Seafile signing also needs no
 JavaScript clock. Koofr signing needs no JavaScript clock and ignores
 `expires_in`. HTTP Message Signatures signing needs a JavaScript clock and
 therefore a wasm-bindgen host.
