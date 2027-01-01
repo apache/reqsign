@@ -20,8 +20,9 @@
 //! Baidu Netdisk's xpan APIs authenticate requests with an `access_token`
 //! query parameter. [`RequestSigner`] adds the form-encoded token to the URI.
 //!
-//! [`StaticCredentialProvider`] supplies an explicit access token with no
-//! tracked expiry. [`RefreshCredentialProvider`] exchanges an AppKey,
+//! [`StaticCredentialProvider`] supplies an explicit access token. Use
+//! [`StaticCredentialProvider::with_expires_at`] to preserve a known expiry.
+//! [`RefreshCredentialProvider`] exchanges an AppKey,
 //! SecretKey, and single-use refresh token at Baidu's token endpoint. The
 //! [`reqsign_core::Signer`] caches the resulting access token and refreshes
 //! it on demand within two minutes of expiry. The provider calls a required

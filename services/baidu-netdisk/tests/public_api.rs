@@ -20,7 +20,8 @@
 use std::time::Duration;
 
 use reqsign_baidu_netdisk::{Credential, RequestSigner, StaticCredentialProvider};
-use reqsign_core::{Context, ErrorKind, ProvideCredential, Result, Signer};
+use reqsign_core::time::Timestamp;
+use reqsign_core::{Context, ErrorKind, ProvideCredential, Result, Signer, SigningCredential};
 
 fn request(uri: &str) -> http::request::Parts {
     http::Request::builder()
@@ -156,6 +157,44 @@ async fn unavailable_or_empty_credentials_fail_without_mutating_the_request() {
         assert_eq!(original.uri, parts.uri);
         assert_eq!(original.headers, parts.headers);
     }
+}
+
+#[tokio::test]
+async fn static_token_inside_the_refresh_window_can_still_sign() -> Result<()> {
+    let expires_at = Timestamp::now() + Duration::from_secs(60);
+    let provider = StaticCredentialProvider::new("short-lived").with_expires_at(expires_at);
+    let signer = Signer::new(Context::new(), provider, RequestSigner);
+    let credential = signer.credential_for(None).await?;
+    assert_eq!(credential.expires_at(), Some(expires_at));
+    assert!(
+        !credential.is_valid(),
+        "inside the two-minute refresh window"
+    );
+    assert!(!credential.is_valid_at(expires_at));
+
+    let mut parts = request("https://pan.baidu.com/rest/2.0/xpan/file?method=list");
+    signer.sign(&mut parts, None).await?;
+    assert_eq!(
+        parts.uri.query(),
+        Some("method=list&access_token=short-lived")
+    );
+    assert_eq!(
+        signer.credential_for(None).await?.expires_at(),
+        Some(expires_at)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn expired_static_token_does_not_change_the_request() {
+    let provider = StaticCredentialProvider::new("expired").with_expires_at(Timestamp::default());
+    let signer = Signer::new(Context::new(), provider, RequestSigner);
+    let original = request("https://pan.baidu.com/rest/2.0/xpan/file?method=list");
+    let mut parts = original.clone();
+    let error = signer.sign(&mut parts, None).await.unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::CredentialInvalid);
+    assert_eq!(original.uri, parts.uri);
+    assert_eq!(original.headers, parts.headers);
 }
 
 #[tokio::test]

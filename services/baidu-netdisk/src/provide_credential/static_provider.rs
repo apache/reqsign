@@ -16,7 +16,8 @@
 // under the License.
 
 use crate::Credential;
-use reqsign_core::{Context, Error, ProvideCredential, Result, SigningCredential};
+use reqsign_core::time::Timestamp;
+use reqsign_core::{Context, Error, ProvideCredential, Result};
 use std::fmt::{self, Debug, Formatter};
 
 /// Loads an explicitly configured Baidu Netdisk access token.
@@ -38,6 +39,15 @@ impl StaticCredentialProvider {
             credential: Credential::new(access_token),
         }
     }
+
+    /// Set the absolute expiration reported with the access token.
+    ///
+    /// By default the expiry is unknown. Reloading this provider never extends
+    /// the expiration or exchanges the token.
+    pub fn with_expires_at(mut self, expires_at: Timestamp) -> Self {
+        self.credential = self.credential.with_expires_at(expires_at);
+        self
+    }
 }
 
 impl Debug for StaticCredentialProvider {
@@ -51,7 +61,8 @@ impl ProvideCredential for StaticCredentialProvider {
     type Credential = Credential;
 
     async fn provide_credential(&self, _ctx: &Context) -> Result<Option<Self::Credential>> {
-        if !self.credential.is_valid() {
+        // Cache freshness includes a refresh window. Leave the exact expiry check to the signer.
+        if self.credential.access_token().is_empty() {
             return Err(Error::config_invalid(
                 "static Baidu Netdisk access token must not be empty",
             ));
