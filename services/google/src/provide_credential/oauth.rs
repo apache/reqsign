@@ -101,14 +101,9 @@ struct OAuthErrorResponse {
 }
 
 pub(crate) fn checked_expiration(started_at: Timestamp, expires_in: Duration) -> Result<Timestamp> {
-    let expires_in_seconds = i64::try_from(expires_in.as_secs())
-        .map_err(|_| Error::unexpected("OAuth token expiration is invalid"))?;
-    let expiration_second = started_at
-        .as_second()
-        .checked_add(expires_in_seconds)
-        .ok_or_else(|| Error::unexpected("OAuth token expiration is invalid"))?;
-    Timestamp::from_second(expiration_second)
-        .map_err(|_| Error::unexpected("OAuth token expiration is invalid"))
+    started_at
+        .checked_add(expires_in)
+        .ok_or_else(|| Error::unexpected("OAuth token expiration is invalid"))
 }
 
 pub(crate) fn oauth_error(status: http::StatusCode, body: &[u8]) -> Error {

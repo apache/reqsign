@@ -554,7 +554,7 @@ mod tests {
 
     #[test]
     fn expiration_is_anchored_and_checked_without_panicking() {
-        let started_at: Timestamp = "2030-01-01T00:00:00Z"
+        let started_at: Timestamp = "2030-01-01T00:00:00.987654321Z"
             .parse()
             .expect("timestamp must parse");
         let token = parse_token_response(
@@ -565,7 +565,7 @@ mod tests {
         assert_eq!(
             token.expires_at(),
             Some(
-                "2030-01-01T01:00:00Z"
+                "2030-01-01T01:00:00.987654321Z"
                     .parse()
                     .expect("timestamp must parse")
             )

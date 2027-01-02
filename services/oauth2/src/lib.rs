@@ -380,14 +380,9 @@ fn validate_token_endpoint(value: &str) -> Result<()> {
 }
 
 fn checked_expiration(started_at: Timestamp, expires_in: u64) -> Result<Timestamp> {
-    let expires_in = i64::try_from(expires_in)
-        .map_err(|_| Error::unexpected("OAuth token expiration is invalid"))?;
-    let expiration_second = started_at
-        .as_second()
-        .checked_add(expires_in)
-        .ok_or_else(|| Error::unexpected("OAuth token expiration is invalid"))?;
-    Timestamp::from_second(expiration_second)
-        .map_err(|_| Error::unexpected("OAuth token expiration is invalid"))
+    started_at
+        .checked_add(Duration::from_secs(expires_in))
+        .ok_or_else(|| Error::unexpected("OAuth token expiration is invalid"))
 }
 
 fn oauth_error(status: StatusCode, body: &[u8]) -> Error {

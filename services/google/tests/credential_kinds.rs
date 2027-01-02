@@ -26,7 +26,7 @@ use bytes::Bytes;
 use http::{Method, Request, Response, StatusCode, header, request::Parts};
 use reqsign_core::{
     Context, ErrorKind, FileRead, GrantCredential, HttpSend, ProvideCredential, Result, Signer,
-    StaticEnv, time::Timestamp,
+    SigningCredential, StaticEnv, time::Timestamp,
 };
 use reqsign_google::{
     ApiKeyCredentialProvider, Credential, CredentialAccessBoundaryGrant,
@@ -544,6 +544,9 @@ async fn self_signed_jwt_uses_rsa_kid_and_exactly_one_target_claim() -> Result<(
             3600
         );
         let credential = signer.credential_for(None).await?;
+        let expires_at = Timestamp::from_second(claims["exp"].as_i64().unwrap())?;
+        assert!(credential.is_valid_at(expires_at - Duration::from_nanos(1)));
+        assert!(!credential.is_valid_at(expires_at));
         assert!(credential.token().is_none());
         assert!(!format!("{credential:?}").contains(jwt));
     }

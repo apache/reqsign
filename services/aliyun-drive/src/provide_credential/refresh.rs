@@ -17,6 +17,7 @@
 
 use std::fmt::{self, Debug, Formatter};
 use std::sync::Arc;
+use std::time::Duration;
 
 use asyncband::mutex::Mutex;
 use http::StatusCode;
@@ -303,14 +304,9 @@ fn validate_token_endpoint(value: &str) -> Result<()> {
 }
 
 fn checked_expiration(started_at: Timestamp, expires_in: u64) -> Result<Timestamp> {
-    let expires_in = i64::try_from(expires_in)
-        .map_err(|_| Error::unexpected("Aliyun Drive token expiration is invalid"))?;
-    let expiration_second = started_at
-        .as_second()
-        .checked_add(expires_in)
-        .ok_or_else(|| Error::unexpected("Aliyun Drive token expiration is invalid"))?;
-    Timestamp::from_second(expiration_second)
-        .map_err(|_| Error::unexpected("Aliyun Drive token expiration is invalid"))
+    started_at
+        .checked_add(Duration::from_secs(expires_in))
+        .ok_or_else(|| Error::unexpected("Aliyun Drive token expiration is invalid"))
 }
 
 fn token_exchange_error(status: StatusCode, body: &[u8]) -> Error {
@@ -369,4 +365,21 @@ fn token_exchange_error(status: StatusCode, body: &[u8]) -> Error {
     }
 
     error
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expiration_preserves_the_fractional_request_start() -> Result<()> {
+        let started_at: Timestamp = "2030-01-01T00:00:00.987654321Z".parse()?;
+        assert_eq!(
+            checked_expiration(started_at, 1)?,
+            "2030-01-01T00:00:01.987654321Z".parse()?
+        );
+        let err = checked_expiration(started_at, u64::MAX).unwrap_err();
+        assert_eq!(err.kind(), reqsign_core::ErrorKind::Unexpected);
+        Ok(())
+    }
 }

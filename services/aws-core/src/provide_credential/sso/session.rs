@@ -18,6 +18,8 @@
 //! Session-owned access tokens and OIDC refresh state. Disk cache records are
 //! inputs only; refreshed material remains in memory for the session lifetime.
 
+use std::time::Duration;
+
 use asyncband::mutex::Mutex;
 use http::{Method, Request, StatusCode};
 use reqsign_core::hash::hex_sha1;
@@ -245,7 +247,7 @@ impl SessionToken {
         let refreshed: RefreshResponse = serde_json::from_slice(response.body())
             .map_err(|_| login_required("invalid SSO token refresh response"))?;
         if refreshed.access_token.is_empty()
-            || refreshed.expires_in <= 0
+            || refreshed.expires_in == 0
             || refreshed
                 .refresh_token
                 .as_ref()
@@ -254,9 +256,7 @@ impl SessionToken {
             return Err(login_required("invalid SSO token refresh response"));
         }
         let expires_at = started
-            .as_second()
-            .checked_add(refreshed.expires_in)
-            .and_then(|seconds| Timestamp::from_second(seconds).ok())
+            .checked_add(Duration::from_secs(refreshed.expires_in))
             .ok_or_else(|| login_required("invalid SSO token expiration"))?;
         let mut material = material.clone();
         if let Some(token) = refreshed.refresh_token {
@@ -287,7 +287,7 @@ enum RefreshErrorCode {
 #[serde(rename_all = "camelCase")]
 struct RefreshResponse {
     access_token: String,
-    expires_in: i64,
+    expires_in: u64,
     refresh_token: Option<String>,
 }
 

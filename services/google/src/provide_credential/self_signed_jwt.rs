@@ -80,7 +80,8 @@ impl ProvideCredential for SelfSignedJwtCredentialProvider {
                 ));
             }
         };
-        let issued_at = Timestamp::now();
+        // Match the whole-second iat and exp claims encoded in the JWT.
+        let issued_at = Timestamp::from_second(Timestamp::now().as_second())?;
         let jwt = sign_service_account_jwt(ctx, &self.account, purpose, issued_at)?;
         let expires_at = checked_expiration(issued_at, JWT_LIFETIME)?;
         Ok(Some(
