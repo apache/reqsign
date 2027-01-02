@@ -217,6 +217,10 @@ let signer = Signer::new(default_context(), provider, azure::RequestSigner::new(
 `with_tenant_id` takes precedence over the environment. Use `with_resource` for a
 resource URI. The last scope or resource setting selects the token target.
 
+The provider uses the UTC `expires_on` timestamp when available, otherwise the
+legacy `expiresOn` date. It rejects a missing or invalid expiration instead of
+caching the CLI token indefinitely.
+
 To use an existing Azure Developer CLI session, explicitly choose the `azd`
 provider. It requests the Azure Storage scope by default and accepts a custom
 scope via `with_scope`.

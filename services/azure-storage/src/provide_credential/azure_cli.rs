@@ -30,6 +30,9 @@ const STORAGE_RESOURCE: &str = "https://storage.azure.com/";
 /// command executor. It passes `--resource https://storage.azure.com/` and
 /// uses a non-blank `AZURE_TENANT_ID` from the context as `--tenant`.
 /// Azure CLI supports tenant selection for user and service principal accounts.
+/// The response must include a valid `expires_on` Unix timestamp or, for older
+/// CLI versions, an `expiresOn` date. Missing or invalid expiration returns
+/// [`reqsign_core::ErrorKind::Unexpected`].
 #[derive(Clone, Debug, Default)]
 pub struct AzureCliCredentialProvider {}
 
@@ -179,18 +182,23 @@ impl ProvideCredential for ConfiguredAzureCliCredentialProvider {
         }
         let token: AzureCliToken = execute_token_command(ctx, "az", &args).await?;
 
-        // Azure CLI recommends the UTC epoch field. Older versions only have expiresOn.
+        // Prefer the UTC epoch field. Never include CLI output in parse errors.
         let expires_on = if let Some(timestamp) = token.expires_on_timestamp {
-            Timestamp::from_second(timestamp).ok()
-        } else if let Some(expires_str) = token.expires_on {
-            Timestamp::parse_datetime_utc(&expires_str).ok()
+            Timestamp::from_second(timestamp).map_err(|_| {
+                Error::unexpected("invalid expires_on timestamp in Azure CLI token output")
+            })?
         } else {
-            None
+            let value = token
+                .expires_on
+                .ok_or_else(|| Error::unexpected("missing expiration in Azure CLI token output"))?;
+            Timestamp::parse_datetime_utc(&value).map_err(|_| {
+                Error::unexpected("invalid expiresOn timestamp in Azure CLI token output")
+            })?
         };
 
         Ok(Some(Credential::with_bearer_token(
             &token.access_token,
-            expires_on,
+            Some(expires_on),
         )))
     }
 }

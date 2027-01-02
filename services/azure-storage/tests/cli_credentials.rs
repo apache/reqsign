@@ -158,6 +158,39 @@ async fn azure_cli_uses_the_context_tenant_and_accepts_legacy_expiry() {
 }
 
 #[tokio::test]
+async fn azure_cli_requires_a_valid_expiry_without_echoing_command_output() {
+    let provider = AzureCliCredentialProvider::new();
+    let cases: &[(&[u8], &str)] = &[
+        (
+            br#"{"accessToken":"example-cli-token","tokenType":"Bearer"}"#,
+            "missing expiration",
+        ),
+        (
+            br#"{"accessToken":"example-cli-token","tokenType":"Bearer","expiresOn":"invalid-date-marker"}"#,
+            "invalid expiresOn",
+        ),
+        // The legacy field must not mask an out-of-range UTC timestamp.
+        (
+            br#"{
+                "accessToken":"example-cli-token", "tokenType":"Bearer",
+                "expires_on":9223372036854775807, "expiresOn":"2030-01-01 00:00:00.000000"
+            }"#,
+            "invalid expires_on",
+        ),
+    ];
+    for &(stdout, message) in cases {
+        let ctx = command_context("az", AZ_ARGS, stdout);
+        let error = provider.provide_credential(&ctx).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Unexpected);
+        let diagnostic = format!("{error:?}");
+        assert!(diagnostic.contains(message));
+        assert!(!diagnostic.contains(TOKEN));
+        assert!(!diagnostic.contains("invalid-date-marker"));
+        assert!(!diagnostic.contains("9223372036854775807"));
+    }
+}
+
+#[tokio::test]
 async fn azure_cli_uses_one_token_target_and_prefers_the_explicit_tenant() {
     const RESOURCE: &str = "https://vault.azure.net";
     const SCOPE: &str = "https://management.core.windows.net//.default";
