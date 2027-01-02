@@ -239,6 +239,17 @@ fn missing_expiration_is_preserved_as_unknown_at_the_shared_layer() {
 }
 
 #[test]
+fn expiration_preserves_the_fractional_request_start() -> Result<()> {
+    let started_at: Timestamp = "2030-01-01T00:00:00.987654321Z".parse()?;
+    assert_eq!(checked_expiration(started_at, 0)?, started_at);
+    assert_eq!(
+        checked_expiration(started_at, 1)?,
+        "2030-01-01T00:00:01.987654321Z".parse()?
+    );
+    Ok(())
+}
+
+#[test]
 fn zero_expiration_returns_an_already_expired_token() {
     let mock = MockHttpSend::immediate([token_response(ACCESS_TOKEN, "bearer", Some(0), None)]);
     let context = Context::new().with_http_send(mock);

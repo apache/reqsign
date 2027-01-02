@@ -191,25 +191,34 @@ async fn refresh_rotation_survives_role_failure_and_subsequent_refresh() {
     let (ctx, files, http) = fixture(cached("2025-01-01T00:00:00Z"));
     let disk_before = files.0.lock().unwrap().clone();
     let provider = SSOCredentialProvider::new();
+    let started_at = timestamp() + std::time::Duration::from_millis(750);
     http.refresh("new-access-secret", Some("rotated-refresh-secret"));
     http.reply(503, json!({"secret": "do-not-log"}));
-    assert!(provider.provide_with_clock(&ctx, timestamp).await.is_err());
+    assert!(
+        provider
+            .provide_with_clock(&ctx, || started_at)
+            .await
+            .is_err()
+    );
+    // The access token is still usable one millisecond before its full 60-second lifetime.
     http.role();
     provider
         .clone()
-        .provide_with_clock(&ctx, || timestamp() + std::time::Duration::from_secs(59))
+        .provide_with_clock(&ctx, || {
+            started_at + std::time::Duration::from_millis(59_999)
+        })
         .await
         .unwrap();
     http.refresh("next-access-secret", None);
     http.role();
     provider
-        .provide_with_clock(&ctx, || timestamp() + std::time::Duration::from_secs(60))
+        .provide_with_clock(&ctx, || started_at + std::time::Duration::from_secs(60))
         .await
         .unwrap();
     http.refresh("third-access-secret", None);
     http.role();
     provider
-        .provide_with_clock(&ctx, || timestamp() + std::time::Duration::from_secs(120))
+        .provide_with_clock(&ctx, || started_at + std::time::Duration::from_secs(120))
         .await
         .unwrap();
     let requests = http.requests.lock().unwrap();
