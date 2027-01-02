@@ -38,6 +38,9 @@ use serde::Deserialize;
 /// empty executable name are rejected before execution.
 ///
 /// # Output Format
+/// `Expiration` is optional. If supplied, it must be an ISO 8601 timestamp.
+/// An invalid timestamp returns [`reqsign_core::ErrorKind::Unexpected`].
+///
 /// The process must output JSON with the following structure:
 /// ```json
 /// {
@@ -117,9 +120,12 @@ impl ProcessCredentialProvider {
     ) -> Result<Credential> {
         let command = self.command.as_deref().unwrap_or(command);
         let output = self.execute_process(ctx, command).await?;
+        // Timestamp parse errors include the input, which came from the helper's stdout.
         let expires_in = output
             .expiration
-            .and_then(|expires_in| expires_in.parse().ok());
+            .map(|value| value.parse())
+            .transpose()
+            .map_err(|_| Error::unexpected("invalid Expiration in credential process output"))?;
         Ok(Credential {
             access_key_id: output.access_key_id,
             secret_access_key: output.secret_access_key,
@@ -272,6 +278,7 @@ mod tests {
     #[derive(Debug, Clone, Default)]
     struct RecordingCommandExecute {
         calls: Arc<Mutex<Vec<Vec<String>>>>,
+        stdout: &'static [u8],
     }
 
     impl CommandExecute for RecordingCommandExecute {
@@ -284,7 +291,7 @@ mod tests {
             );
             Ok(CommandOutput {
                 status: 0,
-                stdout: br#"{"Version":1,"AccessKeyId":"test_key","SecretAccessKey":"test_secret","SessionToken":"test_token","Expiration":"2030-01-01T00:00:00Z"}"#.to_vec(),
+                stdout: self.stdout.to_vec(),
                 stderr: Vec::new(),
             })
         }
@@ -385,13 +392,19 @@ mod tests {
         ];
         for profile in [None, Some("default"), Some("example")] {
             for (command, expected) in cases {
-                let executor = RecordingCommandExecute::default();
+                let executor = RecordingCommandExecute {
+                    stdout: br#"{"Version":1,"AccessKeyId":"test_key","SecretAccessKey":"test_secret","SessionToken":"test_token","Expiration":"2030-01-01T00:00:00Z"}"#,
+                    ..Default::default()
+                };
                 let (provider, ctx) = command_context(command, profile, executor.clone());
                 let credential = provider.provide_credential(&ctx).await.unwrap().unwrap();
                 assert_eq!(credential.access_key_id, "test_key");
                 assert_eq!(credential.secret_access_key, "test_secret");
                 assert_eq!(credential.session_token.as_deref(), Some("test_token"));
-                assert!(credential.expires_in.is_some());
+                assert_eq!(
+                    credential.expires_in,
+                    Some("2030-01-01T00:00:00Z".parse().unwrap())
+                );
                 assert_eq!(
                     *executor.calls.lock().unwrap(),
                     vec![expected.to_vec()],
@@ -399,6 +412,32 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[tokio::test]
+    async fn process_distinguishes_missing_and_invalid_expiration() -> Result<()> {
+        let executor = RecordingCommandExecute {
+            stdout: br#"{"Version":1,"AccessKeyId":"key","SecretAccessKey":"secret"}"#,
+            ..Default::default()
+        };
+        let (provider, ctx) = command_context("helper", None, executor);
+        let credential = provider.provide_credential(&ctx).await?.unwrap();
+        assert_eq!(credential.expires_in, None);
+
+        for profile in [None, Some("example")] {
+            let executor = RecordingCommandExecute {
+                stdout: br#"{"Version":1,"AccessKeyId":"key","SecretAccessKey":"test-secret","Expiration":"invalid-date-marker"}"#,
+                ..Default::default()
+            };
+            let (provider, ctx) = command_context("helper", profile, executor);
+            let error = provider.provide_credential(&ctx).await.unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Unexpected);
+            let diagnostic = format!("{error:?}");
+            assert!(diagnostic.contains("Expiration"));
+            assert!(!diagnostic.contains("invalid-date-marker"));
+            assert!(!diagnostic.contains("test-secret"));
+        }
+        Ok(())
     }
 
     #[tokio::test]
